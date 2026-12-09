@@ -1,0 +1,167 @@
+# GET /v1/platforms（listPlatforms）と GET /v1/style-presets（listStylePresets）。
+# どちらも入力がないので、入力の検証失敗の区分は当てはまらない。
+name: platforms_normal
+description: Platform の一覧に x、instagram、facebook（Platform ID は小文字）が含まれ、Platform_Profile の項目を持つ。
+operation: listPlatforms
+category: normal
+requirements: ["7.1", "7.3"]
+steps:
+  - request:
+      method: GET
+      path: /v1/platforms
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {type: array, count_gte: 3}
+        $.items[*].id: {contains: x}
+        $.items[0].display_name: {exists: true}
+        $.items[0].max_length: {type: integer, gte: 1}
+        $.items[0].max_hashtags: {type: integer, gte: 0}
+---
+name: platforms_repeat_same_result
+description: 同じ操作を繰り返しても同じ件数の一覧が返る。
+operation: listPlatforms
+category: idempotent_retry
+requirements: ["7.1"]
+steps:
+  - request:
+      method: GET
+      path: /v1/platforms
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+    capture:
+      platform_count: {count_of: $.items}
+  - request:
+      method: GET
+      path: /v1/platforms
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: "{platform_count}"}
+---
+name: platforms_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。
+operation: listPlatforms
+category: auth_failure
+requirements: ["1.2", "1.4"]
+steps:
+  - request:
+      method: GET
+      path: /v1/platforms
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+        $.retryable: false
+  - request:
+      method: GET
+      path: /v1/platforms
+      headers:
+        Authorization: "Bearer invalid-token-${RANDOM_ID}"
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+        $.retryable: false
+  - request:
+      method: GET
+      path: /v1/platforms
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+        $.retryable: false
+---
+name: style_presets_normal
+description: Style_Preset の一覧に既定の Style_Preset が 1 件だけあり、6 項目の Style_Parameters を持つ。
+operation: listStylePresets
+category: normal
+requirements: ["6.1", "6.6"]
+steps:
+  - request:
+      method: GET
+      path: /v1/style-presets
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {type: array, count_gte: 1}
+        $.items[*].is_default: {contains: true}
+        $.items[0].id: {exists: true}
+        $.items[0].display_name: {exists: true}
+        $.items[0].description: {exists: true}
+        $.items[0].style_parameters.tone: {exists: true}
+        $.items[0].style_parameters.writing_style: {exists: true}
+        $.items[0].style_parameters.length: {exists: true}
+        $.items[0].style_parameters.emoji_amount: {exists: true}
+        $.items[0].style_parameters.hashtag_count: {type: integer}
+        $.items[0].style_parameters.output_language: {exists: true}
+---
+name: style_presets_repeat_same_result
+description: 同じ操作を繰り返しても同じ件数の一覧が返る。
+operation: listStylePresets
+category: idempotent_retry
+requirements: ["6.1"]
+steps:
+  - request:
+      method: GET
+      path: /v1/style-presets
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+    capture:
+      preset_count: {count_of: $.items}
+  - request:
+      method: GET
+      path: /v1/style-presets
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: "{preset_count}"}
+---
+name: style_presets_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。
+operation: listStylePresets
+category: auth_failure
+requirements: ["1.2", "1.4"]
+steps:
+  - request:
+      method: GET
+      path: /v1/style-presets
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+        $.retryable: false
+  - request:
+      method: GET
+      path: /v1/style-presets
+      headers:
+        Authorization: "Bearer invalid-token-${RANDOM_ID}"
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+        $.retryable: false
+  - request:
+      method: GET
+      path: /v1/style-presets
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+        $.retryable: false

@@ -1,0 +1,75 @@
+@startuml seq-03-history
+<style>
+root {
+  FontName Helvetica
+  FontSize 12
+  FontColor #000000
+  BackGroundColor #FFFFFF
+  LineColor #000000
+  LineThickness 0.75
+  RoundCorner 0
+  Shadowing 0
+}
+
+title { FontSize 14; FontStyle bold; FontColor #000000 }
+note { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+
+sequenceDiagram {
+  actor       { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  participant { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  database    { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  lifeLine    { BackGroundColor #FFFFFF; LineColor #000000; LineStyle 5-5; LineThickness 0.75 }
+  group       { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  box         { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  arrow       { LineColor #000000; LineThickness 0.75; FontColor #000000 }
+}
+</style>
+
+title シーケンス 3: これまでに提示した文章を見返し、参考にする文を選ぶ（初版）
+autonumber
+
+actor "End_User" as EU
+box "Rails_App"
+  participant "画面\n（Controller / View）" as UI
+  database "Rails の DB" as RDB
+end box
+box "Message_API（AWS）"
+  participant "Message_API" as API
+  database "保存データ" as ADB
+end box
+
+== これまでに提示した文章の一覧を見る ==
+EU -> UI : 「これまでの文面」を開く（イベントごと、または全体）
+UI -> API : GET /v1/candidates?owner_id={Owner_ID}&event_ref={Event_Ref}&limit=20
+activate API
+API -> ADB : 呼び出し元の API_Client と Owner_ID に属する Candidate を、\n作成日時の新しい順に検索する
+API --> UI : 200 一覧（Candidate_ID、Job_ID、本文、Generation_Mode、\nPlatform、イベント名、Event_Ref、作成日時）と次のページのカーソル
+deactivate API
+UI -> RDB : Candidate_ID で、採用・不採用と手直し後の本文を引き当てる
+UI --> EU : 一覧を表示する（採用・不採用は Rails_App の記録を使う）
+note right of UI
+  一覧と 1 件の取得はすぐに返るので、
+  Rails_Job を通さず画面の処理から呼んでよい
+end note
+
+opt 次のページを見る
+  UI -> API : GET /v1/candidates?owner_id={Owner_ID}&cursor={カーソル}
+  API --> UI : 200 次のページ
+end
+opt 1 件を詳しく見る
+  UI -> API : GET /v1/candidates/{candidate_id}
+  API --> UI : 200 Candidate（ハッシュタグ、文字数、警告、変更一覧などを含む）
+end
+
+== 参考にする文を選ぶ ==
+EU -> UI : 参考にする文を選ぶ（最大 5 件）
+alt Message_API が提示したままの文
+  UI -> RDB : Candidate_ID を参考文として保持する
+else 手直しした文、または Rails_App にだけある過去の投稿文
+  UI -> RDB : 本文を参考文として保持する
+end
+note over UI, API
+  次の生成・校正の依頼（シーケンス 1、2）で、
+  Reference_Message として Candidate_ID か本文を渡す
+end note
+@enduml

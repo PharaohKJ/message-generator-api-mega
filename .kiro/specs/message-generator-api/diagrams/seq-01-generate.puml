@@ -1,0 +1,109 @@
+@startuml seq-01-generate
+<style>
+root {
+  FontName Helvetica
+  FontSize 12
+  FontColor #000000
+  BackGroundColor #FFFFFF
+  LineColor #000000
+  LineThickness 0.75
+  RoundCorner 0
+  Shadowing 0
+}
+
+title { FontSize 14; FontStyle bold; FontColor #000000 }
+note { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+
+sequenceDiagram {
+  actor       { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  participant { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  database    { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  lifeLine    { BackGroundColor #FFFFFF; LineColor #000000; LineStyle 5-5; LineThickness 0.75 }
+  group       { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  box         { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  reference   { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  arrow       { LineColor #000000; LineThickness 0.75; FontColor #000000 }
+}
+</style>
+
+title シーケンス 1: イベント情報から投稿文を作ってもらい、採用する（初版・同期レスポンス）
+autonumber
+
+actor "End_User" as EU
+box "Rails_App"
+  participant "画面\n（Controller / View）" as UI
+  participant "Rails_Job" as JOB
+  database "Rails の DB" as RDB
+end box
+box "Message_API（AWS）"
+  participant "Message_API" as API
+  database "保存データ" as ADB
+  participant "生成モデル" as LLM
+end box
+
+== イベント情報と要点を入力する（Rails_App だけで完結） ==
+EU -> UI : イベント情報を入力する
+UI -> RDB : イベントを保存する（イベントの ID を Event_Ref にする）
+EU -> UI : 伝えたい要点を箇条書きで書く（任意）
+UI -> RDB : 箇条書きを保存する
+
+== 作り方を選ぶ ==
+EU -> UI : 作成画面を開く
+UI -> API : GET /v1/platforms
+API --> UI : 200 SNS の一覧（文字数の上限など）
+UI -> API : GET /v1/style-presets
+API --> UI : 200 スタイルの一覧（既定のスタイルを含む）
+note right of UI
+  一覧はほとんど変わらないので、
+  Rails 側でキャッシュしてよい
+end note
+UI --> EU : SNS・スタイル・候補数の選択肢を表示する
+ref over EU, UI, API : 参考にする文を選ぶ（任意。シーケンス 3）
+EU -> UI : SNS・スタイル・候補数を選び、「生成」を押す
+
+== 生成を依頼する（Rails_Job から、画面の操作とは非同期） ==
+UI -> RDB : 依頼を保存する（状態: 処理中。Idempotency_Key を採番する）
+UI -> JOB : ジョブを投入する
+UI --> EU : 「生成中」と表示する
+JOB -> API : POST /v1/generation-jobs\nGeneration_Mode = generate（箇条書きがあれば from_bullets）\nOwner_ID、Platform、Event_Info、Bullet_Points、\nStyle_Preset と Style_Parameters、候補数、Reference_Message、\nDelivery_Mode = sync、Idempotency_Key、Correlation_ID
+activate API
+API -> API : 認証と権限の確認、入力の検証、呼び出し量の確認
+API -> ADB : Idempotency_Key を照合し、Generation_Job を作成する
+API -> API : 入力を Content_Policy に照らして検査する
+API -> ADB : 比較対象の Candidate を読む\n（同じ Owner_ID と Event_Ref で、これまでに提示した案）
+API -> LLM : 指示（スタイル、SNS の制約、参考文、\n既出の案と同じ文面にしないこと）と素材
+activate LLM
+LLM --> API : 投稿文の案
+deactivate LLM
+API -> API : 文字数とハッシュタグの数、既出の案との重複、\n日時と URL の照合、出力の検査を行う\n（条件を満たさない案は最大 2 回作り直す）
+API -> ADB : Candidate を保存し、Generation_Job を succeeded にする
+API --> JOB : 200 Result_Envelope\n（Job_ID、Candidate_ID 付きの候補、警告）
+deactivate API
+JOB -> RDB : 候補を Job_ID・Candidate_ID と結び付けて保存する
+JOB -> UI : 完了を知らせる（Turbo Streams やポーリングなど）
+UI --> EU : 候補と警告（日時の食い違いなど）を表示する
+
+== 気に入らなければ作り直してもらう（任意） ==
+opt 候補が気に入らない
+  EU -> UI : 追加の指示を書き、「作り直す」を押す\n（元にする候補を 1 件選んでもよい）
+  UI -> RDB : 依頼を保存する（新しい Idempotency_Key を採番する）
+  UI -> JOB : ジョブを投入する
+  JOB -> API : POST /v1/generation-jobs/{job_id}/regenerations\n追加の指示、Candidate_ID（任意）、Idempotency_Key
+  activate API
+  API -> API : 元の入力を引き継いで新しい Generation_Job を作り、\n元の系列で提示した案と重ならない候補を生成する
+  API --> JOB : 200 Result_Envelope（新しい Job_ID、親 Job_ID）
+  deactivate API
+  JOB -> RDB : 候補を保存する
+  JOB -> UI : 完了を知らせる
+  UI --> EU : 新しい候補を表示する
+end
+
+== 採用するか決める（Rails_App だけで完結） ==
+EU -> UI : 候補を選び、必要なら手直しして「採用」を押す\n（または「不採用」を押す）
+UI -> RDB : 採用・不採用と、手直し後の本文を保存する
+note over UI, API
+  採用・不採用は Rails_App が管理し、Message_API には送らない。
+  【将来版】良かった文だけを PUT /v1/candidates/{candidate_id}/positive-rating で伝える
+end note
+UI --> EU : 採用した文を表示する
+@enduml

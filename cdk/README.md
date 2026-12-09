@@ -1,0 +1,53 @@
+# cdk
+AWS CDK（Python）の定義を置くディレクトリ。依存は `requirements.txt` に分けてある。
+
+- `app.py`: エントリポイント。環境名はコンテキストで渡す（既定は dev）。
+- `config.py`: dev / stg / prod ごとの設定値。環境差はここだけに置く。
+- `stacks/data_stack.py`: DynamoDB 単一テーブルと KMS キー。後続タスクのスタックは `app.py` に足す。
+- `tests/`: CDK のアサーションテスト。ルートの pytest は拾わないため、`cd cdk && ../.venv/bin/python -m pytest tests` で実行する。
+
+## 使い方
+- テンプレートの生成: `cd cdk && ../.venv/bin/python app.py`（`cdk synth -c env=prod` も可。cdk CLI が必要）
+
+## 構成（スタック）
+
+- `message-api-<env>-data`: DynamoDB と KMS キー
+- `message-api-<env>-config`: KMS、Secrets Manager、SSM パラメータ
+- `message-api-<env>-observability`: ロググループ、保存クエリ、メトリクスフィルター
+- `message-api-<env>-compute`: Lambda 4 つ（API ハンドラ、オーソライザー、削除ワーカー、停滞 Job の回収ワーカー）、2 つのワーカーの定期起動（回収ワーカーは `rate(5 minutes)`）、API Gateway のリージョン REST API、Usage Plan
+  - Lambda のエントリーポイント: `message_api.api.handler.lambda_handler`、`message_api.api.authorizer.lambda_handler`、`message_api.workers.deletion_worker.lambda_handler`、`message_api.workers.stale_job_reaper.lambda_handler`
+  - aws-lambda-powertools は AWS 公開の Lambda 層（SSM パラメータ `/aws/service/powertools/python/x86_64/python3.12/latest`）を使う。boto3 は Lambda に同梱されている。
+
+## デプロイ前の手順
+
+1. **統合タイムアウトのクォータ引き上げ**: API Gateway の統合タイムアウトは既定で 29 秒が上限。このスタックは 60 秒を設定するため、デプロイ前に、対象リージョン（東京）のアカウントで Service Quotas から「Maximum integration timeout in milliseconds」（リージョン REST API）の引き上げを申請し、承認を得る。承認前にデプロイすると、メソッドの作成が失敗する。
+2. **Bedrock のモデルアクセス有効化**: 東京リージョンで、`config.py` の `model_id` のモデルへのアクセスを Bedrock コンソールで有効にする。推論プロファイル（`apac.*` など）を使う場合は、`compute_stack.py` の Bedrock 権限にそのプロファイルの ARN を追加する。
+3. **API_Client の登録**（最初の手順の見通し）: 登録の手順は後続のタスクで整える。大まかな流れは次のとおり。
+   1. API_Client のトークンの SHA-256 ハッシュと、許可する操作、流量キー（`usageIdentifierKey`）を DynamoDB に登録する。
+   2. 流量キーと同じ値の API キーを作り、Usage Plan に関連付ける。API キーの値が流量キーと一致しないと、Usage Plan は適用されない。API キーの値は 20 文字以上にする（`register_client` が生成する値は 32 文字）。
+   3. 流量キーは `register_client` が生成する。登録の出力で控え、API_Client の識別子とともに安全な場所に記録する。再表示はできない前提で扱う。
+   4. 上限の扱いは次のどちらかにする（CDK でできる範囲と運用に任せる範囲）。
+      - **既定の上限を使う**: スタックが作る既定の Usage Plan（`message-api-<env>`、`EnvConfig` の `rate_limit_per_second`=10、`rate_limit_burst`=20）に、その流量キーを値にした API キーを関連付ける（運用作業）。
+      - **API_Client ごとに上限を変える**: `EnvConfig.api_clients` に `ApiClientRateLimit(client_id, usage_identifier_key, rate_limit_per_second, burst_limit)` を追加してデプロイする。CDK が API_Client 用の Usage Plan と API キー（値＝流量キー）を作ってステージに関連付ける。上限は 1〜1,000 で、範囲外なら synth がエラーになる。`burst_limit` を省略すると上限の 2 倍になる。流量キーは設定ファイルに平文で置く値になるため、コードの管理先のアクセス権に注意する。
+   5. 上限を超えた要求は Lambda の前段で 429（`rate_limit_exceeded`、`Retry-After: 1`）になり、Generation_Job は作られない。流量キーごとにバケットが独立するので、ほかの API_Client には影響しない。`/health` は API キー不要で、対象外。
+   6. プロジェクト単位の流量制限は初版では作らない。将来は流量キーをプロジェクト識別子ごとに分けて、同じ `ApiClientUsagePlan` を使える。
+4. 独自ドメインを使う場合は、`EnvConfig` の `api_domain_name` と `api_certificate_arn`（東京リージョンの ACM 証明書）を設定する。ドメインには TLS 1.2 以上のセキュリティポリシーを付ける。ドメインを使わない場合、API Gateway の既定のエンドポイントは HTTPS のみだが、TLS の最低バージョンは指定できない。
+
+## 環境と構成の管理（要件 24.2〜24.8）
+- **1 つの定義から 3 環境**: すべての AWS リソースは `app.py` の `build_app(env)` と `stacks/` に書く。環境ごとの差は環境名と `config.py` の `EnvConfig` の値だけで、同じ手順で構築・更新する（`cdk deploy --all -c env=dev|stg|prod`）。未知の環境名はエラーになる。
+- **秘密情報**: 認証情報、署名用シークレットなどの値は、コード、構成の定義、`EnvConfig` のいずれにも書かない。Secrets Manager のシークレットは自動生成のプレースホルダーで作り、実値はデプロイ後に運用者が設定する。Lambda には値ではなくシークレットの ARN（`CLIENT_CREDENTIALS_SECRET_ARN`）だけを環境変数で渡し、実行時に読み込む。
+- **モデル識別子の変更（要件 24.4）**: `EnvConfig.model_id` を変えて適用する。SSM の `/message-api/<env>/model/id` と Lambda の `MESSAGE_API_MODEL_ID` が同時に更新され、適用後に作る Generation_Job から新しい識別子を使う。
+- **複数 AZ（要件 24.5）【要確認】**: Lambda、API Gateway、DynamoDB、SSM、Secrets Manager はマネージドで複数 AZ にまたがる。Lambda は VPC に入れない（VPC、サブネット、NAT を作らない）ので、1 つの AZ が停止しても残りの AZ で処理を続けられる。「停止の発生から 5 分を過ぎた後」の受け付けと、停止前に保存した Job と Candidate の取得が条件になっている。この 5 分の値と、AZ 停止の実地確認（障害注入など）は未確定で、確認が必要。
+- **起動時の読み込み失敗（要件 24.6）**: API ハンドラは初期化時に `message_api.api.bootstrap.bootstrap` で SSM の設定とシークレットを読み込む。読み込めなければ、ヘルスチェックを除くリクエストは 503、ヘルスチェックも 503 になり、読み込めなかった項目の名前（値は含めない）をログに記録する。
+- **停滞 Job の回収（要件 24.8）**: 回収ワーカー（`message_api.workers.stale_job_reaper`）が 5 分ごとに、processing または queued のまま `SYNC_TIMEOUT_SECONDS` を過ぎた Job を failed（`timeout`、`retryable=true`）にする。初版は DynamoDB の Scan で探す（規模が増えたら GSI に置き換える）。
+
+## デプロイ
+1. 変更を確認する: `cd cdk && ../.venv/bin/python -m pytest tests`、ルートで `pytest`。
+2. モデル識別子を変えるときは、適用の**前に** `python scripts/verify_model_access.py --env <env> --model-id <新しい識別子>` を実行する（AWS の認証情報と Bedrock の権限がある環境でだけ動かす。`--dry-run` は引数の検査だけ）。失敗したら、適用せずに `EnvConfig.model_id` を前の値に戻す。適用後にも `--env <env>` で再度確かめる。
+3. 適用する: `cdk deploy --all -c env=<env>`。
+
+### ロールバックの方針（要件 24.7）
+- 適用が途中で失敗したときは、CloudFormation が自動でスタックを直前の状態にロールバックする。`--no-rollback` は使わない。失敗の原因は `cdk deploy` の出力と CloudFormation のイベントに出る。
+- 適用後に新しいモデル識別子を呼べないと分かったときは、`verify_model_access.py` が非ゼロで終了する。`EnvConfig.model_id` を前の値に戻して再適用する。
+- Lambda の CodeDeploy による段階的デプロイは、初版では過剰なので使わない。
+- **終了保護**: `EnvConfig.protect_data` が真の環境（prod）では、スタックの `termination_protection` を有効にする。誤ってスタックを削除できない。DynamoDB の削除保護とリソースの保持（RETAIN）も同じ設定に従う。

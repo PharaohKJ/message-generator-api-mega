@@ -1,0 +1,228 @@
+"""generate_candidates の後処理を、偽の GenerationModel で確かめる単体テスト。"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+
+import pytest
+
+from message_api.app.generation import (
+    default_reflection_judge,
+    extract_hashtags,
+    generate_candidates,
+)
+from message_api.app.model_ports import ModelOutput, ModelUnavailableError, Prompt
+from message_api.domain.enums import (
+    ConsistencyKind,
+    ErrorCode,
+    GenerationMode,
+    ReflectionStatus,
+    WarningKind,
+)
+from message_api.domain.errors import ApiError
+from message_api.domain.models import EventInfo, PlatformProfile, StyleParameters
+
+PROFILE = PlatformProfile(
+    max_length=20, count_method="code_points", max_hashtags=2, url_count_method="actual"
+)
+STYLE = StyleParameters(
+    tone="friendly",
+    writing_style="polite",
+    length="short",
+    emoji_amount="none",
+    hashtag_count=5,
+    output_language="ja",
+)
+
+
+def make_prompt(**kw: object) -> Prompt:
+    base: dict[str, object] = {
+        "generation_mode": GenerationMode.GENERATE,
+        "platform_id": "x",
+        "platform_profile": PROFILE,
+        "style_parameters": STYLE,
+        "template_version": "v1",
+    }
+    base.update(kw)
+    return Prompt(**base)  # type: ignore[arg-type]
+
+
+class ScriptedModel:
+    """呼び出しごとに用意した本文の一覧を返す偽のモデル。"""
+
+    def __init__(self, *rounds: list[str]) -> None:
+        self.rounds = list(rounds)
+        self.calls: list[tuple[Prompt, int]] = []
+
+    def generate(self, prompt: Prompt, n: int) -> ModelOutput:
+        self.calls.append((prompt, n))
+        bodies = self.rounds.pop(0) if self.rounds else []
+        return ModelOutput(
+            candidates=tuple(bodies), model_id="fake", input_tokens=1, output_tokens=2
+        )
+
+
+def counter() -> Callable[[], str]:
+    state = {"i": 0}
+
+    def _new() -> str:
+        state["i"] += 1
+        return f"cand_{state['i']}"
+
+    return _new
+
+
+def test_extract_hashtags_in_order_and_ignores_url_fragment() -> None:
+    assert extract_hashtags("a #b https://x/#c #日本語 &#12") == ("#b", "#日本語")
+
+
+def test_all_pass_returns_n_with_metadata() -> None:
+    model = ScriptedModel(["案1 #a", "案2", "案3"])
+    result = generate_candidates(model, make_prompt(), 3, new_id=counter())
+    assert [c.candidate_id for c in result.candidates] == ["cand_1", "cand_2", "cand_3"]
+    assert result.candidates[0].hashtags == ("#a",)
+    assert result.candidates[0].length == len("案1 #a")
+    assert all(c.warnings == () and c.bullet_reflections is None for c in result.candidates)
+    assert result.warnings == ()
+    assert (result.model_id, result.input_tokens, result.output_tokens) == ("fake", 1, 2)
+    assert len(model.calls) == 1
+
+
+def test_too_long_removed_and_regenerated_in_one_call() -> None:
+    long = "あ" * 21
+    model = ScriptedModel([long, "案2", long], ["案3", "案4"])
+    result = generate_candidates(model, make_prompt(), 3, new_id=counter())
+    assert [c.body for c in result.candidates] == ["案2", "案3", "案4"]
+    assert [n for _, n in model.calls] == [3, 2]
+    assert result.warnings == ()
+    assert result.input_tokens == 2 and result.output_tokens == 4
+
+
+def test_hashtag_limit_uses_min_of_style_and_platform() -> None:
+    model = ScriptedModel(["#a #b #c", "#a #b", "x"])
+    result = generate_candidates(model, make_prompt(), 2, new_id=counter())
+    assert [c.body for c in result.candidates] == ["#a #b", "x"]
+    style = StyleParameters(**{**STYLE.to_dict(), "hashtag_count": 1})
+    model = ScriptedModel(["#a #b", "#a"])
+    result = generate_candidates(model, make_prompt(style_parameters=style), 1)
+    assert [c.body for c in result.candidates] == ["#a"]
+
+
+def test_duplicates_within_job_and_previous_removed() -> None:
+    model = ScriptedModel(["既出", "新1", " 新1 "], ["新2"])
+    result = generate_candidates(
+        model, make_prompt(), 3, previous_bodies=["既出"], new_id=counter()
+    )
+    assert [c.body for c in result.candidates] == ["新1", "新2"]
+    assert result.warnings and result.warnings[0].kind is WarningKind.DUPLICATE_SHORTFALL
+    # 再生成の指示には、残した本文も既出の案として含む
+    assert model.calls[1][0].previous_bodies == ("既出", "新1")
+    assert model.calls[1][1] == 2
+
+
+def test_at_most_two_retry_rounds_and_length_shortfall_warning() -> None:
+    long = "あ" * 21
+    model = ScriptedModel(["ok", long, long], [long, long], [long, long])
+    result = generate_candidates(model, make_prompt(), 3)
+    assert len(model.calls) == 3
+    assert [n for _, n in model.calls] == [3, 2, 2]
+    assert len(result.candidates) == 1
+    (warning,) = result.warnings
+    assert warning.kind is WarningKind.LENGTH_SHORTFALL
+    assert warning.details is not None and warning.details["shortfall"] == 2
+
+
+def test_count_invariant_with_both_shortfalls() -> None:
+    long = "あ" * 21
+    model = ScriptedModel(["ok", long, "既出"], [], [])
+    result = generate_candidates(model, make_prompt(), 3, previous_bodies=["既出"])
+    shortfalls = sum(
+        w.details["shortfall"]
+        for w in result.warnings
+        if w.details is not None and "shortfall" in w.details
+    )
+    assert len(result.candidates) + shortfalls == 3
+    assert {w.kind for w in result.warnings} == {
+        WarningKind.LENGTH_SHORTFALL,
+        WarningKind.DUPLICATE_SHORTFALL,
+    }
+
+
+def test_no_candidate_length_limit_unmet() -> None:
+    long = "あ" * 21
+    model = ScriptedModel([long], [long], [long])
+    with pytest.raises(ApiError) as exc:
+        generate_candidates(model, make_prompt(), 1)
+    assert exc.value.error.error_code is ErrorCode.LENGTH_LIMIT_UNMET
+    assert exc.value.error.retryable is False
+
+
+def test_no_candidate_no_new_candidate() -> None:
+    model = ScriptedModel(["既出"], ["既出"], ["既出"])
+    with pytest.raises(ApiError) as exc:
+        generate_candidates(model, make_prompt(), 1, previous_bodies=["既出"])
+    assert exc.value.error.error_code is ErrorCode.NO_NEW_CANDIDATE
+
+
+def test_length_limit_unmet_wins_when_both_causes() -> None:
+    long = "あ" * 21
+    model = ScriptedModel([long, "既出"], ["既出"], ["既出"])
+    with pytest.raises(ApiError) as exc:
+        generate_candidates(model, make_prompt(), 2, previous_bodies=["既出"])
+    assert exc.value.error.error_code is ErrorCode.LENGTH_LIMIT_UNMET
+
+
+def test_model_unavailable_propagates() -> None:
+    class Down:
+        def generate(self, prompt: Prompt, n: int) -> ModelOutput:
+            raise ModelUnavailableError()
+
+    with pytest.raises(ModelUnavailableError):
+        generate_candidates(Down(), make_prompt(), 1)
+
+
+def test_from_bullets_reflections_count_order_and_custom_judge() -> None:
+    prompt = make_prompt(
+        generation_mode=GenerationMode.FROM_BULLETS, bullet_points=("開催", "場所", "持ち物")
+    )
+    model = ScriptedModel(["開催します 持ち物"])
+    result = generate_candidates(model, prompt, 1)
+    refl = result.candidates[0].bullet_reflections
+    assert refl is not None
+    assert [(r.index, r.status) for r in refl] == [
+        (1, ReflectionStatus.REFLECTED),
+        (2, ReflectionStatus.NOT_REFLECTED),
+        (3, ReflectionStatus.REFLECTED),
+    ]
+    model = ScriptedModel(["x"])
+    result = generate_candidates(model, prompt, 1, reflection_judge=lambda b, p: p == "場所")
+    refl = result.candidates[0].bullet_reflections
+    assert refl is not None
+    assert [r.status is ReflectionStatus.REFLECTED for r in refl] == [False, True, False]
+    assert default_reflection_judge("abc", " b ")
+
+
+def test_consistency_warnings_only_with_event_info_and_candidate_kept() -> None:
+    event = EventInfo(start_at=datetime(2025, 5, 1, 10, 0, tzinfo=UTC))
+    with_event = generate_candidates(
+        ScriptedModel(["5月2日に開催"]), make_prompt(event_info=event), 1
+    )
+    (cand,) = with_event.candidates
+    kinds = {w.consistency.kind for w in cand.warnings if w.consistency}
+    assert ConsistencyKind.MISMATCH in kinds
+    assert all(w.kind is WarningKind.CONSISTENCY for w in cand.warnings)
+    without = generate_candidates(ScriptedModel(["5月2日に開催"]), make_prompt(), 1)
+    assert without.candidates[0].warnings == ()
+
+
+@pytest.mark.parametrize("mode", [GenerationMode.PROOFREAD])
+def test_rejects_proofread_mode(mode: GenerationMode) -> None:
+    with pytest.raises(ValueError):
+        generate_candidates(ScriptedModel(), make_prompt(generation_mode=mode), 1)
+
+
+@pytest.mark.parametrize("n", [0, 6])
+def test_rejects_out_of_range_n(n: int) -> None:
+    with pytest.raises(ValueError):
+        generate_candidates(ScriptedModel(), make_prompt(), n)

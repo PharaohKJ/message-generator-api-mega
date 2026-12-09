@@ -1,0 +1,141 @@
+"""API 層からユースケース層を呼ぶ口（Dispatcher）。
+
+API 層（``app.py``）は、認証済みの呼び出し元の情報（``CallerContext``）と、検証済みのリクエスト
+オブジェクトを Dispatcher に渡し、Dispatcher が返す ``ApiResponse`` を HTTP の応答にする。
+ユースケース層（後続タスク）がこの Protocol を実装して差し込む。
+
+Dispatcher の各メソッドは、成功の応答（200、202 など）を ``ApiResponse`` で返す。
+エラーは ``ApiError`` を送出する。API 層が共通のエラー形式に変換する。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any, NoReturn, Protocol
+
+from message_api.api.validation import GenerationRequest, RegenerationRequest, ValidationContext
+
+
+@dataclass(frozen=True)
+class CallerContext:
+    """オーソライザーが渡した呼び出し元の情報（``requestContext.authorizer``）。
+
+    Attributes:
+        api_client_id: API_Client の識別子。
+        allowed_operations: 運用者が許可した操作の集合。許可の判定は API Gateway と
+            オーソライザーの担当で、API 層は判定せず、ユースケース層に渡すだけにする。
+        retention_days: API_Client の保持期間（日）。オーソライザーの context にあるときだけ持つ。
+        daily_job_limit: 1 日あたりの作成数の上限。オーソライザーの context にあるときだけ持つ。
+    """
+
+    api_client_id: str
+    allowed_operations: frozenset[str] = frozenset()
+    retention_days: int | None = None
+    daily_job_limit: int | None = None
+
+
+@dataclass(frozen=True)
+class ApiResponse:
+    """ユースケース層が返す成功の応答。body は JSON 互換の辞書。"""
+
+    status: int
+    body: Mapping[str, Any]
+    headers: Mapping[str, str] = field(default_factory=dict)
+
+
+class NotConnectedError(Exception):
+    """ユースケース層に未接続の操作が呼ばれたことを示す。API 層は 501 に変換する。"""
+
+    def __init__(self, operation: str) -> None:
+        super().__init__(f"操作 {operation} はまだ接続されていません")
+        self.operation = operation
+
+
+class Dispatcher(Protocol):
+    """ユースケース層への呼び出し口。操作ごとに 1 つのメソッドを持つ。"""
+
+    def validation_context(self, caller: CallerContext) -> ValidationContext:
+        """入力の検証に使う Platform の一覧と Style_Parameters の選択肢を返す。"""
+        ...
+
+    def health(self) -> ApiResponse:
+        """GET /health。認証は不要で、caller は渡さない。"""
+        ...
+
+    def list_platforms(self, caller: CallerContext) -> ApiResponse:
+        """GET /v1/platforms。"""
+        ...
+
+    def list_style_presets(self, caller: CallerContext) -> ApiResponse:
+        """GET /v1/style-presets。"""
+        ...
+
+    def create_generation_job(
+        self, caller: CallerContext, request: GenerationRequest
+    ) -> ApiResponse:
+        """POST /v1/generation-jobs。検証済みの生成・校正の依頼を受ける。"""
+        ...
+
+    def get_generation_job(self, caller: CallerContext, job_id: str) -> ApiResponse:
+        """GET /v1/generation-jobs/{job_id}。"""
+        ...
+
+    def create_regeneration(
+        self, caller: CallerContext, job_id: str, request: RegenerationRequest
+    ) -> ApiResponse:
+        """POST /v1/generation-jobs/{job_id}/regenerations。"""
+        ...
+
+    def search_candidates(self, caller: CallerContext, query: Mapping[str, str]) -> ApiResponse:
+        """GET /v1/candidates。クエリパラメータは未検証のまま渡す（要件 8 の検証は後続）。"""
+        ...
+
+    def get_candidate(self, caller: CallerContext, candidate_id: str) -> ApiResponse:
+        """GET /v1/candidates/{candidate_id}。"""
+        ...
+
+    def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
+        """DELETE /v1/owners/{owner_id}。"""
+        ...
+
+
+class UnconnectedDispatcher:
+    """ユースケース層が未接続の間に使う Dispatcher。すべての操作が NotConnectedError になる。"""
+
+    def _not_connected(self, operation: str) -> NoReturn:
+        raise NotConnectedError(operation)
+
+    def validation_context(self, caller: CallerContext) -> ValidationContext:
+        self._not_connected("validation_context")
+
+    def health(self) -> ApiResponse:
+        self._not_connected("health")
+
+    def list_platforms(self, caller: CallerContext) -> ApiResponse:
+        self._not_connected("list_platforms")
+
+    def list_style_presets(self, caller: CallerContext) -> ApiResponse:
+        self._not_connected("list_style_presets")
+
+    def create_generation_job(
+        self, caller: CallerContext, request: GenerationRequest
+    ) -> ApiResponse:
+        self._not_connected("create_generation_job")
+
+    def get_generation_job(self, caller: CallerContext, job_id: str) -> ApiResponse:
+        self._not_connected("get_generation_job")
+
+    def create_regeneration(
+        self, caller: CallerContext, job_id: str, request: RegenerationRequest
+    ) -> ApiResponse:
+        self._not_connected("create_regeneration")
+
+    def search_candidates(self, caller: CallerContext, query: Mapping[str, str]) -> ApiResponse:
+        self._not_connected("search_candidates")
+
+    def get_candidate(self, caller: CallerContext, candidate_id: str) -> ApiResponse:
+        self._not_connected("get_candidate")
+
+    def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
+        self._not_connected("delete_owner")

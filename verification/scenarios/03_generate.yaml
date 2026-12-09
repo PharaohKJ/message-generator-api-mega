@@ -1,0 +1,505 @@
+# POST /v1/generation-jobs（createGenerationJob）の Generation_Mode が generate のケース。
+# Mock_Model のしるし（[mock:...]）はイベント名に埋め込む。
+name: generate_normal
+description: イベント情報から 3 件の Candidate を生成し、Result_Envelope の主な項目が正しい。
+operation: createGenerationJob
+category: normal
+requirements: ["2.1", "2.5", "2.8", "3.1", "3.5", "3.6", "3.8", "6.10", "9.7", "16.1", "16.2"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        correlation_id: "corr-${RANDOM_ID}"
+        platform: x
+        event_info:
+          event_ref: "event-${RANDOM_ID}"
+          event_name: 春の音楽祭
+          venue: 中央公園
+    expect:
+      status: 200
+      json:
+        $.job_id: {type: string}
+        $.status: succeeded
+        $.message_type: sns_post
+        $.generation_mode: generate
+        $.platform: x
+        $.parent_job_id: null
+        $.correlation_id: "corr-${RANDOM_ID}"
+        $.candidates: {count: 3}
+        $.candidates[0].candidate_id: {type: string}
+        $.candidates[0].body: {contains: 春の音楽祭}
+        $.candidates[0].hashtags: {type: array}
+        $.candidates[0].length: {type: integer, gte: 1}
+        $.candidates[0].warnings: {type: array}
+        $.style_parameters.output_language: {exists: true}
+        $.style_parameters.hashtag_count: {type: integer}
+        $.reference_messages: {count: 0}
+        $.error: null
+---
+name: generate_style_preset_and_override
+description: Style_Preset を指定し、一部の項目を個別に上書きすると、適用した Style_Parameters に反映される。
+operation: createGenerationJob
+category: normal
+requirements: ["6.3", "6.4", "6.10"]
+steps:
+  - request:
+      method: GET
+      path: /v1/style-presets
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+    capture:
+      preset_id: $.items[0].id
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        style_preset_id: "{preset_id}"
+        style_parameters:
+          hashtag_count: 0
+        candidate_count: 2
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+      json:
+        $.status: succeeded
+        $.style_parameters.hashtag_count: 0
+        $.candidates: {count: 2}
+        $.candidates[0].hashtags: {count: 0}
+---
+name: generate_invalid_request_collects_all_errors
+description: 複数の入力の問題が、1 回の 400 応答にまとまって返る。
+operation: createGenerationJob
+category: invalid_input
+requirements: ["14.1", "14.2", "14.3", "3.3", "3.10"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: ""
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        candidate_count: 6
+        event_info:
+          event_name: "   "
+    expect:
+      status: 400
+      json:
+        $.error_code: invalid_request
+        $.retryable: false
+        $.message: {type: string}
+        $.job_id: null
+        $.errors: {type: array, count_gte: 3}
+        $.errors[*].field: {contains_all: [owner_id, candidate_count, event_info.event_name]}
+---
+name: generate_missing_event_info
+description: generate で Event_Info がないと、event_info の欠落が 400 で示される。
+operation: createGenerationJob
+category: invalid_input
+requirements: ["3.3", "14.2"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+    expect:
+      status: 400
+      json:
+        $.error_code: invalid_request
+        $.errors[*].field: {contains: event_info}
+---
+name: generate_unsupported_platform
+description: 対応していない Platform は 400 の unsupported_value になり、対応している値の一覧を返す。
+operation: createGenerationJob
+category: invalid_input
+requirements: ["14.4", "7.2"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: Mastodon
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 400
+      json:
+        $.error_code: unsupported_value
+        $.retryable: false
+        $.errors[0].field: platform
+        $.errors[0].supported_values: {contains: x}
+---
+name: generate_unknown_style_preset
+description: 存在しない Style_Preset の ID は 400 の unknown_style_preset になる。
+operation: createGenerationJob
+category: invalid_input
+requirements: ["6.9"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        style_preset_id: "no-such-preset-${RANDOM_ID}"
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 400
+      json:
+        $.error_code: unknown_style_preset
+        $.retryable: false
+---
+name: generate_callback_delivery_mode_unsupported
+description: 初版は sync だけに対応するので、Delivery_Mode に callback を指定すると 400 になる。
+operation: createGenerationJob
+category: invalid_input
+requirements: ["17.2", "14.3"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        delivery_mode: callback
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 400
+      json:
+        $.error_code: unsupported_delivery_mode
+        $.retryable: false
+        $.job_id: null
+        $.errors[0].supported_values: {contains: sync}
+---
+name: generate_replay_same_key_same_body
+description: 同じ Idempotency_Key と同じ本文の再送は、同じ Job_ID と Candidate_ID の結果を 200 で返す。
+operation: createGenerationJob
+category: idempotent_retry
+requirements: ["15.3"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+      json:
+        $.status: succeeded
+    capture:
+      job_id: $.job_id
+      candidate_id: $.candidates[0].candidate_id
+  - reuse_idempotency_key: gen
+    request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+      json:
+        $.job_id: "{job_id}"
+        $.status: succeeded
+        $.candidates: {count: 3}
+        $.candidates[0].candidate_id: "{candidate_id}"
+---
+name: generate_same_key_different_body_conflicts
+description: 同じ Idempotency_Key で本文が違うと 409 の idempotency_key_conflict になる。
+operation: createGenerationJob
+category: idempotent_retry
+requirements: ["15.7"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+  - reuse_idempotency_key: gen
+    request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        platform: x
+        event_info:
+          event_name: 秋の収穫祭
+    expect:
+      status: 409
+      json:
+        $.error_code: idempotency_key_conflict
+        $.retryable: false
+        $.job_id: null
+---
+name: generate_same_key_other_client_is_independent
+description: 別の API_Client が同じ Idempotency_Key を使っても、照合されずに独立して処理される。
+operation: createGenerationJob
+category: idempotent_retry
+requirements: ["15.2", "1.6"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - reuse_idempotency_key: gen
+    request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN_OTHER}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        platform: x
+        event_info:
+          event_name: 秋の収穫祭
+    expect:
+      status: 200
+      json:
+        $.status: succeeded
+        $.job_id: {ne: "{job_id}"}
+---
+name: generate_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になり、Generation_Job は作られない。
+operation: createGenerationJob
+category: auth_failure
+requirements: ["1.1", "1.2", "1.4"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+        $.retryable: false
+        $.job_id: {exists: false}
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer invalid-token-${RANDOM_ID}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+        $.retryable: false
+        $.job_id: {exists: false}
+---
+name: generate_auth_checked_before_validation
+description: 認証と権限の判定は、入力の検証より先に行われる（本文が不正でも 401 と 403 になる）。
+operation: createGenerationJob
+category: auth_failure
+requirements: ["1.1"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      body:
+        generation_mode: generate
+        owner_id: ""
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+      body:
+        generation_mode: generate
+        owner_id: ""
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+---
+name: generate_mock_too_long
+description: Mock_Model が文字数の上限を超える本文だけを返すと、422 の length_limit_unmet で failed になる。
+operation: createGenerationJob
+category: behavior
+requirements: ["7.10", "14.9", "16.6", "26.6"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: "[mock:too_long] 春の音楽祭"
+    expect:
+      status: 422
+      json:
+        $.error_code: length_limit_unmet
+        $.retryable: false
+        $.job_id: {type: string}
+    capture:
+      job_id: $.job_id
+  - request:
+      method: GET
+      path: /v1/generation-jobs/{job_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.status: failed
+        $.candidates: {count: 0}
+        $.error.error_code: length_limit_unmet
+        $.error.retryable: false
+---
+name: generate_mock_unavailable_then_new_attempt
+description: 一時的な障害は 503 の model_unavailable（retryable=true）で、同じキーの再送は新しい試行（新しい Job_ID）になる。
+operation: createGenerationJob
+category: idempotent_retry
+requirements: ["14.5", "14.8", "15.6", "26.6"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: "[mock:unavailable] 春の音楽祭"
+    expect:
+      status: 503
+      json:
+        $.error_code: model_unavailable
+        $.retryable: true
+        $.job_id: {type: string}
+    capture:
+      first_job_id: $.job_id
+  - reuse_idempotency_key: gen
+    request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        platform: x
+        event_info:
+          event_name: "[mock:unavailable] 春の音楽祭"
+    expect:
+      status: 503
+      json:
+        $.error_code: model_unavailable
+        $.retryable: true
+        $.job_id: {type: string, ne: "{first_job_id}"}

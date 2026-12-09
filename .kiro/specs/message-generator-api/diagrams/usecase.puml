@@ -1,0 +1,114 @@
+@startuml usecase
+<style>
+root {
+  FontName Helvetica
+  FontSize 12
+  FontColor #000000
+  BackGroundColor #FFFFFF
+  LineColor #000000
+  LineThickness 0.75
+  RoundCorner 0
+  Shadowing 0
+}
+
+title { FontSize 14; FontStyle bold; FontColor #000000 }
+note { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+
+useCaseDiagram {
+  actor     { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  usecase   { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  rectangle { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  arrow     { LineColor #000000; LineThickness 0.75 }
+}
+</style>
+
+title Message_API のユースケースと REST リソース（印のないものは初版）
+left to right direction
+
+actor "End_User" as EU
+actor "運用者" as OP
+
+rectangle "Rails_App（画面と業務データ）" {
+  usecase "イベント情報を入力する" as R1
+  usecase "下書き・要点の箇条書きを書く" as R2
+  usecase "SNS・スタイル・参考文・候補数を選ぶ\n（画面の処理が API を呼ぶ）" as R3
+  usecase "生成・校正・作り直しを頼む\n（Rails_Job が API を呼ぶ）" as R4
+  usecase "候補を見比べ、手直しして\n採用・不採用を決める\n（Rails_App だけで完結）" as R5
+  usecase "これまでの文面を見返す\n（画面の処理が API を呼ぶ）" as R6
+  usecase "退会してデータを消す\n（画面の処理が API を呼ぶ）" as R7
+}
+
+rectangle "Message_API（REST API、/health 以外のパスは /v1 から始まる）" {
+  rectangle "Platform\n/v1/platforms" {
+    usecase "SNS の一覧を取得する\nGET /v1/platforms" as A1
+  }
+  rectangle "Style_Preset\n/v1/style-presets" {
+    usecase "スタイルの一覧を取得する\nGET /v1/style-presets" as A2
+  }
+  rectangle "Generation_Job\n/v1/generation-jobs" {
+    usecase "生成・校正を依頼する\nPOST /v1/generation-jobs\n(generate / from_bullets / proofread)" as A3
+    usecase "依頼の結果を取得する\nGET /v1/generation-jobs/{job_id}" as A4
+    usecase "追加の指示で作り直す\nPOST /v1/generation-jobs/{job_id}/regenerations" as A5
+    usecase "完了を通知する\n【次版】Callback_URL への POST\n【将来版】Completion_Event" as A10
+  }
+  rectangle "Candidate\n/v1/candidates" {
+    usecase "これまでに提示した文章の一覧を取得する\nGET /v1/candidates?owner_id=..." as A6
+    usecase "提示した文章を 1 件取得する\nGET /v1/candidates/{candidate_id}" as A7
+    usecase "良かった文章を伝える【将来版】\nPUT /v1/candidates/{candidate_id}/positive-rating" as A8
+  }
+  rectangle "Owner\n/v1/owners" {
+    usecase "Owner_ID 単位でデータを削除する\nDELETE /v1/owners/{owner_id}" as A9
+  }
+  usecase "稼働を確認する\nGET /health" as A11
+  usecase "これまでの案と\n重複させない" as I1
+  usecase "SNS の制約、日時と URL、\n不適切な内容を確認する" as I2
+}
+
+rectangle "運用（公開 API の外）" {
+  usecase "API_Client を登録し\n権限を設定する" as O1
+  usecase "認証情報を再発行・失効する" as O2
+  usecase "保持期間と呼び出しの上限を設定する" as O3
+  usecase "ログとメトリクスを確認する" as O4
+}
+
+EU --> R1
+EU --> R2
+EU --> R3
+EU --> R4
+EU --> R5
+EU --> R6
+EU --> R7
+
+R3 ..> A1
+R3 ..> A2
+R3 ..> A6
+R4 ..> A3
+R4 ..> A4
+R4 ..> A5
+R4 ..> A10 : 【次版】受け取る
+R5 ..> A8 : 【将来版】
+R6 ..> A6
+R6 ..> A7
+R7 ..> A9
+
+A3 ..> I1 : <<include>>
+A5 ..> I1 : <<include>>
+A3 ..> I2 : <<include>>
+A5 ..> I2 : <<include>>
+
+O1 <-- OP
+O2 <-- OP
+O3 <-- OP
+O4 <-- OP
+A11 <-- OP
+
+note bottom of R5
+  採用・不採用と手直し後の本文は
+  Rails_App が管理し、Message_API には送らない
+end note
+
+note bottom of I1
+  生成した文面はすべて Message_API が保存し、
+  次の生成で既出の案として指示に含める
+end note
+@enduml

@@ -1,0 +1,94 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Message_API を Mock_Model でローカルに動かす SAM テンプレート（要件 26.5、26.9、26.10）。
+  `sam local start-api` で使う。DynamoDB、SSM、Secrets Manager は moto サーバ
+  （verification/local/moto_server.py）に向け、AWS の認証情報はダミー値にする。
+  デプロイ用ではない（本番のスタックは cdk/ にある）。
+
+Parameters:
+  MotoEndpoint:
+    Type: String
+    Default: http://host.docker.internal:5555
+    Description: >
+      Lambda のコンテナから見た moto サーバの URL。Docker Desktop なら host.docker.internal。
+      Linux は start_local.sh が --add-host で host.docker.internal を解決させる。
+  ModelMode:
+    Type: String
+    Default: mock
+    Description: MESSAGE_API_MODEL の値。mock で Mock_Model に切り替わる。
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures: [x86_64]
+    MemorySize: 512
+    Timeout: 60
+    Environment:
+      Variables:
+        # AWS への接続先を moto に向ける（boto3 が AWS_ENDPOINT_URL を読む）
+        AWS_ENDPOINT_URL: !Ref MotoEndpoint
+        # 認証情報とリージョン（AWS_ACCESS_KEY_ID など）は Lambda の予約名なのでここには書かない。
+        # SAM Local がホストの環境変数から渡すので、start_local.sh がダミー値を設定する。
+        TABLE_NAME: message-api-local
+        MESSAGE_API_ENV: local
+        POWERTOOLS_METRICS_NAMESPACE: MessageApiLocal
+        LOG_LEVEL: INFO
+
+Resources:
+  Api:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: local
+      Auth:
+        DefaultAuthorizer: TokenAuthorizer
+        Authorizers:
+          TokenAuthorizer:
+            FunctionArn: !GetAtt AuthorizerFunction.Arn
+            FunctionPayloadType: REQUEST
+            Identity:
+              Headers: [Authorization]
+              ReauthorizeEvery: 0
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      # build/ は build_lambda.sh が作る（src と依存パッケージを同じ場所に置く）
+      CodeUri: build/
+      Handler: message_api.api.handler.lambda_handler
+      Environment:
+        Variables:
+          POWERTOOLS_SERVICE_NAME: message-api
+          MODEL_ID_PARAMETER_NAME: /message-api/local/model/id
+          PLATFORMS_PARAMETER_NAME: /message-api/local/platforms
+          STYLE_PRESETS_PARAMETER_NAME: /message-api/local/style-presets
+          SYNC_TIMEOUT_SECONDS: "25"
+          MESSAGE_API_MODEL_ID: mock-model
+          # mock で Mock_Model を使う（Bedrock を呼ばない）
+          MESSAGE_API_MODEL: !Ref ModelMode
+          CLIENT_CREDENTIALS_SECRET_ARN: message-api/local/client-credentials
+      Events:
+        Health:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /health
+            Method: GET
+            Auth:
+              Authorizer: NONE
+        Proxy:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /{proxy+}
+            Method: ANY
+
+  AuthorizerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: build/
+      Handler: message_api.api.authorizer.lambda_handler
+      Timeout: 10
+      Environment:
+        Variables:
+          POWERTOOLS_SERVICE_NAME: message-api-authorizer

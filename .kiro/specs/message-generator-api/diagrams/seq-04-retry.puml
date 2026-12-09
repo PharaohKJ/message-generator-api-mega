@@ -1,0 +1,75 @@
+@startuml seq-04-retry
+<style>
+root {
+  FontName Helvetica
+  FontSize 12
+  FontColor #000000
+  BackGroundColor #FFFFFF
+  LineColor #000000
+  LineThickness 0.75
+  RoundCorner 0
+  Shadowing 0
+}
+
+title { FontSize 14; FontStyle bold; FontColor #000000 }
+note { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+
+sequenceDiagram {
+  actor       { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  participant { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  database    { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  lifeLine    { BackGroundColor #FFFFFF; LineColor #000000; LineStyle 5-5; LineThickness 0.75 }
+  group       { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  box         { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  arrow       { LineColor #000000; LineThickness 0.75; FontColor #000000 }
+}
+</style>
+
+title シーケンス 4: Rails_Job の再試行（接続の切断、タイムアウト、呼び出し量の制限）
+
+box "Rails_App"
+  participant "Rails_Job" as JOB
+  database "Rails の DB" as RDB
+end box
+box "Message_API（AWS）"
+  participant "Message_API" as API
+  database "保存データ" as ADB
+end box
+
+JOB -> API : POST /v1/generation-jobs（Idempotency_Key = K）
+
+alt 応答が届く前に接続が切れた
+  API -> ADB : Generation_Job を作成する（Job_ID = J1）
+  API -> API : 処理を続け、結果を J1 に記録する
+  JOB -> API : 同じ K、同じ本文で再送する
+  alt J1 がまだ queued か processing
+    API --> JOB : 202 Result_Envelope（Job_ID = J1、現在の状態）
+    JOB -> JOB : 少し待つ
+    JOB -> API : GET /v1/generation-jobs/J1
+    API --> JOB : 200 Result_Envelope（その時点の状態）
+  else J1 が succeeded
+    API --> JOB : 200 J1 の Result_Envelope（生成し直さない）
+  end
+  JOB -> RDB : 結果を保存する
+else Sync_Timeout（初期値 25 秒）を超えた
+  API -> ADB : Generation_Job を作成する（Job_ID = J1）
+  API --> JOB : 504 timeout（retryable=true、Job_ID = J1）
+  JOB -> API : 同じ K、同じ本文で再送する
+  API -> ADB : 新しい試行として Generation_Job を作成する（Job_ID = J2）
+  API --> JOB : 200 Result_Envelope（Job_ID = J2）
+  JOB -> RDB : 結果を保存する
+else 1 秒あたりの呼び出しの上限を超えた
+  API --> JOB : 429 rate_limit_exceeded（retryable=true、Retry-After）\nGeneration_Job は作らない
+  JOB -> JOB : Retry-After の秒数だけ待つ
+  JOB -> API : 同じ K で再送する（K は保持されていないので、初めての依頼として処理される）
+else 再試行しても結果が変わらないエラー（retryable=false）
+  API --> JOB : 400 invalid_request、422 content_policy_violation、\n429 daily_quota_exceeded など
+  JOB -> RDB : 依頼を失敗にし、エラーコードを保存する
+end
+
+note over JOB, API
+  Rails_Job は、応答の retryable だけを見て再試行するかを決める。
+  Idempotency_Key は依頼ごとに Rails 側で採番し、再試行では変えない。
+  daily_quota_exceeded は、応答に含まれるリセット日時以降に実行を予約してよい
+end note
+@enduml

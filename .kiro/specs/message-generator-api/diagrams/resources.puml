@@ -1,0 +1,131 @@
+@startuml resources
+<style>
+root {
+  FontName Helvetica
+  FontSize 12
+  FontColor #000000
+  BackGroundColor #FFFFFF
+  LineColor #000000
+  LineThickness 0.75
+  RoundCorner 0
+  Shadowing 0
+}
+
+title { FontSize 14; FontStyle bold; FontColor #000000 }
+note { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+
+classDiagram {
+  class { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  arrow { LineColor #000000; LineThickness 0.75 }
+}
+</style>
+hide circle
+hide empty methods
+
+title Message_API のエンティティと REST リソース（下段がエンドポイント）
+
+class "API_Client" as AC <<運用者が管理・公開 API なし>> {
+  クライアント ID
+  許可する操作
+  保持期間
+  呼び出しの上限
+}
+
+class "Owner" as OW {
+  Owner_ID（Rails_App が指定）
+  --
+  DELETE /v1/owners/{owner_id}
+}
+
+class "Generation_Job" as GJ {
+  Job_ID
+  状態: queued / processing / succeeded / failed
+  Message_Type / Generation_Mode
+  Platform / 適用した Style_Parameters
+  Event_Info / Bullet_Points / Draft_Message
+  Proofread_Level / 追加指示
+  Reference_Message の一覧
+  親 Job_ID（再生成のとき）
+  Delivery_Mode / Correlation_ID
+  生成モデルの識別子 / テンプレートの版
+  比較対象の Candidate_ID の一覧
+  作成日時 / 更新日時
+  --
+  POST /v1/generation-jobs
+  GET  /v1/generation-jobs/{job_id}
+  POST /v1/generation-jobs/{job_id}/regenerations
+}
+
+class "Candidate" as CA {
+  Candidate_ID
+  Job_ID
+  本文 / ハッシュタグの一覧 / 文字数
+  警告（Consistency_Warning など）
+  反映状況（from_bullets のとき）
+  変更一覧（proofread のとき）
+  作成日時
+  --
+  GET /v1/candidates?owner_id=...
+  GET /v1/candidates/{candidate_id}
+}
+
+class "Platform" as PF {
+  Platform の ID / 表示名
+  Platform_Profile（文字数の上限と数え方、
+  ハッシュタグの数の上限、URL の数え方）
+  --
+  GET /v1/platforms
+}
+
+class "Style_Preset" as SP {
+  ID / 表示名 / 説明
+  Style_Parameters
+  既定かどうか
+  --
+  GET /v1/style-presets
+}
+
+class "Positive_Rating【将来版】" as PR {
+  Candidate_ID
+  記録日時
+  --
+  PUT    /v1/candidates/{candidate_id}/positive-rating
+  DELETE /v1/candidates/{candidate_id}/positive-rating
+}
+
+class "Idempotency_Key の記録" as IK <<内部・公開 API なし>> {
+  Idempotency_Key
+  操作の種類 / リクエスト本文
+  Job_ID
+  受信日時（24 時間保持）
+}
+
+class "Result_Envelope" as RE <<dataType>> {
+  Job_ID / 親 Job_ID / 状態
+  Candidate の一覧 / 警告 / エラー
+  適用した Style_Parameters ほか
+}
+
+AC "1" -- "*" OW : 区分する
+OW "1" -- "*" GJ : 持つ
+GJ "1" *-- "0..5" CA : 結果
+GJ "0..1" -- "*" GJ : 親 Job（再生成）
+GJ "*" --> "1" PF : 対象の SNS
+GJ "*" --> "0..1" SP : 指定したスタイル
+GJ "*" ..> "0..5" CA : Reference_Message\n（Candidate_ID で指定）
+GJ "*" ..> "0..20" CA : 比較対象の Candidate\n（既出の案）
+CA "1" -- "0..1" PR
+IK "*" --> "1" GJ
+GJ ..> RE : 結果を表す
+
+note bottom of RE
+  同期レスポンス、GET /v1/generation-jobs/{job_id}、
+  【次版】コールバックの本文、【将来版】Completion_Event で
+  同じ形式を使う
+end note
+
+note right of CA
+  Rails_App 側の採用・不採用にかかわらず保存し、
+  一覧と 1 件の取得で取り出せる
+end note
+@enduml

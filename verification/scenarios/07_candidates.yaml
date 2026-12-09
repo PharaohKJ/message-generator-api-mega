@@ -1,0 +1,475 @@
+# GET /v1/candidates（searchCandidates）と GET /v1/candidates/{candidate_id}（getCandidate）。
+# 検索は Owner_ID ごとに分けるため、シナリオごとに owner-${RANDOM_ID} を使う。
+name: search_candidates_normal
+description: 生成した 3 件の Candidate が検索で返り、各項目が Message_History の形になっている。
+operation: searchCandidates
+category: normal
+requirements: ["8.1", "8.7", "8.12"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        candidate_count: 3
+        event_info:
+          event_ref: "event-${RANDOM_ID}"
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: 3}
+        $.next_cursor: null
+        $.items[0].candidate_id: {type: string}
+        $.items[0].job_id: "{job_id}"
+        $.items[0].body: {type: string}
+        $.items[0].generation_mode: generate
+        $.items[0].platform: x
+        $.items[0].event_name: 春の音楽祭
+        $.items[0].event_ref: "event-${RANDOM_ID}"
+        $.items[0].created_at: {type: string}
+---
+name: search_candidates_filters
+description: キーワード、Platform、Event_Ref の条件で絞り込める。条件に合わなければ空の一覧が返る。
+operation: searchCandidates
+category: normal
+requirements: ["8.1", "8.3", "8.8"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        candidate_count: 3
+        event_info:
+          event_ref: "event-${RANDOM_ID}"
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}&platform=x&event_ref=event-${RANDOM_ID}&keyword=音楽祭
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: 3}
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}&platform=instagram
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: 0}
+        $.next_cursor: null
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}&keyword=存在しない文字列-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: 0}
+---
+name: search_candidates_cursor_paging
+description: limit=2 で 3 件を 2 ページに分け、カーソルで続きを重複なく取得できる。
+operation: searchCandidates
+category: normal
+requirements: ["8.5", "8.6", "8.10"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        candidate_count: 3
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}&limit=2
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: 2}
+        $.next_cursor: {type: string}
+    capture:
+      cursor: $.next_cursor
+      first_id: $.items[0].candidate_id
+      second_id: $.items[1].candidate_id
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}&limit=2&cursor={cursor}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: 1}
+        $.items[*].candidate_id: {not_contains: "{first_id}"}
+        $.next_cursor: null
+---
+name: search_candidates_repeat_same_result
+description: 同じ検索を繰り返すと、同じ順序で同じ結果が返る（GET の冪等性）。
+operation: searchCandidates
+category: idempotent_retry
+requirements: ["8.5"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        candidate_count: 3
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+    capture:
+      id_0: $.items[0].candidate_id
+      id_1: $.items[1].candidate_id
+      id_2: $.items[2].candidate_id
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: 3}
+        $.items[0].candidate_id: "{id_0}"
+        $.items[1].candidate_id: "{id_1}"
+        $.items[2].candidate_id: "{id_2}"
+---
+name: search_candidates_without_owner_id
+description: owner_id がない検索は 400 で、項目名 owner_id が示される。
+operation: searchCandidates
+category: invalid_input
+requirements: ["8.2", "14.2"]
+steps:
+  - request:
+      method: GET
+      path: /v1/candidates
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 400
+      json:
+        $.error_code: invalid_request
+        $.retryable: false
+        $.errors[*].field: {contains: owner_id}
+---
+name: search_candidates_collects_all_errors
+description: limit の範囲外と、終了日時が開始日時より前の指定が、1 回の 400 応答にまとまる。
+operation: searchCandidates
+category: invalid_input
+requirements: ["8.2", "14.2"]
+steps:
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}&limit=101&created_from=2025-05-10T00:00:00%2B09:00&created_to=2025-05-01T00:00:00%2B09:00
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 400
+      json:
+        $.error_code: invalid_request
+        $.errors[*].field: {contains_all: [limit, created_to]}
+---
+name: search_candidates_foreign_cursor_is_rejected
+description: 発行されていないカーソルは 400 になる。
+operation: searchCandidates
+category: invalid_input
+requirements: ["8.9"]
+steps:
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}&cursor=not-a-cursor-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 400
+      json:
+        $.error_code: invalid_request
+---
+name: search_candidates_other_client_sees_nothing
+description: 別の API_Client は、Owner_ID が同じでも Candidate を見られず、空の一覧が返る。
+operation: searchCandidates
+category: behavior
+requirements: ["1.6", "8.1"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN_OTHER}"
+    expect:
+      status: 200
+      json:
+        $.items: {count: 0}
+        $.next_cursor: null
+---
+name: search_candidates_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。
+operation: searchCandidates
+category: auth_failure
+requirements: ["1.2", "1.4"]
+steps:
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+        $.retryable: false
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer invalid-token-${RANDOM_ID}"
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: GET
+      path: /v1/candidates?owner_id=owner-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+        $.retryable: false
+---
+name: get_candidate_normal
+description: Candidate_ID で取得すると、Candidate に生成元の情報と作成日時を加えた項目が 200 で返る。
+operation: getCandidate
+category: normal
+requirements: ["8.4", "2.5"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_ref: "event-${RANDOM_ID}"
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+      candidate_id: $.candidates[0].candidate_id
+      body: $.candidates[0].body
+  - request:
+      method: GET
+      path: /v1/candidates/{candidate_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.candidate_id: "{candidate_id}"
+        $.job_id: "{job_id}"
+        $.body: "{body}"
+        $.hashtags: {type: array}
+        $.length: {type: integer, gte: 1}
+        $.warnings: {type: array}
+        $.generation_mode: generate
+        $.platform: x
+        $.event_name: 春の音楽祭
+        $.event_ref: "event-${RANDOM_ID}"
+        $.created_at: {type: string}
+---
+name: get_candidate_repeat_same_result
+description: 同じ Candidate_ID の取得を繰り返しても、同じ結果になる（GET の冪等性）。
+operation: getCandidate
+category: idempotent_retry
+requirements: ["8.4"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      candidate_id: $.candidates[0].candidate_id
+  - request:
+      method: GET
+      path: /v1/candidates/{candidate_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+    capture:
+      body: $.body
+      created_at: $.created_at
+  - request:
+      method: GET
+      path: /v1/candidates/{candidate_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.candidate_id: "{candidate_id}"
+        $.body: "{body}"
+        $.created_at: "{created_at}"
+---
+name: get_candidate_unknown_id_is_not_found
+description: 存在しない Candidate_ID は 404 の not_found になる。
+operation: getCandidate
+category: invalid_input
+requirements: ["8.11"]
+steps:
+  - request:
+      method: GET
+      path: /v1/candidates/cand-does-not-exist-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 404
+      json:
+        $.error_code: not_found
+        $.retryable: false
+---
+name: get_candidate_of_other_client_is_not_found
+description: 別の API_Client の Candidate_ID は、存在しない場合と同じ 404 の応答になる。
+operation: getCandidate
+category: behavior
+requirements: ["1.6", "8.11"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      candidate_id: $.candidates[0].candidate_id
+  - request:
+      method: GET
+      path: /v1/candidates/{candidate_id}
+      headers:
+        Authorization: "Bearer ${TOKEN_OTHER}"
+    expect:
+      status: 404
+      json:
+        $.error_code: not_found
+---
+name: get_candidate_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。
+operation: getCandidate
+category: auth_failure
+requirements: ["1.2", "1.4"]
+steps:
+  - request:
+      method: GET
+      path: /v1/candidates/cand-does-not-exist-${RANDOM_ID}
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+        $.retryable: false
+  - request:
+      method: GET
+      path: /v1/candidates/cand-does-not-exist-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer invalid-token-${RANDOM_ID}"
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: GET
+      path: /v1/candidates/cand-does-not-exist-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+        $.retryable: false

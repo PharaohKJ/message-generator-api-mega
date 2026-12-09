@@ -1,0 +1,418 @@
+# POST /v1/generation-jobs/{job_id}/regenerations（createRegeneration）。
+# 各シナリオの最初のステップで、元になる Generation_Job を generate で作る。
+name: regenerate_normal
+description: 追加指示で再生成すると、親 Job_ID を持つ新しい Generation_Job ができ、元の結果は変わらない。
+operation: createRegeneration
+category: normal
+requirements: ["10.1", "10.2", "10.9", "11.3", "3.7"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+      parent_body: $.candidates[0].body
+  - request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        correlation_id: "corr-${RANDOM_ID}"
+        additional_instruction: もう少しやわらかい表現にしてください
+    expect:
+      status: 200
+      json:
+        $.job_id: {type: string, ne: "{job_id}"}
+        $.parent_job_id: "{job_id}"
+        $.status: succeeded
+        $.generation_mode: generate
+        $.correlation_id: "corr-${RANDOM_ID}"
+        $.candidates: {count: 3}
+        $.candidates[*].body: {not_contains: "{parent_body}"}
+  - request:
+      method: GET
+      path: /v1/generation-jobs/{job_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.status: succeeded
+        $.parent_job_id: null
+        $.candidates[0].body: "{parent_body}"
+---
+name: regenerate_missing_instruction
+description: 追加指示がないと 400 で、項目名 additional_instruction が示される。
+operation: createRegeneration
+category: invalid_input
+requirements: ["10.5", "14.2"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+    expect:
+      status: 400
+      json:
+        $.error_code: invalid_request
+        $.job_id: null
+        $.errors[*].field: {contains: additional_instruction}
+---
+name: regenerate_candidate_not_in_parent_job
+description: 元の Generation_Job の Candidate でない Candidate_ID は 400 の candidate_not_in_parent_job になる。
+operation: createRegeneration
+category: invalid_input
+requirements: ["10.8"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: 短くしてください
+        candidate_id: "cand-not-in-parent-${RANDOM_ID}"
+    expect:
+      status: 400
+      json:
+        $.error_code: candidate_not_in_parent_job
+        $.retryable: false
+---
+name: regenerate_unknown_parent_job
+description: 存在しない元の Job_ID は 404 の not_found になる。
+operation: createRegeneration
+category: invalid_input
+requirements: ["10.6"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: 短くしてください
+    expect:
+      status: 404
+      json:
+        $.error_code: not_found
+        $.retryable: false
+---
+name: regenerate_parent_of_other_client_is_not_found
+description: 別の API_Client の Generation_Job を元にすると、Owner_ID が同じでも 404 になる。
+operation: createRegeneration
+category: behavior
+requirements: ["1.6", "10.6"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN_OTHER}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: 短くしてください
+    expect:
+      status: 404
+      json:
+        $.error_code: not_found
+---
+name: regenerate_replay_same_key_same_body
+description: 同じ Idempotency_Key と同じ本文の再送は、同じ Job_ID の結果を 200 で返す。
+operation: createRegeneration
+category: idempotent_retry
+requirements: ["15.3"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: 短くしてください
+    expect:
+      status: 200
+    capture:
+      regen_job_id: $.job_id
+      regen_candidate_id: $.candidates[0].candidate_id
+  - reuse_idempotency_key: regen
+    request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        additional_instruction: 短くしてください
+    expect:
+      status: 200
+      json:
+        $.job_id: "{regen_job_id}"
+        $.candidates[0].candidate_id: "{regen_candidate_id}"
+---
+name: regenerate_same_key_different_instruction_conflicts
+description: 同じ Idempotency_Key で追加指示が違うと 409 の idempotency_key_conflict になる。
+operation: createRegeneration
+category: idempotent_retry
+requirements: ["15.7"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: 短くしてください
+    expect:
+      status: 200
+  - reuse_idempotency_key: regen
+    request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        additional_instruction: 長くしてください
+    expect:
+      status: 409
+      json:
+        $.error_code: idempotency_key_conflict
+        $.retryable: false
+---
+name: regenerate_auth_failure
+description: トークンなし、不正なトークンは 401、権限のないトークンは 403 になる。
+operation: createRegeneration
+category: auth_failure
+requirements: ["1.2", "1.4"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}/regenerations
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: 短くしてください
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+        $.retryable: false
+  - request:
+      method: POST
+      path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}/regenerations
+      headers:
+        Authorization: "Bearer invalid-token-${RANDOM_ID}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: 短くしてください
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: POST
+      path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: 短くしてください
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+        $.retryable: false
+---
+name: regenerate_mock_duplicate
+description: Mock_Model がこれまでの案と同じ本文だけを返すと、422 の no_new_candidate で failed になる。
+operation: createRegeneration
+category: behavior
+requirements: ["11.4", "11.6", "26.6"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: "[mock:duplicate] もう一度"
+    expect:
+      status: 422
+      json:
+        $.error_code: no_new_candidate
+        $.retryable: false
+        $.job_id: {type: string}
+---
+name: regenerate_mock_unavailable
+description: 一時的な障害は 503 の model_unavailable（retryable=true）になり、元の結果は変わらない。
+operation: createRegeneration
+category: behavior
+requirements: ["14.5", "10.9", "26.6"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: POST
+      path: /v1/generation-jobs/{job_id}/regenerations
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:regen}"
+        additional_instruction: "[mock:unavailable] もう一度"
+    expect:
+      status: 503
+      json:
+        $.error_code: model_unavailable
+        $.retryable: true
+  - request:
+      method: GET
+      path: /v1/generation-jobs/{job_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.status: succeeded
+        $.candidates: {count: 3}

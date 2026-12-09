@@ -1,0 +1,215 @@
+# GET /v1/generation-jobs/{job_id}（getGenerationJob）。
+# 存在しない Job_ID は入力の検証失敗の区分として扱う（OpenAPI に 400 の定義がなく、404 で示す）。
+name: get_job_normal
+description: Job_ID で取得すると、生成したときと同じ件数、同じ内容の Candidate を持つ Result_Envelope が 200 で返る。
+operation: getGenerationJob
+category: normal
+requirements: ["2.6", "2.11", "17.3", "17.4"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        correlation_id: "corr-${RANDOM_ID}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+      candidate_id: $.candidates[0].candidate_id
+      body: $.candidates[0].body
+  - request:
+      method: GET
+      path: /v1/generation-jobs/{job_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.job_id: "{job_id}"
+        $.status: succeeded
+        $.message_type: sns_post
+        $.generation_mode: generate
+        $.platform: x
+        $.correlation_id: "corr-${RANDOM_ID}"
+        $.candidates: {count: 3}
+        $.candidates[0].candidate_id: "{candidate_id}"
+        $.candidates[0].body: "{body}"
+        $.created_at: {type: string}
+        $.updated_at: {type: string}
+---
+name: get_job_failed_mock_unavailable_is_200_with_error
+description: failed の Generation_Job も 200 で返り、状態とエラーは本文で示される。
+operation: getGenerationJob
+category: normal
+requirements: ["2.6", "2.12", "14.9", "17.4", "17.10"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: "[mock:unavailable] 春の音楽祭"
+    expect:
+      status: 503
+      json:
+        $.error_code: model_unavailable
+    capture:
+      job_id: $.job_id
+  - request:
+      method: GET
+      path: /v1/generation-jobs/{job_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.job_id: "{job_id}"
+        $.status: failed
+        $.candidates: {count: 0}
+        $.error.error_code: model_unavailable
+        $.error.retryable: true
+        $.error.message: {type: string}
+---
+name: get_job_repeat_same_result
+description: 同じ Job_ID の取得を繰り返しても、同じ結果になる（GET の冪等性）。
+operation: getGenerationJob
+category: idempotent_retry
+requirements: ["2.11"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: GET
+      path: /v1/generation-jobs/{job_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+    capture:
+      candidate_id: $.candidates[0].candidate_id
+      updated_at: $.updated_at
+  - request:
+      method: GET
+      path: /v1/generation-jobs/{job_id}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 200
+      json:
+        $.job_id: "{job_id}"
+        $.status: succeeded
+        $.candidates[0].candidate_id: "{candidate_id}"
+        $.updated_at: "{updated_at}"
+---
+name: get_job_unknown_id_is_not_found
+description: 存在しない Job_ID は 404 の not_found になる。
+operation: getGenerationJob
+category: invalid_input
+requirements: ["2.7"]
+steps:
+  - request:
+      method: GET
+      path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+    expect:
+      status: 404
+      json:
+        $.error_code: not_found
+        $.retryable: false
+        $.message: {type: string}
+---
+name: get_job_of_other_client_is_not_found
+description: 別の API_Client の Job_ID は、存在しない場合と同じ 404 の応答になる。
+operation: getGenerationJob
+category: behavior
+requirements: ["1.6", "2.7"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: generate
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
+        platform: x
+        event_info:
+          event_name: 春の音楽祭
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+  - request:
+      method: GET
+      path: /v1/generation-jobs/{job_id}
+      headers:
+        Authorization: "Bearer ${TOKEN_OTHER}"
+    expect:
+      status: 404
+      json:
+        $.error_code: not_found
+        $.retryable: false
+---
+name: get_job_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。
+operation: getGenerationJob
+category: auth_failure
+requirements: ["1.2", "1.4"]
+steps:
+  - request:
+      method: GET
+      path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+        $.retryable: false
+  - request:
+      method: GET
+      path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer invalid-token-${RANDOM_ID}"
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: GET
+      path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+        $.retryable: false

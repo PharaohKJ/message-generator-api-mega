@@ -1,0 +1,89 @@
+# CI（要件 26.12）。
+# Mock_Model の Test_Scenario を、外部ネットワークと AWS 認証情報なしで実行する。
+# 生成モデルには接続しない。moto と local_gateway.py（start_local.sh --no-sam）で API を立てる。
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # 実環境の認証情報を使わない（ダミー値）
+      AWS_ACCESS_KEY_ID: dummy
+      AWS_SECRET_ACCESS_KEY: dummy
+      AWS_DEFAULT_REGION: ap-northeast-1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            cdk/requirements.txt
+            verification/local/requirements.txt
+
+      # CDK のライブラリ（jsii）が Node.js を使う
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+
+      - name: 依存パッケージを入れる
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+          pip install -r cdk/requirements.txt
+
+      - name: ruff（lint）
+        run: ruff check .
+
+      - name: ruff（format）
+        run: ruff format --check .
+
+      - name: mypy
+        run: mypy src
+
+      - name: pytest
+        run: pytest
+
+      - name: CDK のテスト
+        working-directory: cdk
+        run: python -m pytest tests
+
+      - name: Ruby の単体テスト（run_scenarios.rb）
+        run: ruby verification/test/run_scenarios_test.rb
+
+      - name: Ruby の単体テスト（Sample_Client）
+        run: ruby verification/sample_client/test/message_api_client_test.rb
+
+      - name: Test_Scenario を Mock_Model で実行する
+        run: |
+          set -euo pipefail
+          export TOKEN=ci-token-main TOKEN_NO_PERMISSION=ci-token-noperm TOKEN_OTHER=ci-token-other
+          export API_PORT=3000 MOTO_PORT=5555
+          verification/local/start_local.sh --no-sam > start_local.log 2>&1 &
+          START_PID=$!
+          trap 'kill "$START_PID" 2>/dev/null || true' EXIT
+          for _ in $(seq 1 120); do
+            if curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/null 2>&1; then break; fi
+            kill -0 "$START_PID" 2>/dev/null || { cat start_local.log; exit 1; }
+            sleep 1
+          done
+          curl -fsS "http://127.0.0.1:$API_PORT/health" >/dev/null || { cat start_local.log; exit 1; }
+          MESSAGE_API_BASE_URL="http://127.0.0.1:$API_PORT" ruby verification/run_scenarios.rb
+
+      - name: 起動ログを表示する（失敗時）
+        if: failure()
+        run: cat start_local.log || true

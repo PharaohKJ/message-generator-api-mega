@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "message-api"
+version = "0.1.0"
+description = "Message_API: 投稿文などのメッセージを生成・校正する API"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.34",
+    "aws-lambda-powertools[all]>=3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "hypothesis>=6.100",
+    "moto[dynamodb]>=5",
+    "ruff>=0.6",
+    "mypy>=1.10",
+    "pyyaml>=6",
+    "openapi-spec-validator>=0.7",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+extend-exclude = [".kiro", "cdk/cdk.out"]
+target-version = "py312"
+src = ["src", "tests", "cdk"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+ignore_missing_imports = true

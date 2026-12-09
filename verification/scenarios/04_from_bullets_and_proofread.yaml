@@ -1,0 +1,430 @@
+# POST /v1/generation-jobs（createGenerationJob）の Generation_Mode が from_bullets と proofread のケース。
+name: from_bullets_normal_without_event_info
+description: Event_Info なしで Bullet_Points から生成でき、反映状況が項目と同じ件数と順で付く。
+operation: createGenerationJob
+category: normal
+requirements: ["4.1", "4.3", "4.5", "4.8"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: from_bullets
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
+        platform: instagram
+        bullet_points:
+          - 来場者全員に記念品をプレゼント
+          - 雨天でも開催
+        candidate_count: 2
+    expect:
+      status: 200
+      json:
+        $.status: succeeded
+        $.generation_mode: from_bullets
+        $.candidates: {count: 2}
+        $.candidates[0].bullet_reflections: {count: 2}
+        $.candidates[0].bullet_reflections[0].index: 1
+        $.candidates[0].bullet_reflections[1].index: 2
+        $.candidates[0].bullet_reflections[0].status: {type: string}
+---
+name: from_bullets_empty_list_is_rejected
+description: Bullet_Points が空だと 400 で、項目名 bullet_points が示される。
+operation: createGenerationJob
+category: invalid_input
+requirements: ["4.2", "4.6"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: from_bullets
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
+        platform: x
+        bullet_points: []
+    expect:
+      status: 400
+      json:
+        $.error_code: invalid_request
+        $.job_id: null
+        $.errors[*].field: {contains: bullet_points}
+---
+name: from_bullets_blank_item_is_located
+description: 空白だけの項目は、その項目の位置を示して 400 になる。
+operation: createGenerationJob
+category: invalid_input
+requirements: ["4.6", "14.2"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: from_bullets
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
+        platform: x
+        bullet_points:
+          - 開催日は 5 月 10 日
+          - "   "
+    expect:
+      status: 400
+      json:
+        $.error_code: invalid_request
+        $.errors[*].field: {contains: "bullet_points[1]"}
+---
+name: from_bullets_replay_same_key_same_body
+description: 同じ Idempotency_Key と同じ本文の再送は、同じ Job_ID の結果を 200 で返す。
+operation: createGenerationJob
+category: idempotent_retry
+requirements: ["15.3"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: from_bullets
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
+        platform: x
+        bullet_points:
+          - 来場者全員に記念品をプレゼント
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+      candidate_id: $.candidates[0].candidate_id
+  - reuse_idempotency_key: bullets
+    request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: from_bullets
+        owner_id: "owner-${RANDOM_ID}"
+        platform: x
+        bullet_points:
+          - 来場者全員に記念品をプレゼント
+    expect:
+      status: 200
+      json:
+        $.job_id: "{job_id}"
+        $.candidates[0].candidate_id: "{candidate_id}"
+---
+name: from_bullets_auth_failure
+description: トークンなし、不正なトークンは 401、権限のないトークンは 403 になる。
+operation: createGenerationJob
+category: auth_failure
+requirements: ["1.2", "1.4"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      body:
+        generation_mode: from_bullets
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
+        platform: x
+        bullet_points: [開催日は 5 月 10 日]
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer invalid-token-${RANDOM_ID}"
+      body:
+        generation_mode: from_bullets
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
+        platform: x
+        bullet_points: [開催日は 5 月 10 日]
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+      body:
+        generation_mode: from_bullets
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
+        platform: x
+        bullet_points: [開催日は 5 月 10 日]
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+---
+name: proofread_normal
+description: 連続する全角スペースを直した Candidate が 1 件だけ返り、変更一覧と適用した Proofread_Level を持つ。
+operation: createGenerationJob
+category: normal
+requirements: ["5.1", "5.3", "5.5", "5.7", "5.10"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        draft_message: "春の音楽祭　　を開催します"
+        candidate_count: 5
+    expect:
+      status: 200
+      json:
+        $.status: succeeded
+        $.generation_mode: proofread
+        $.proofread_level: standard
+        $.candidates: {count: 1}
+        $.candidates[0].body: "春の音楽祭　を開催します"
+        $.candidates[0].changes: {count: 1}
+        $.candidates[0].changes[0].before: "　　"
+        $.candidates[0].changes[0].after: "　"
+        $.candidates[0].changes[0].start: 5
+        $.candidates[0].changes[0].end: 7
+        $.candidates[0].changes[0].kind: notation
+        $.candidates[0].changes[0].reason: {type: string}
+---
+name: proofread_no_change
+description: 直す箇所がなければ、下書きと同じ本文と 0 件の変更一覧を返す。
+operation: createGenerationJob
+category: normal
+requirements: ["5.9"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        proofread_level: minimal
+        draft_message: 春の音楽祭を開催します
+    expect:
+      status: 200
+      json:
+        $.status: succeeded
+        $.proofread_level: minimal
+        $.candidates: {count: 1}
+        $.candidates[0].body: 春の音楽祭を開催します
+        $.candidates[0].changes: {count: 0}
+---
+name: proofread_empty_draft_is_rejected
+description: 下書きが 0 文字だと 400 で、項目名 draft_message が示される。
+operation: createGenerationJob
+category: invalid_input
+requirements: ["5.12", "14.2"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        draft_message: ""
+    expect:
+      status: 400
+      json:
+        $.error_code: invalid_request
+        $.job_id: null
+        $.errors[*].field: {contains: draft_message}
+---
+name: proofread_unsupported_level
+description: 対応していない Proofread_Level は 400 の unsupported_value になり、対応している値の一覧を返す。
+operation: createGenerationJob
+category: invalid_input
+requirements: ["5.11", "14.4"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        proofread_level: extreme
+        draft_message: 春の音楽祭を開催します
+    expect:
+      status: 400
+      json:
+        $.error_code: unsupported_value
+        $.errors[0].field: proofread_level
+        $.errors[0].supported_values: {contains_all: [minimal, standard, rewrite]}
+---
+name: proofread_replay_same_key_same_body
+description: 同じ Idempotency_Key と同じ本文の再送は、同じ Job_ID の結果を 200 で返す。
+operation: createGenerationJob
+category: idempotent_retry
+requirements: ["15.3"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        draft_message: "春の音楽祭　　を開催します"
+    expect:
+      status: 200
+    capture:
+      job_id: $.job_id
+      candidate_id: $.candidates[0].candidate_id
+  - reuse_idempotency_key: proof
+    request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        platform: x
+        draft_message: "春の音楽祭　　を開催します"
+    expect:
+      status: 200
+      json:
+        $.job_id: "{job_id}"
+        $.candidates[0].candidate_id: "{candidate_id}"
+---
+name: proofread_same_key_other_operation_conflicts
+description: 同じ Idempotency_Key で Generation_Mode が違う依頼は、409 の idempotency_key_conflict になる。
+operation: createGenerationJob
+category: idempotent_retry
+requirements: ["15.7"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        draft_message: 春の音楽祭を開催します
+    expect:
+      status: 200
+  - reuse_idempotency_key: proof
+    request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: from_bullets
+        owner_id: "owner-${RANDOM_ID}"
+        platform: x
+        bullet_points: [春の音楽祭を開催します]
+    expect:
+      status: 409
+      json:
+        $.error_code: idempotency_key_conflict
+        $.retryable: false
+---
+name: proofread_auth_failure
+description: トークンなし、不正なトークンは 401、権限のないトークンは 403 になる。
+operation: createGenerationJob
+category: auth_failure
+requirements: ["1.2", "1.4"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        draft_message: 春の音楽祭を開催します
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer invalid-token-${RANDOM_ID}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        draft_message: 春の音楽祭を開催します
+    expect:
+      status: 401
+      json:
+        $.error_code: unauthorized
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        draft_message: 春の音楽祭を開催します
+    expect:
+      status: 403
+      json:
+        $.error_code: forbidden
+---
+name: proofread_mock_too_long
+description: Mock_Model が上限を超える追記をすると、422 の length_limit_unmet で failed になる。
+operation: createGenerationJob
+category: behavior
+requirements: ["7.10", "26.6"]
+steps:
+  - request:
+      method: POST
+      path: /v1/generation-jobs
+      headers:
+        Authorization: "Bearer ${TOKEN}"
+      body:
+        generation_mode: proofread
+        owner_id: "owner-${RANDOM_ID}"
+        idempotency_key: "${IDEMPOTENCY_KEY:proof}"
+        platform: x
+        draft_message: "[mock:too_long] 春の音楽祭を開催します"
+    expect:
+      status: 422
+      json:
+        $.error_code: length_limit_unmet
+        $.retryable: false
+        $.job_id: {type: string}

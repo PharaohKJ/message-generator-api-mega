@@ -1,0 +1,4 @@
+# moto サーバと、ローカル検証の補助スクリプトに必要なパッケージ（start_local.sh が専用の venv に入れる）
+moto[server,dynamodb,ssm,secretsmanager]>=5
+boto3>=1.34
+aws-lambda-powertools>=3.0

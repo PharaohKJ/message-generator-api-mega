@@ -1,0 +1,108 @@
+@startuml deployment
+<style>
+root {
+  FontName Helvetica
+  FontSize 12
+  FontColor #000000
+  BackGroundColor #FFFFFF
+  LineColor #000000
+  LineThickness 0.75
+  RoundCorner 0
+  Shadowing 0
+}
+
+title { FontSize 14; FontStyle bold; FontColor #000000 }
+note { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+
+componentDiagram {
+  actor     { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  component { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  package   { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  node      { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  database  { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  rectangle { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  arrow     { LineColor #000000; LineThickness 0.75 }
+}
+</style>
+
+title Message_API の AWS 配置図（実線が初版。【あとで】【後日】【次版】【将来版】は初版では作らない）
+
+node "Rails_App（既存の環境）" as rails {
+  component "Rails_Job\n（API_Client）" as job
+}
+
+node "開発者・CI（Rails なしで試す）" as devenv {
+  component "Ruby サンプルスクリプト\n（Rails 側の手本・動作確認）" as rubycli
+  component "ローカル実行\n（SAM Local / LocalStack）" as local
+}
+
+rectangle "AWS: 東京リージョン（ap-northeast-1）" as tokyo {
+  component "API Gateway\nリージョン REST API\n（Usage Plan で流量を制限。初版は\nAPI_Client 単位。将来はプロジェクト単位も検討）" as apigw
+  component "Lambda\nAPI_Client オーソライザー\n（認証・権限・流量キー）" as authz
+  component "Lambda: API ハンドラ\n（Python）\n生成・校正・再生成・取得・\n一覧・削除・ヘルスチェック" as handler
+
+  node "複数の AZ にまたがる（要件 24.5）" as multiaz {
+    database "DynamoDB\nGeneration_Job / Candidate /\nIdempotency_Key / API_Client 設定 /\n日次カウンタ（TTL + KMS 暗号化）" as ddb
+  }
+
+  component "Amazon Bedrock\nオンデマンド推論（東京のみ）\n（生成モデル）" as bedrock
+  component "Bedrock Guardrails\nContent_Policy\n【あとで。初版は素通り】" as guard
+  component "Secrets Manager\n署名用シークレット・認証情報" as secrets
+  component "SSM Parameter Store\nモデル識別子・Platform_Profile・\nStyle_Preset" as ssm
+  component "CloudWatch Logs / Metrics /\nLogs Insights（構造化ログ）" as cw
+  component "CloudWatch Alarms【あとで】" as alarm
+  component "SNS（運用者への通知）【あとで】" as opsns
+  component "KMS" as kms
+
+  component "EventBridge Scheduler\n（保持期間・削除の掃き取り）" as sched
+  component "Lambda: 削除ワーカー" as delworker
+}
+
+rectangle "AWS: 大阪リージョン（ap-northeast-3）\n【後日。初版では呼ばない】" as osaka {
+  component "Amazon Bedrock\n（クロスリージョン推論の振り分け先）" as bedrock2
+}
+
+package "次版・将来版（初版では作らない）" as future {
+  component "SQS（生成ジョブのキュー）" as sqs
+  component "Lambda: 生成ワーカー" as worker
+  component "Lambda: コールバック送信\n【次版】" as cbsender
+  component "EventBridge / SNS\nCompletion_Event【将来版】" as pubsub
+}
+
+job --> apigw : HTTPS\nPOST/GET/DELETE /v1/...
+rubycli ..> apigw : HTTPS（Rails なしで試す）
+rubycli ..> local : ローカルの URL で試す
+local ..> handler : 同等のハンドラを起動
+apigw --> authz : 認証・権限・流量キーの判定
+apigw --> handler : 同期呼び出し\n（統合タイムアウトは\n約 30 秒に引き上げ）
+handler --> ddb : 読み書き\n（条件付き書き込みで冪等性）
+handler --> bedrock : 生成・校正
+handler ..> guard : 入力・出力の検査【あとで】
+bedrock ..> bedrock2 : 【後日】スループット拡張のとき\n需要に応じて振り分け（データは日本国内）
+handler --> secrets : 実行時に読み込む
+handler --> ssm : 設定を読み込む
+handler --> cw : 構造化ログ・メトリクス
+cw ..> alarm : 【あとで】
+alarm ..> opsns : 【あとで】5xx 率などの通知
+ddb ..> kms : 保存データを暗号化
+secrets ..> kms
+
+sched --> delworker : 定期実行
+delworker --> ddb : 期限切れ・Owner 単位の削除
+
+handler ..> sqs : 【次版・将来版】queued で投入
+sqs ..> worker
+worker ..> ddb
+worker ..> bedrock
+worker ..> cbsender : 【次版】
+cbsender ..> job : 【次版】HTTPS POST\n（Callback_URL、署名つき）
+worker ..> pubsub : 【将来版】
+pubsub ..> job : 【将来版】購読
+
+note bottom of handler
+  初版の同期レスポンス: ハンドラが Bedrock の完了まで待ち、
+  Result_Envelope を返す。Lambda のタイムアウトは Sync_Timeout
+  （初期値 25 秒）より長くし、API Gateway の統合タイムアウトも
+  それより長くする
+end note
+@enduml

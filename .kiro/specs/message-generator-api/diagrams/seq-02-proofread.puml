@@ -1,0 +1,78 @@
+@startuml seq-02-proofread
+<style>
+root {
+  FontName Helvetica
+  FontSize 12
+  FontColor #000000
+  BackGroundColor #FFFFFF
+  LineColor #000000
+  LineThickness 0.75
+  RoundCorner 0
+  Shadowing 0
+}
+
+title { FontSize 14; FontStyle bold; FontColor #000000 }
+note { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+
+sequenceDiagram {
+  actor       { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  participant { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  database    { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  lifeLine    { BackGroundColor #FFFFFF; LineColor #000000; LineStyle 5-5; LineThickness 0.75 }
+  group       { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  box         { BackGroundColor #FFFFFF; LineColor #000000; FontColor #000000 }
+  arrow       { LineColor #000000; LineThickness 0.75; FontColor #000000 }
+}
+</style>
+
+title シーケンス 2: 自分で書いた下書きを校正してもらう（初版・同期レスポンス）
+autonumber
+
+actor "End_User" as EU
+box "Rails_App"
+  participant "画面\n（Controller / View）" as UI
+  participant "Rails_Job" as JOB
+  database "Rails の DB" as RDB
+end box
+box "Message_API（AWS）"
+  participant "Message_API" as API
+  database "保存データ" as ADB
+  participant "生成モデル" as LLM
+end box
+
+== 下書きを書いて校正を頼む ==
+EU -> UI : 下書きを書く
+UI -> RDB : 下書きを保存する
+EU -> UI : SNS と校正の強さ（Proofread_Level）を選び、「校正」を押す
+UI -> RDB : 依頼を保存する（Idempotency_Key を採番する）
+UI -> JOB : ジョブを投入する
+UI --> EU : 「校正中」と表示する
+
+== 校正を依頼する ==
+JOB -> API : POST /v1/generation-jobs\nGeneration_Mode = proofread\nOwner_ID、Platform、Draft_Message、Proofread_Level、\nEvent_Info（任意）、Style_Parameters（任意）、Reference_Message（任意）、\nDelivery_Mode = sync、Idempotency_Key、Correlation_ID
+activate API
+API -> API : 認証と権限の確認、入力の検証、\nContent_Policy に照らした検査
+API -> LLM : 校正の指示と下書き
+activate LLM
+LLM --> API : 校正後の本文と変更点
+deactivate LLM
+API -> API : 変更一覧を下書きに当てた結果が校正後の本文と一致するか、\n文字数が上限以下か、Event_Info があれば日時と URL が合っているかを確認する
+API -> ADB : Candidate を保存し、Generation_Job を succeeded にする
+API --> JOB : 200 Result_Envelope\n（校正後の本文 1 件、変更一覧、警告）
+deactivate API
+JOB -> RDB : 校正結果を保存する
+JOB -> UI : 完了を知らせる
+UI --> EU : 変更箇所を下書きに重ねて表示する\n（変更ごとの種別と理由つき）
+
+== 直しを受け入れるか決める（Rails_App だけで完結） ==
+EU -> UI : 変更ごとに受け入れるか戻すかを選び、確定する
+UI -> UI : 選んだ変更だけを下書きに当てる
+note right of UI
+  変更一覧の位置は Unicode コードポイント単位で、
+  変更どうしの範囲は重ならない。
+  Ruby の String の添字（文字単位）と同じ数え方なので、
+  選んだ変更だけを後ろから順に当てられる
+end note
+UI -> RDB : 確定した本文と採用を保存する
+UI --> EU : 確定した本文を表示する
+@enduml

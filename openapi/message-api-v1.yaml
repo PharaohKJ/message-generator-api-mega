@@ -1,0 +1,1258 @@
+openapi: 3.0.3
+info:
+  title: Message_API
+  version: 1.0.0
+  description: |
+    イベントに関するメッセージ（初版は SNS 投稿文）を生成・校正する API のメジャーバージョン 1 の定義（スケルトン）。
+
+    - ヘルスチェックを除くすべてのパスは `/v1` から始める（要件 17.5）。
+    - 同じメジャーバージョンの中では、項目・値の選択肢の追加だけで拡張する（要件 17.6）。
+    - 入力の文字数の上限と下限は、Unicode コードポイントの数で判定する（要件 14.10）。
+      `minLength` / `maxLength` はコードポイント単位の文字数を表す。
+    - 日時はタイムゾーン付きの ISO 8601 形式（`format: date-time`）で受け渡す。
+    - HTTP ステータスが 4xx または 5xx の応答は、すべて共通のエラー形式（`ErrorResponse`）で返す（要件 14.1）。
+servers:
+  - url: https://api.example.com
+    description: プレースホルダ。環境ごとの接続先は IaC の出力で決まる。
+security:
+  - bearerAuth: []
+tags:
+  - name: health
+    description: 稼働の確認
+  - name: catalog
+    description: Platform と Style_Preset の一覧
+  - name: generation-jobs
+    description: 生成・校正・再生成と Generation_Job の取得
+  - name: candidates
+    description: これまでに提示した文章（Message_History）
+  - name: owners
+    description: Owner_ID 単位のデータ削除
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      tags: [health]
+      summary: ヘルスチェック
+      description: 認証は不要。
+      security: []
+      responses:
+        "200":
+          description: 稼働している。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "503":
+          description: |
+            保存データを読み書きできない、または起動時に必要な項目を読み込めなかった。
+            error_code は service_unavailable、retryable=true。共通のエラー形式に加えて、
+            ヘルスチェックの状態（status は unavailable、service、version）を含む。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthUnavailableResponse"
+
+  /v1/platforms:
+    get:
+      operationId: listPlatforms
+      tags: [catalog]
+      summary: Platform の一覧の取得
+      description: 必要な権限は platforms:read。
+      responses:
+        "200":
+          description: 提供しているすべての Platform。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PlatformList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /v1/style-presets:
+    get:
+      operationId: listStylePresets
+      tags: [catalog]
+      summary: Style_Preset の一覧の取得
+      description: 必要な権限は style_presets:read。
+      responses:
+        "200":
+          description: 提供しているすべての Style_Preset。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StylePresetList"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /v1/generation-jobs:
+    post:
+      operationId: createGenerationJob
+      tags: [generation-jobs]
+      summary: 生成・校正の依頼
+      description: |
+        Generation_Mode（generate / from_bullets / proofread）で処理を分ける。必要な権限は jobs:create。
+        Generation_Mode ごとの必須項目は次のとおり。
+
+        - generate: event_info（event_name を含む）
+        - from_bullets: bullet_points（event_info は任意）
+        - proofread: draft_message（候補数の指定にかかわらず Candidate は 1 件）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerationRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/EnvelopeOk"
+        "202":
+          $ref: "#/components/responses/EnvelopeAccepted"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /v1/generation-jobs/{job_id}:
+    get:
+      operationId: getGenerationJob
+      tags: [generation-jobs]
+      summary: Generation_Job の取得
+      description: |
+        取得した時点の状態を持つ Result_Envelope を返す。状態が queued / processing / failed のときも
+        HTTP ステータスは 200 で、状態とエラーは本文で示す（要件 2.6、17.4）。必要な権限は jobs:read。
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      responses:
+        "200":
+          $ref: "#/components/responses/EnvelopeOk"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /v1/generation-jobs/{job_id}/regenerations:
+    post:
+      operationId: createRegeneration
+      tags: [generation-jobs]
+      summary: 再生成の依頼
+      description: |
+        元の Generation_Job（状態が succeeded のもの）を親にして、新しい Generation_Job を作る。
+        必要な権限は jobs:regenerate。
+      parameters:
+        - $ref: "#/components/parameters/JobId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegenerationRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/EnvelopeOk"
+        "202":
+          $ref: "#/components/responses/EnvelopeAccepted"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "504":
+          $ref: "#/components/responses/GatewayTimeout"
+
+  /v1/candidates:
+    get:
+      operationId: searchCandidates
+      tags: [candidates]
+      summary: Message_History の検索（これまでに提示した文章の一覧）
+      description: |
+        呼び出し元の API_Client と指定した Owner_ID に属する Candidate を、作成日時の新しい順に返す。
+        該当がなければ空の一覧を返す。必要な権限は candidates:read。
+      parameters:
+        - name: owner_id
+          in: query
+          required: true
+          description: Owner_ID。
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+        - name: platform
+          in: query
+          required: false
+          description: Platform の ID（完全一致）。
+          schema:
+            $ref: "#/components/schemas/PlatformId"
+        - name: event_ref
+          in: query
+          required: false
+          description: Event_Ref（完全一致）。
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: created_from
+          in: query
+          required: false
+          description: 作成日時の範囲の開始日時（この日時を含む）。タイムゾーン付きの ISO 8601 形式。
+          schema:
+            type: string
+            format: date-time
+        - name: created_to
+          in: query
+          required: false
+          description: 作成日時の範囲の終了日時（この日時を含む）。開始日時より前の値は invalid_request になる。
+          schema:
+            type: string
+            format: date-time
+        - name: keyword
+          in: query
+          required: false
+          description: 本文に含まれる文字列（部分一致）。Unicode コードポイント単位で 1 文字以上 100 文字以下。
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+        - name: limit
+          in: query
+          required: false
+          description: 1 ページあたりの件数。
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          required: false
+          description: 前のページの next_cursor。発行した検索と同じ API_Client、Owner_ID、検索条件でだけ使える。
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 検索結果のページ。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CandidatePage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /v1/candidates/{candidate_id}:
+    get:
+      operationId: getCandidate
+      tags: [candidates]
+      summary: Candidate の取得
+      description: 必要な権限は candidates:read。
+      parameters:
+        - name: candidate_id
+          in: path
+          required: true
+          description: Candidate_ID。
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "200":
+          description: Candidate。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CandidateRecord"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /v1/owners/{owner_id}:
+    delete:
+      operationId: deleteOwnerData
+      tags: [owners]
+      summary: Owner_ID 単位のデータ削除
+      description: |
+        呼び出し元の API_Client に属する、指定した Owner_ID のデータだけを削除の対象にする。
+        受け付けた時点で取得・検索・参照の対象から外し、物理削除は受付から 24 時間以内に行う。
+        必要な権限は owners:delete。
+      parameters:
+        - name: owner_id
+          in: path
+          required: true
+          description: Owner_ID。
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 128
+      responses:
+        "202":
+          description: 削除を受け付けた。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OwnerDeletionAccepted"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: "API_Client ごとに発行した秘密トークンを Authorization ヘッダの bearer トークンで渡す。/health を除くすべての操作で必須。"
+
+  parameters:
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      description: Job_ID。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+
+  headers:
+    RetryAfter:
+      description: 再送できるまでの秒数（1 以上の整数）。
+      schema:
+        type: integer
+        minimum: 1
+
+  responses:
+    EnvelopeOk:
+      description: |
+        Result_Envelope。生成・校正・再生成では状態が succeeded（Candidate が 1 件以上）、
+        または再送で既存の結果を返す場合。Job_ID による取得では、状態にかかわらずこの応答になる。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ResultEnvelope"
+    EnvelopeAccepted:
+      description: |
+        Job_ID と現在の状態（queued または processing）を持つ Result_Envelope。
+        処理中の Generation_Job への再送（要件 15.5）、または将来版の非同期の返し方で使う。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ResultEnvelope"
+    BadRequest:
+      description: |
+        入力の検証の失敗。error_code は invalid_request、unsupported_value、unsupported_delivery_mode、
+        unknown_style_preset、reference_not_found、candidate_not_in_parent_job のいずれか。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Unauthorized:
+      description: 認証情報がない、または無効（error_code は unauthorized、retryable=false）。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: 認証済みだが、その操作が許可されていない（error_code は forbidden、retryable=false）。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: |
+        Job または Candidate が存在しない、呼び出し元に属さない、または削除の対象（error_code は not_found）。
+        どの場合も同じ応答にする。冪等な再送で、対応する Generation_Job が削除の対象のときも返す。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Conflict:
+      description: |
+        error_code は parent_job_not_succeeded（元の Generation_Job が succeeded でない。
+        元が queued / processing なら retryable=true、failed なら false）、
+        または idempotency_key_conflict（同じ Idempotency_Key で操作の種類か本文が違う。retryable=false）。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    PayloadTooLarge:
+      description: リクエスト本文が 256 KB（262,144 バイト）を超えた（error_code は request_too_large）。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnprocessableEntity:
+      description: |
+        Generation_Job を failed にした。error_code は length_limit_unmet、no_new_candidate、
+        content_policy_violation（初版では発生しない、予約）のいずれか。job_id を含む。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    TooManyRequests:
+      description: |
+        error_code は rate_limit_exceeded（1 秒あたりの流量超過。retryable=true）、
+        または daily_quota_exceeded（1 日あたりの作成数の上限超過。retryable=false。
+        quota_reset_at に上限がリセットされる日時を含む）。
+        rate_limit_exceeded では Retry-After ヘッダを付ける。
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ServiceUnavailable:
+      description: |
+        error_code は model_unavailable（生成モデルが使えない）、
+        service_unavailable（サービスが一時的に使えない）、
+        または content_check_unavailable（初版では発生しない、予約）。retryable=true。
+        Generation_Job を作成した後の失敗では job_id を含む。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalServerError:
+      description: |
+        予期しない障害（error_code は internal_error、retryable=false）。
+        障害の詳細は本文に含めない。API Gateway が返す 5xx（統合の失敗など）も同じ形式にそろえる。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    GatewayTimeout:
+      description: Sync_Timeout 以内に完了しなかった（error_code は timeout、retryable=true、job_id を含む）。
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    # ---- 列挙 ----
+    MessageType:
+      type: string
+      description: メッセージの種類。初版は sns_post だけ。値の追加で拡張する。
+      enum: [sns_post]
+    GenerationMode:
+      type: string
+      description: 依頼する処理の種類。
+      enum: [generate, from_bullets, proofread]
+    ProofreadLevel:
+      type: string
+      description: 校正でどこまで直すか。省略時は standard。
+      enum: [minimal, standard, rewrite]
+    JobStatus:
+      type: string
+      description: Generation_Job の状態。
+      enum: [queued, processing, succeeded, failed]
+    DeliveryMode:
+      type: string
+      description: |
+        結果の返し方。省略可。省略時は sync として扱う。
+        初版は sync だけに対応する。callback と pubsub は API 契約として予約した値で、
+        初版で指定すると HTTP ステータス 400、エラーコード unsupported_delivery_mode になる。
+      enum: [sync, callback, pubsub]
+      default: sync
+    ErrorCode:
+      type: string
+      description: |
+        エラーコード。値の追加だけで拡張する。
+        content_policy_violation と content_check_unavailable は、初版では発生しない（予約）。
+        あとで Content_Policy による検査を有効にしたときに使う。
+        invalid_callback_url も、初版では発生しない（予約）。次版の Callback_Delivery（要件 18.8）で使う。
+        internal_error は予期しない障害（HTTP 500、retryable=false）、
+        service_unavailable はサービスが一時的に使えない状態（HTTP 503、retryable=true。ヘルスチェックの異常など）。
+      enum:
+        - unauthorized
+        - forbidden
+        - invalid_request
+        - unsupported_value
+        - unsupported_delivery_mode
+        - unknown_style_preset
+        - reference_not_found
+        - candidate_not_in_parent_job
+        - request_too_large
+        - not_found
+        - parent_job_not_succeeded
+        - idempotency_key_conflict
+        - length_limit_unmet
+        - no_new_candidate
+        - content_policy_violation
+        - content_check_unavailable
+        - model_unavailable
+        - rate_limit_exceeded
+        - daily_quota_exceeded
+        - timeout
+        - invalid_callback_url
+        - internal_error
+        - service_unavailable
+    PlatformId:
+      type: string
+      description: Platform の ID。`GET /v1/platforms` が返す値のうち 1 つ。初版は X、Instagram、Facebook。
+      minLength: 1
+      maxLength: 64
+    ChangeKind:
+      type: string
+      description: 校正の変更の種別。誤字脱字、文法、表記ゆれ（notation）、文体、文字数調整。
+      enum: [typo, grammar, notation, style, length_adjustment]
+
+    # ---- 入力の部品 ----
+    EventInfo:
+      type: object
+      description: |
+        イベントに関する情報。文字数は Unicode コードポイント単位。
+        Generation_Mode が generate のとき event_name は必須で、空白文字だけの値は欠落として扱う。
+      properties:
+        event_ref:
+          type: string
+          description: Rails_App 側でイベントを識別する ID。
+          maxLength: 100
+        event_name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        starts_at:
+          type: string
+          format: date-time
+          description: 開始日時。タイムゾーン付きの ISO 8601 形式。
+        ends_at:
+          type: string
+          format: date-time
+          description: 終了日時。開始日時より前の値は invalid_request になる。
+        venue:
+          type: string
+          description: 開催場所。
+          maxLength: 500
+        summary:
+          type: string
+          description: 概要。
+          maxLength: 5000
+        url:
+          type: string
+          format: uri
+          description: http または https で始まる絶対 URL。
+          maxLength: 2048
+        audience:
+          type: string
+          description: 対象者。
+          maxLength: 500
+        organizer:
+          type: string
+          description: 主催者。
+          maxLength: 200
+        extra_fields:
+          type: array
+          description: 追加項目（キーと値の組）。
+          maxItems: 20
+          items:
+            type: object
+            required: [key, value]
+            properties:
+              key:
+                type: string
+                minLength: 1
+                maxLength: 100
+              value:
+                type: string
+                maxLength: 500
+    StyleParameters:
+      type: object
+      description: |
+        文章のスタイルを決める項目。リクエストではすべて省略できる。
+        トーン、文体、長さ、絵文字の量、出力言語の選択肢は、設定データ（Style_Preset）で確定する
+        （この定義では文字列として受け、選択肢にない値は unsupported_value になる）。
+      properties:
+        tone:
+          type: string
+          description: トーン。
+          maxLength: 64
+        writing_style:
+          type: string
+          description: 文体。
+          maxLength: 64
+        length:
+          type: string
+          description: 長さ。
+          maxLength: 64
+        emoji_amount:
+          type: string
+          description: 絵文字の量。
+          maxLength: 64
+        hashtag_count:
+          type: integer
+          description: ハッシュタグの数。0 以上。
+          minimum: 0
+        output_language:
+          type: string
+          description: 出力言語。
+          maxLength: 64
+    ResolvedStyleParameters:
+      description: 適用した Style_Parameters。6 項目すべてに値を持つ。
+      allOf:
+        - $ref: "#/components/schemas/StyleParameters"
+        - type: object
+          required: [tone, writing_style, length, emoji_amount, hashtag_count, output_language]
+    ReferenceMessageInput:
+      type: object
+      description: |
+        参考にする過去の投稿文。candidate_id か body のどちらか一方だけを指定する。
+        candidate_id は呼び出し元の API_Client と Owner_ID に属する Candidate でなければならない。
+      properties:
+        candidate_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        body:
+          type: string
+          description: 本文の直接指定。Unicode コードポイント単位で 1 文字以上 5,000 文字以下。
+          minLength: 1
+          maxLength: 5000
+      oneOf:
+        - required: [candidate_id]
+        - required: [body]
+    ReferenceMessage:
+      type: object
+      description: 実際に使った Reference_Message。
+      required: [method, body]
+      properties:
+        method:
+          type: string
+          description: |
+            指定の方法。candidate_id は Candidate_ID による指定、direct は本文の直接指定。
+            auto_selected は将来版（Positive_Rating による自動選択）の値。
+          enum: [candidate_id, direct, auto_selected]
+        candidate_id:
+          type: string
+          nullable: true
+          description: method が candidate_id または auto_select のときの Candidate_ID。
+        body:
+          type: string
+          description: 実際に使った本文。
+
+    # ---- リクエスト ----
+    GenerationRequest:
+      type: object
+      description: |
+        生成・校正の依頼。Delivery_Mode と Callback_URL を除く項目の名前・型・必須かどうかは、
+        Delivery_Mode の値によって変えない（要件 17.8）。
+      required: [generation_mode, owner_id, idempotency_key, platform]
+      properties:
+        generation_mode:
+          $ref: "#/components/schemas/GenerationMode"
+        message_type:
+          allOf:
+            - $ref: "#/components/schemas/MessageType"
+          description: 省略時は sns_post。
+        owner_id:
+          type: string
+          description: Owner_ID。Unicode コードポイント単位で 1 文字以上 128 文字以下。
+          minLength: 1
+          maxLength: 128
+        idempotency_key:
+          type: string
+          description: 再送を見分けるキー。大文字と小文字を区別する。1 文字以上 255 文字以下。
+          minLength: 1
+          maxLength: 255
+        correlation_id:
+          type: string
+          description: 処理の追跡用の ID。受け取った値のまま Result_Envelope に含める。
+          minLength: 1
+          maxLength: 128
+        platform:
+          $ref: "#/components/schemas/PlatformId"
+        event_info:
+          $ref: "#/components/schemas/EventInfo"
+        bullet_points:
+          type: array
+          description: 要点の箇条書き。from_bullets では必須。各項目は空白文字以外を 1 文字以上含む。
+          minItems: 1
+          maxItems: 20
+          items:
+            type: string
+            minLength: 1
+            maxLength: 200
+            pattern: "\\S"
+        draft_message:
+          type: string
+          description: 校正の対象の下書き。proofread では必須。Unicode コードポイント単位で 1 文字以上 5,000 文字以下。
+          minLength: 1
+          maxLength: 5000
+        proofread_level:
+          $ref: "#/components/schemas/ProofreadLevel"
+        style_preset_id:
+          type: string
+          description: Style_Preset の ID。存在しない値は unknown_style_preset になる。
+          minLength: 1
+          maxLength: 128
+        style_parameters:
+          $ref: "#/components/schemas/StyleParameters"
+        style_instruction:
+          type: string
+          description: 自由記述のスタイル指示。Unicode コードポイント単位で 500 文字以下。
+          maxLength: 500
+        candidate_count:
+          type: integer
+          description: 候補数（generate と from_bullets）。省略時は 3。proofread では Candidate は 1 件。
+          minimum: 1
+          maximum: 5
+          default: 3
+        reference_messages:
+          type: array
+          description: 参考にする過去の投稿文。Candidate_ID による指定と本文の直接指定を合わせて 5 件以下。
+          minItems: 0
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/ReferenceMessageInput"
+        delivery_mode:
+          $ref: "#/components/schemas/DeliveryMode"
+    RegenerationRequest:
+      type: object
+      description: |
+        再生成の依頼。元の Generation_Job の入力を引き継ぎ、指定した項目だけを上書きする。
+        reference_messages を指定した場合は、引き継いだ一覧の全体を置き換える。
+      required: [owner_id, idempotency_key, additional_instruction]
+      properties:
+        owner_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        idempotency_key:
+          type: string
+          minLength: 1
+          maxLength: 255
+        correlation_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+        additional_instruction:
+          type: string
+          description: 追加指示。Unicode コードポイント単位で 1 文字以上 500 文字以下。
+          minLength: 1
+          maxLength: 500
+        candidate_id:
+          type: string
+          description: 書き直す対象の Candidate_ID。元の Generation_Job の Candidate でなければ candidate_not_in_parent_job になる。
+          minLength: 1
+          maxLength: 128
+        style_parameters:
+          $ref: "#/components/schemas/StyleParameters"
+        candidate_count:
+          type: integer
+          minimum: 1
+          maximum: 5
+        reference_messages:
+          type: array
+          minItems: 0
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/ReferenceMessageInput"
+        delivery_mode:
+          $ref: "#/components/schemas/DeliveryMode"
+
+    # ---- 結果 ----
+    BulletReflection:
+      type: object
+      description: Bullet_Points の 1 項目の反映状況（from_bullets）。
+      required: [index, status]
+      properties:
+        index:
+          type: integer
+          description: 先頭を 1 とする項目の番号。
+          minimum: 1
+        status:
+          type: string
+          enum: [reflected, not_reflected]
+    Change:
+      type: object
+      description: 校正の変更 1 件（proofread）。位置は送信したままの Draft_Message の Unicode コードポイント単位で、先頭が 0。
+      required: [before, after, start, end, kind, reason]
+      properties:
+        before:
+          type: string
+        after:
+          type: string
+        start:
+          type: integer
+          minimum: 0
+        end:
+          type: integer
+          minimum: 0
+        kind:
+          $ref: "#/components/schemas/ChangeKind"
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+    ConsistencyWarning:
+      type: object
+      description: |
+        日時・URL が Event_Info と食い違う、または記載がないことを示す警告（要件 12.5）。
+        value_type から end までは、kind が mismatch のときだけ値を持つ。
+      required: [kind, target, event_field, event_values]
+      properties:
+        kind:
+          type: string
+          description: mismatch（不一致）または missing（記載漏れ）。値の追加で拡張する。
+        target:
+          type: string
+          description: 照合の対象。candidate または draft_message。値の追加で拡張する。
+        event_field:
+          type: string
+          description: 照合に使った Event_Info の項目名。
+        event_values:
+          type: array
+          items:
+            type: string
+        value_type:
+          type: string
+          nullable: true
+          description: 値の種類。date、time、url のいずれか。
+        matched_text:
+          type: string
+          nullable: true
+        start:
+          type: integer
+          nullable: true
+          minimum: 0
+        end:
+          type: integer
+          nullable: true
+          minimum: 0
+    Warning:
+      type: object
+      description: Candidate または Result_Envelope の警告（文字数超過、整合性、不足件数など）。
+      required: [kind, message]
+      properties:
+        kind:
+          type: string
+          description: |
+            警告の種別を表す識別子。値の追加で拡張する。初版は length_exceeded、hashtag_exceeded、
+            length_shortfall、duplicate_shortfall、hashtag_count_capped、consistency
+            （content_policy_removed は初版では発生しない、予約）。
+          maxLength: 64
+        message:
+          type: string
+        details:
+          type: object
+          nullable: true
+          description: 種別ごとの数値など（上限、実際の値、不足した件数）。なければ null。
+          additionalProperties: true
+        consistency:
+          allOf:
+            - $ref: "#/components/schemas/ConsistencyWarning"
+          nullable: true
+          description: kind が consistency のときだけ値を持つ。それ以外は null。
+    Candidate:
+      type: object
+      description: 投稿文の案 1 件。採用・不採用の状態は持たない。
+      required: [candidate_id, body, hashtags, length, warnings]
+      properties:
+        candidate_id:
+          type: string
+        body:
+          type: string
+        hashtags:
+          type: array
+          description: 本文中の表記のまま、本文に現れる順に並べたハッシュタグ。
+          items:
+            type: string
+        length:
+          type: integer
+          description: 対象 Platform の Platform_Profile の数え方による本文の文字数。
+          minimum: 0
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Warning"
+        bullet_reflections:
+          type: array
+          nullable: true
+          description: |
+            from_bullets の Candidate だけが値を持つ。Bullet_Points と同じ件数、同じ順。
+            ほかの Generation_Mode では null。
+          items:
+            $ref: "#/components/schemas/BulletReflection"
+        changes:
+          type: array
+          nullable: true
+          description: |
+            proofread の Candidate だけが値を持つ（直す箇所がなければ空の配列）。開始位置の昇順。
+            ほかの Generation_Mode では null。
+          items:
+            $ref: "#/components/schemas/Change"
+    CandidateRecord:
+      description: Message_History の Candidate。Candidate に、生成元の情報と作成日時を加えたもの。
+      allOf:
+        - $ref: "#/components/schemas/Candidate"
+        - type: object
+          required: [job_id, generation_mode, platform, created_at]
+          properties:
+            job_id:
+              type: string
+            generation_mode:
+              $ref: "#/components/schemas/GenerationMode"
+            platform:
+              $ref: "#/components/schemas/PlatformId"
+            event_name:
+              type: string
+              nullable: true
+              description: 記録されていなければ null。
+            event_ref:
+              type: string
+              nullable: true
+              description: 記録されていなければ null。
+            created_at:
+              type: string
+              format: date-time
+    CandidateSummary:
+      type: object
+      description: |
+        Message_History の検索結果の 1 件（要件 8.7）。Candidate_ID、Job_ID、本文、Generation_Mode、
+        Platform、イベント名、Event_Ref、作成日時だけを持つ。ハッシュタグ、文字数、警告、反映状況、
+        変更一覧は含めない。それらは `GET /v1/candidates/{candidate_id}`（CandidateRecord）で取得する。
+      required:
+        [candidate_id, job_id, body, generation_mode, platform, event_name, event_ref, created_at]
+      properties:
+        candidate_id:
+          type: string
+        job_id:
+          type: string
+        body:
+          type: string
+        generation_mode:
+          nullable: true
+          anyOf:
+            - $ref: "#/components/schemas/GenerationMode"
+            - type: string
+              nullable: true
+              enum: [null]
+          description: 生成元の Generation_Job を引けないときだけ null。
+        platform:
+          $ref: "#/components/schemas/PlatformId"
+        event_name:
+          type: string
+          nullable: true
+          description: 記録されていなければ null。
+        event_ref:
+          type: string
+          nullable: true
+          description: 記録されていなければ null。
+        created_at:
+          type: string
+          format: date-time
+    CandidatePage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CandidateSummary"
+        next_cursor:
+          type: string
+          nullable: true
+          description: 次のページがあるときだけ値を持つ。なければ null。
+    ErrorDetail:
+      type: object
+      description: Result_Envelope に含めるエラー。
+      required: [error_code, message, retryable]
+      properties:
+        error_code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+          description: 説明文。
+        retryable:
+          type: boolean
+          description: 再試行してよいか。
+    ResultEnvelope:
+      type: object
+      description: |
+        Generation_Job の結果を表す共通の形式。同期レスポンス、202 の応答、Job_ID による取得、
+        （次版以降の）コールバックと Completion_Event のどれでも、同じ項目名と型で返す（要件 17.3）。
+      required:
+        - job_id
+        - status
+        - message_type
+        - generation_mode
+        - platform
+        - style_parameters
+        - reference_messages
+        - candidates
+        - warnings
+        - created_at
+        - updated_at
+      properties:
+        job_id:
+          type: string
+        parent_job_id:
+          type: string
+          nullable: true
+          description: 再生成で作成した Generation_Job の場合の元の Job_ID。それ以外は null。
+        status:
+          $ref: "#/components/schemas/JobStatus"
+        message_type:
+          $ref: "#/components/schemas/MessageType"
+        generation_mode:
+          $ref: "#/components/schemas/GenerationMode"
+        platform:
+          $ref: "#/components/schemas/PlatformId"
+        style_parameters:
+          $ref: "#/components/schemas/ResolvedStyleParameters"
+        proofread_level:
+          nullable: true
+          anyOf:
+            - $ref: "#/components/schemas/ProofreadLevel"
+            - type: string
+              nullable: true
+              enum: [null]
+          description: 適用した Proofread_Level。Generation_Mode が proofread のときだけ値を持つ。
+        reference_messages:
+          type: array
+          description: 実際に使った Reference_Message。使わなかった場合は空。
+          items:
+            $ref: "#/components/schemas/ReferenceMessage"
+        candidates:
+          type: array
+          description: queued / processing / failed のときは空。
+          items:
+            $ref: "#/components/schemas/Candidate"
+        warnings:
+          type: array
+          items:
+            $ref: "#/components/schemas/Warning"
+        error:
+          nullable: true
+          anyOf:
+            - $ref: "#/components/schemas/ErrorDetail"
+            - type: object
+              nullable: true
+              enum: [null]
+          description: 状態が failed のときだけ値を持つ。
+        correlation_id:
+          type: string
+          nullable: true
+          description: リクエストで受け取った値のまま。指定がなければ null。
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    # ---- エラー ----
+    ErrorItem:
+      type: object
+      description: 入力の問題 1 件。
+      required: [field, reason]
+      properties:
+        field:
+          type: string
+          description: 問題のある項目をリクエスト内で一意に特定できる名前（例 bullet_points[2]）。
+        reason:
+          type: string
+        error_code:
+          nullable: true
+          anyOf:
+            - $ref: "#/components/schemas/ErrorCode"
+            - type: string
+              nullable: true
+              enum: [null]
+          description: invalid_request 以外のエラーコードに当たる問題のときのコード。なければ null。
+        supported_values:
+          type: array
+          nullable: true
+          description: その項目で対応している値の一覧。
+          items:
+            type: string
+    ErrorResponse:
+      description: |
+        HTTP ステータスが 4xx または 5xx のすべての応答の共通の形式
+        （Lambda が返すものも、API Gateway が返すものも同じ）。
+      allOf:
+        - $ref: "#/components/schemas/ErrorDetail"
+        - type: object
+          required: [job_id, errors]
+          properties:
+            job_id:
+              type: string
+              nullable: true
+              description: Generation_Job を作成した後のエラーのときだけ値を持つ。それ以外は null。
+            errors:
+              type: array
+              description: 入力の検証の失敗で、検出したすべての問題。なければ空の配列。
+              items:
+                $ref: "#/components/schemas/ErrorItem"
+            quota_reset_at:
+              type: string
+              format: date-time
+              description: daily_quota_exceeded のとき、上限がリセットされる日時（翌日の日本時間 0 時 0 分）。
+
+    # ---- 一覧・その他 ----
+    HealthUnavailableResponse:
+      description: |
+        GET /health の 503 の本文。ErrorResponse の項目に、ヘルスチェックの状態を加えた形。
+        error_code は service_unavailable、retryable=true、job_id は null。
+      allOf:
+        - $ref: "#/components/schemas/ErrorResponse"
+        - type: object
+          required: [status, service, version]
+          properties:
+            status:
+              type: string
+              enum: [unavailable]
+            service:
+              type: string
+            version:
+              type: string
+    HealthResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+    PlatformProfile:
+      type: object
+      description: Platform ごとの制約。
+      required: [id, display_name]
+      properties:
+        id:
+          $ref: "#/components/schemas/PlatformId"
+        display_name:
+          type: string
+        max_length:
+          type: integer
+          description: 文字数の上限。
+          minimum: 1
+        length_counting:
+          type: string
+          description: 文字数の数え方。
+        max_hashtags:
+          type: integer
+          description: ハッシュタグの数の上限。
+          minimum: 0
+        url_length_counting:
+          type: string
+          description: URL の文字数の数え方。
+    PlatformList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PlatformProfile"
+    StylePreset:
+      type: object
+      required: [id, display_name, description, style_parameters, is_default]
+      properties:
+        id:
+          type: string
+        display_name:
+          type: string
+        description:
+          type: string
+        style_parameters:
+          $ref: "#/components/schemas/ResolvedStyleParameters"
+        is_default:
+          type: boolean
+    StylePresetList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/StylePreset"
+    OwnerDeletionAccepted:
+      type: object
+      required: [owner_id, accepted_at]
+      properties:
+        owner_id:
+          type: string
+        accepted_at:
+          type: string
+          format: date-time
