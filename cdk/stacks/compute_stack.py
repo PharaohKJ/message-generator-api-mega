@@ -291,11 +291,12 @@ class ComputeStack(Stack):
             )
         )
         # 東京リージョンのオンデマンドの基盤モデルだけを呼び出せる。
-        # Converse と ConverseStream の呼び出しにも bedrock:InvokeModel が使われる。
+        # Converse API の呼び出しに必要な IAM アクションは bedrock:InvokeModel だけ
+        # （ConverseStream は別アクションの InvokeModelWithResponseStream だが、使わない）。
         # 推論プロファイル（apac.* など）を使う場合は、そのプロファイルの ARN を追加する。
         fn.add_to_role_policy(
             iam.PolicyStatement(
-                actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                actions=["bedrock:InvokeModel"],
                 resources=[
                     f"arn:{self.partition}:bedrock:{self.region}::foundation-model/"
                     f"{self._env_config.model_id}"

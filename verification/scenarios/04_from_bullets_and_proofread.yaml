@@ -135,6 +135,7 @@ steps:
         idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
         platform: x
         bullet_points: [開催日は 5 月 10 日]
+    gateway: true
     expect:
       status: 401
       json:
@@ -150,6 +151,7 @@ steps:
         idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
         platform: x
         bullet_points: [開催日は 5 月 10 日]
+    gateway: true
     expect:
       status: 401
       json:
@@ -165,12 +167,14 @@ steps:
         idempotency_key: "${IDEMPOTENCY_KEY:bullets}"
         platform: x
         bullet_points: [開催日は 5 月 10 日]
+    gateway: true
     expect:
       status: 403
       json:
         $.error_code: forbidden
 ---
 name: proofread_normal
+real_model: skip
 description: 連続する全角スペースを直した Candidate が 1 件だけ返り、変更一覧と適用した Proofread_Level を持つ。
 operation: createGenerationJob
 category: normal
@@ -205,6 +209,7 @@ steps:
         $.candidates[0].changes[0].reason: {type: string}
 ---
 name: proofread_no_change
+real_model: skip
 description: 直す箇所がなければ、下書きと同じ本文と 0 件の変更一覧を返す。
 operation: createGenerationJob
 category: normal
@@ -370,6 +375,7 @@ steps:
         idempotency_key: "${IDEMPOTENCY_KEY:proof}"
         platform: x
         draft_message: 春の音楽祭を開催します
+    gateway: true
     expect:
       status: 401
       json:
@@ -385,6 +391,7 @@ steps:
         idempotency_key: "${IDEMPOTENCY_KEY:proof}"
         platform: x
         draft_message: 春の音楽祭を開催します
+    gateway: true
     expect:
       status: 401
       json:
@@ -400,6 +407,7 @@ steps:
         idempotency_key: "${IDEMPOTENCY_KEY:proof}"
         platform: x
         draft_message: 春の音楽祭を開催します
+    gateway: true
     expect:
       status: 403
       json:

@@ -30,9 +30,12 @@ class EnvConfig:
     name: str
     # テーブルの削除保護とリソースの保持（RETAIN）を有効にするか
     protect_data: bool
-    # 生成モデルの識別子（SSM に置く）。東京リージョンのオンデマンドで使える Claude 系の例。
-    # 実在と利用可否はデプロイ前に確認して設定する。
-    model_id: str = "anthropic.claude-3-5-sonnet-20240620-v1:0"
+    # 生成モデルの識別子（SSM に置く）。東京リージョン（ap-northeast-1）の bedrock-runtime で、
+    # 推論プロファイルなしのオンデマンド（直呼び）で呼べるモデルにする（初版の方針）。
+    # 現時点で Anthropic の Claude は東京でオンデマンド直呼びできず（jp.* などの推論プロファイルが
+    # 必要）、Amazon Nova Lite を既定にしている。Claude へ切り替えるときは、IAM に推論プロファイルの
+    # ARN を足したうえで、デプロイ前に scripts/verify_model_access.py で確かめる。
+    model_id: str = "amazon.nova-lite-v1:0"
     # 生成モデルの切り替え。空なら本物の Bedrock。dev で "mock" にすると Mock_Model を使う。
     model_mode: str = ""
     # 同期レスポンスで処理の完了を待つ上限の秒数（Sync_Timeout。要件 16.4 の初期値は 25 秒）

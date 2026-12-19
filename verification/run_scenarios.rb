@@ -17,6 +17,10 @@
 #   --dir DIR           シナリオのディレクトリ（既定は scenarios/）
 #   --only PATTERN      シナリオ名またはファイル名に PATTERN（部分一致）を含むものだけ実行する
 #   --skip-mock         名前に mock を含むシナリオを外す（実際の生成モデルに向けるとき）
+#   --skip-nondeterministic  real_model: skip の印があるシナリオを外す（実際の生成モデルは文面が毎回変わり、
+#                       固定の文面や変更一覧を期待するシナリオが成立しないため）。外した件数を表示する
+#   --skip-gateway      gateway: true の印があるステップ（API Gateway の 401・403 の応答に依存するもの）を
+#                       外す（SAM Local は本物の API Gateway と違う応答を返すため）。外した件数と理由を表示する
 #   --list              実行せず、シナリオの一覧を表示する
 #   --timeout SECONDS   1 リクエストの待ち時間（既定 60 秒）
 #   --verbose           成功したステップも、送ったリクエストと応答の要約を表示する
@@ -42,6 +46,7 @@ module ScenarioRunner
   DEFAULT_TIMEOUT = 60
   TOKEN_VARS = %w[TOKEN TOKEN_NO_PERMISSION TOKEN_OTHER].freeze
   CATEGORIES = %w[normal invalid_input idempotent_retry auth_failure behavior].freeze
+  REAL_MODEL_VALUES = %w[skip].freeze
 
   # JSONPath の小さな部分集合（$、.名前、[添字]、[*]）
   module JsonPath
@@ -180,10 +185,11 @@ module ScenarioRunner
     end
   end
 
-  Step = Struct.new(:index, :request, :expect, :capture, :reuse_key, keyword_init: true)
-  Scenario = Struct.new(:name, :description, :operation, :category, :requirements, :steps, :file, keyword_init: true)
+  Step = Struct.new(:index, :request, :expect, :capture, :reuse_key, :gateway, keyword_init: true)
+  Scenario = Struct.new(:name, :description, :operation, :category, :requirements, :steps, :file, :real_model,
+                        keyword_init: true)
 
-  # ステップ 1 件の結果。state は :passed / :failed / :unexecuted
+  # ステップ 1 件の結果。state は :passed / :failed / :unexecuted / :skipped（--skip-gateway で除外）
   StepResult = Struct.new(:index, :state, :failures, :note, :summary, keyword_init: true)
   # failures の要素: { label:, expected:, actual: }
 
@@ -215,6 +221,9 @@ module ScenarioRunner
       unless CATEGORIES.include?(doc["category"])
         raise ConfigError, "#{base}: #{doc['name']} の category が不正です: #{doc['category'].inspect}"
       end
+      unless doc["real_model"].nil? || REAL_MODEL_VALUES.include?(doc["real_model"])
+        raise ConfigError, "#{base}: #{doc['name']} の real_model が不正です: #{doc['real_model'].inspect}（使えるのは skip だけ）"
+      end
       raw_steps = doc["steps"]
       raise ConfigError, "#{base}: #{doc['name']} の steps は 1 件以上の配列にしてください" unless raw_steps.is_a?(Array) && !raw_steps.empty?
 
@@ -223,11 +232,16 @@ module ScenarioRunner
           raise ConfigError, "#{base}: #{doc['name']} のステップ #{i + 1} に request と expect（status は整数）が必要です"
         end
 
+        unless [nil, true, false].include?(s["gateway"])
+          raise ConfigError, "#{base}: #{doc['name']} のステップ #{i + 1} の gateway は true か false にしてください"
+        end
+
         Step.new(index: i + 1, request: s["request"], expect: s["expect"], capture: s["capture"] || {},
-                 reuse_key: s["reuse_idempotency_key"])
+                 reuse_key: s["reuse_idempotency_key"], gateway: s["gateway"] == true)
       end
       Scenario.new(name: doc["name"], description: doc["description"], operation: doc["operation"],
-                   category: doc["category"], requirements: doc["requirements"], steps: steps, file: base)
+                   category: doc["category"], requirements: doc["requirements"], steps: steps, file: base,
+                   real_model: doc["real_model"])
     end
   end
 
@@ -256,8 +270,9 @@ module ScenarioRunner
     DOLLAR = /\$\{(TOKEN_NO_PERMISSION|TOKEN_OTHER|TOKEN|RANDOM_ID|IDEMPOTENCY_KEY:[^}]+)\}/
     REF = /\{([A-Za-z_]\w*)\}/
 
-    def initialize(scenario, base_url:, env:, http:)
+    def initialize(scenario, base_url:, env:, http:, skip_gateway: false)
       @scenario = scenario
+      @skip_gateway = skip_gateway
       @base_url = base_url.chomp("/")
       @env = env
       @http = http
@@ -269,7 +284,13 @@ module ScenarioRunner
     end
 
     def run
-      @scenario.steps.map { |step| run_step(step) }
+      @scenario.steps.map do |step|
+        if @skip_gateway && step.gateway
+          StepResult.new(index: step.index, state: :skipped, failures: [], note: "ゲートウェイ依存のため除外")
+        else
+          run_step(step)
+        end
+      end
     end
 
     private
@@ -430,8 +451,9 @@ module ScenarioRunner
 
   # 全体の実行と表示
   class Runner
-    def initialize(scenarios, base_url:, env: ENV, http: nil, out: $stdout, verbose: false)
+    def initialize(scenarios, base_url:, env: ENV, http: nil, out: $stdout, verbose: false, skip_gateway: false)
       @scenarios = scenarios
+      @skip_gateway = skip_gateway
       @base_url = base_url
       @env = env
       @http = http || NetHttp.new
@@ -446,13 +468,19 @@ module ScenarioRunner
       @out.puts "接続先: #{@base_url}"
       @out.puts "シナリオ: #{@scenarios.size} 件"
       @scenarios.each do |scenario|
-        results = ScenarioRun.new(scenario, base_url: @base_url, env: @env, http: @http).run
+        results = ScenarioRun.new(scenario, base_url: @base_url, env: @env, http: @http,
+                                            skip_gateway: @skip_gateway).run
         report(scenario, results)
         states = results.map(&:state)
-        totals[:steps] += results.size
+        totals[:skipped_steps] += states.count(:skipped)
+        if states.all?(:skipped)
+          totals[:excluded] += 1
+          next
+        end
+        totals[:steps] += results.size - states.count(:skipped)
         totals[:failed_steps] += states.count(:failed)
         totals[:unexecuted_steps] += states.count(:unexecuted)
-        if states.all?(:passed)
+        if states.all? { |st| st == :passed || st == :skipped }
           totals[:passed] += 1
         else
           totals[:failed] += 1
@@ -466,28 +494,41 @@ module ScenarioRunner
     private
 
     def report(scenario, results)
-      ok = results.all? { |r| r.state == :passed }
-      @out.puts "#{ok ? '[OK]  ' : '[NG]  '}#{scenario.name}（#{scenario.file}、#{scenario.operation}、#{scenario.category}）"
+      excluded = results.all? { |r| r.state == :skipped }
+      ok = results.all? { |r| %i[passed skipped].include?(r.state) }
+      mark = excluded ? "[除外] " : (ok ? "[OK]  " : "[NG]  ")
+      @out.puts "#{mark}#{scenario.name}（#{scenario.file}、#{scenario.operation}、#{scenario.category}）"
       results.each do |r|
-        next if r.state == :passed && !@verbose
+        next if %i[passed skipped].include?(r.state) && !@verbose
 
         print_step(scenario, r)
       end
     end
 
     def print_step(scenario, result)
-      mark = { passed: "ok", failed: "NG", unexecuted: "未実行" }.fetch(result.state)
+      mark = { passed: "ok", failed: "NG", unexecuted: "未実行", skipped: "除外" }.fetch(result.state)
       @out.puts "    ステップ #{result.index}: #{mark}#{" — #{result.note}" if result.note}"
       if result.summary
         s = result.summary
         @out.puts "      送信: #{s[:request]} → HTTP #{s[:status]}#{error_info(s[:body])}"
       end
+      hint = auth_hint(result)
+      @out.puts "      ヒント: #{hint}" if hint
       result.failures.each do |f|
         @out.puts "      差分 #{f[:label]}"
         @out.puts "        期待: #{f[:expected]}"
         @out.puts "        実際: #{f[:actual]}"
       end
       @out.puts "      説明: #{scenario.description}" if result.state != :passed && result.index == 1 && scenario.description
+    end
+
+    # 期待しない 401・403 が返ったときの手がかり（トークンの誤りは差分が多く出て原因が埋もれやすい）
+    def auth_hint(result)
+      status = result.summary && result.summary[:status]
+      diff = result.failures.find { |f| f[:label] == "HTTP ステータス" }
+      return nil unless diff && [401, 403].include?(status)
+
+      "認証・認可に失敗しています。環境変数 TOKEN、TOKEN_NO_PERMISSION、TOKEN_OTHER の値と接続先を確かめてください。"
     end
 
     # エラー応答なら、error_code と message を添える
@@ -501,11 +542,35 @@ module ScenarioRunner
       @out.puts
       @out.puts "結果: 成功 #{totals[:passed]} 件、失敗 #{totals[:failed]} 件（ステップ #{totals[:steps]} 件のうち、" \
                 "失敗 #{totals[:failed_steps]} 件、未実行 #{totals[:unexecuted_steps]} 件）"
+      if totals[:skipped_steps].positive?
+        @out.puts "除外: ステップ #{totals[:skipped_steps]} 件（シナリオ #{totals[:excluded]} 件は全ステップが対象）" \
+                  "（理由: --skip-gateway。API Gateway の 401・403 の応答に依存するステップで、" \
+                  "SAM Local は本物と違う応答を返す。local_gateway.py 経由と CDK のテストで確かめる）"
+      end
       return if failed_names.empty?
 
       @out.puts "失敗したシナリオ:"
       failed_names.each { |n| @out.puts "  - #{n}" }
     end
+  end
+
+  # 接続先が http(s)://ホスト の形かを確かめる
+  def self.validate_base_url!(base_url)
+    uri = URI.parse(base_url)
+    return if uri.is_a?(URI::HTTP) && uri.host && !uri.host.empty?
+
+    raise ConfigError, "接続先は http:// か https:// で始まる URL にしてください: #{base_url}"
+  rescue URI::InvalidURIError
+    raise ConfigError, "接続先の URL を解釈できません: #{base_url}"
+  end
+
+  # 接続できない接続先に、全シナリオ分の同じ接続エラーを出さないよう、先に 1 回だけ確かめる。
+  # HTTP の応答が返れば（404 や 500 でも）接続はできているので、そのまま実行する。
+  def self.preflight!(http, base_url)
+    http.call("GET", URI.parse("#{base_url.chomp('/')}/health"), { "Accept" => "application/json" }, nil)
+  rescue StandardError => e
+    raise ConfigError, "接続先 #{base_url} に接続できません（#{e.class}）。Message_API を起動しているか、" \
+                       "URL とポートが正しいかを確かめてください。"
   end
 
   # コマンドライン。終了コードを返す。
@@ -517,6 +582,8 @@ module ScenarioRunner
       o.on("--dir DIR") { |v| opts[:dir] = v }
       o.on("--only PATTERN") { |v| opts[:only] = v }
       o.on("--skip-mock") { opts[:skip_mock] = true }
+      o.on("--skip-nondeterministic") { opts[:skip_nondeterministic] = true }
+      o.on("--skip-gateway") { opts[:skip_gateway] = true }
       o.on("--list") { opts[:list] = true }
       o.on("--timeout SECONDS", Float) { |v| opts[:timeout] = v }
       o.on("--verbose") { opts[:verbose] = true }
@@ -530,6 +597,14 @@ module ScenarioRunner
 
     scenarios = scenarios.select { |s| s.name.include?(opts[:only]) || s.file.include?(opts[:only]) } if opts[:only]
     scenarios = scenarios.reject { |s| s.name.include?("mock") } if opts[:skip_mock]
+    if opts[:skip_nondeterministic]
+      excluded = scenarios.select { |s| s.real_model == "skip" }
+      scenarios -= excluded
+      unless excluded.empty?
+        err.puts "除外: --skip-nondeterministic により #{excluded.size} 件（#{excluded.map(&:name).join(', ')}）。" \
+                 "実際の生成モデルでは文面が固定でないため成立しない。"
+      end
+    end
     raise ConfigError, "実行するシナリオがありません" if scenarios.empty?
 
     if opts[:list]
@@ -540,12 +615,17 @@ module ScenarioRunner
       raise ConfigError, "接続先がありません（環境変数 MESSAGE_API_BASE_URL か --base-url）"
     end
 
+    validate_base_url!(opts[:base_url])
+
     missing = TOKEN_VARS.reject { |v| env[v] && !env[v].empty? }
     err.puts "注意: 環境変数 #{missing.join(', ')} がないため、使うステップは未実行になります。" unless missing.empty?
 
-    runner = Runner.new(scenarios, base_url: opts[:base_url], env: env, verbose: opts[:verbose], out: out,
-                                   http: http || NetHttp.new(timeout: opts[:timeout]))
-    runner.run ? 0 : 1
+    unless http
+      http = NetHttp.new(timeout: opts[:timeout])
+      preflight!(http, opts[:base_url])
+    end
+    Runner.new(scenarios, base_url: opts[:base_url], env: env, verbose: opts[:verbose], out: out, http: http,
+                  skip_gateway: opts[:skip_gateway] || false).run ? 0 : 1
   rescue ConfigError, OptionParser::ParseError => e
     err.puts "エラー: #{e.message}"
     2

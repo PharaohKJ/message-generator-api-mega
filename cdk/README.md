@@ -22,8 +22,8 @@ AWS CDK（Python）の定義を置くディレクトリ。依存は `requirement
 
 1. **統合タイムアウトのクォータ引き上げ**: API Gateway の統合タイムアウトは既定で 29 秒が上限。このスタックは 60 秒を設定するため、デプロイ前に、対象リージョン（東京）のアカウントで Service Quotas から「Maximum integration timeout in milliseconds」（リージョン REST API）の引き上げを申請し、承認を得る。承認前にデプロイすると、メソッドの作成が失敗する。
 2. **Bedrock のモデルアクセス有効化**: 東京リージョンで、`config.py` の `model_id` のモデルへのアクセスを Bedrock コンソールで有効にする。推論プロファイル（`apac.*` など）を使う場合は、`compute_stack.py` の Bedrock 権限にそのプロファイルの ARN を追加する。
-3. **API_Client の登録**（最初の手順の見通し）: 登録の手順は後続のタスクで整える。大まかな流れは次のとおり。
-   1. API_Client のトークンの SHA-256 ハッシュと、許可する操作、流量キー（`usageIdentifierKey`）を DynamoDB に登録する。
+3. **API_Client の登録**: `scripts/manage_clients.py` で登録・権限・上限・認証情報の再発行と失効を行う（`python scripts/manage_clients.py --env <env> register --client-id <ID>`。続けて `grant --operations ...`。詳細はスクリプト冒頭の説明）。流れは次のとおり。
+   1. `register` が API_Client のトークンの SHA-256 ハッシュと、流量キー（`usageIdentifierKey`）を DynamoDB に登録する。許可する操作は空で作られるので、`grant` で足す。
    2. 流量キーと同じ値の API キーを作り、Usage Plan に関連付ける。API キーの値が流量キーと一致しないと、Usage Plan は適用されない。API キーの値は 20 文字以上にする（`register_client` が生成する値は 32 文字）。
    3. 流量キーは `register_client` が生成する。登録の出力で控え、API_Client の識別子とともに安全な場所に記録する。再表示はできない前提で扱う。
    4. 上限の扱いは次のどちらかにする（CDK でできる範囲と運用に任せる範囲）。

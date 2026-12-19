@@ -1279,6 +1279,156 @@
         "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
         "timestamp": 1796787276021
       }
+    ],
+    "13.2 実 Bedrock に対するスモークテスト（イベント名を含む・スタイル反映などを少数で確認。AWS 認証情報がある環境でだけ実行し、無ければ skip 理由を明示） _Requirements: 3.1, 3.11, 6.7_": [
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796809697537
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796811165630
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796811825321
+      }
+    ],
+    "14.1 実装の洗い出し（`NotImplementedError`・501・TODO・未接続のポートを全て列挙し、初版の範囲内の欠落を一覧にして直す） _Requirements: 3.1, 24.4_": [
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796809697615
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796809703255
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796810400641
+      }
+    ],
+    "14.2 `BedrockGenerationModel` を実装する（Converse API、東京リージョンのオンデマンド、プロンプト組み立て、トークン数の取得、スロットリング・タイムアウト・一時障害の retryable への対応づけ、モデル ID の設定参照）。boto3 の Stubber／moto を使った単体テストを書く _Requirements: 3.1, 3.11, 6.7, 14.5, 24.4_": [
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796809697662
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796810401807
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796811163233
+      }
+    ],
+    "14.3 Lambda 実行ロールの IAM（bedrock:InvokeModel／Converse の最小権限）と CDK のアサーションテストを確認・追加する _Requirements: 24.4_": [
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796809697710
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796811164291
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796811823736
+      }
+    ],
+    "14.4 Ruby のローカルテストの総合確認（Sample_Client の全操作、run_scenarios.rb の全シナリオを、ローカル起動した Message_API に対して実行し、結果を記録する。Docker が使えれば SAM Local でも実行する） _Requirements: 26.1, 26.8, 26.9, 26.10_": [
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796809697763
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796811166864
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796811826707
+      }
+    ],
+    "14.5 14 章のチェックポイント（ruff・mypy・pytest・cdk テスト・Ruby テスト・全シナリオが緑。13.2 は認証情報があれば実行） _Requirements: 26.12_": [
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796809697815
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796811830057
+      },
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796812415816
+      }
+    ],
+    "14. 本番の生成モデルと未実装の洗い出し（1st version コミット後に追加）": [
+      {
+        "executionId": "730b9778-3602-4fbd-bcbf-a77ff73d0fbe",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796812415872
+      }
+    ],
+    "14.6 SAM Local 経由の実行で認証失敗シナリオ 11 件が失敗する問題を解消する（SAM Local は CDK の GatewayResponse を適用せず、未登録トークンで 502 を返す）。シナリオに「ゲートウェイ依存」の印を付け、run_scenarios.rb で SAM Local 実行時に除外できるようにし、手順書に理由を書く。除外した挙動は CDK のアサーションテストと local_gateway 経由の実行で担保する _Requirements: 26.9, 26.10_": [
+      {
+        "executionId": "d49f1572-f343-4521-b41b-07d63a7f82b4",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796987701701
+      },
+      {
+        "executionId": "d49f1572-f343-4521-b41b-07d63a7f82b4",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796987706132
+      },
+      {
+        "executionId": "d49f1572-f343-4521-b41b-07d63a7f82b4",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796988162892
+      }
+    ],
+    "14.7 Rails_Job が API を使う手順をそのまま読める、短く単純な Ruby のサンプル（verification/examples/）を書く。ユーザーストーリーごとに 1 ファイル（標準ライブラリだけ、各ファイル 60 行前後まで、ループ・クラス・設定の読み込みを避け上から下へ読める形）。実際にローカルで動かして確認し、手順書から案内する。既存の Sample_Client と run_scenarios.rb は残す _Requirements: 26.2, 26.3, 26.4_": [
+      {
+        "executionId": "398d4115-8bf2-454f-9849-d64aaa078b43",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796988570009
+      },
+      {
+        "executionId": "398d4115-8bf2-454f-9849-d64aaa078b43",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1796988714629
+      }
+    ],
+    "14.8 デプロイ済みの dev 環境（実 API Gateway・Lambda・DynamoDB・Bedrock）に対して、テスト用 API_Client を登録し、Ruby の run_scenarios.rb と examples を実行して動作を確認する。実モデルで成立しないシナリオを分類して記録し、結果を手順書に残す _Requirements: 26.8, 26.11_": [
+      {
+        "executionId": "e5a8c217-1120-4472-9866-c82d0f9b4fd6",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1797025741948
+      },
+      {
+        "executionId": "e5a8c217-1120-4472-9866-c82d0f9b4fd6",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1797027429138
+      }
     ]
   }
 }

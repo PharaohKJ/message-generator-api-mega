@@ -30,6 +30,9 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra"
+markers = [
+    "smoke: 実 Bedrock を呼ぶスモークテスト（MESSAGE_API_SMOKE=1 と AWS 認証情報があるときだけ実行）",
+]
 
 [tool.ruff]
 line-length = 100

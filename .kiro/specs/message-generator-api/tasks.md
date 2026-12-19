@@ -101,8 +101,18 @@ Python（Lambda）と AWS CDK（Python）で初版を実装するタスクの一
 
 - [x] 13. 契約・スモーク・仕上げ
   - [x] 13.1 OpenAPI 契約テスト（実際のリクエスト検証・レスポンスが定義と一致、同一メジャー内は追加のみ）を書く _Requirements: 17.6, 17.7, 17.9_
-  - [ ]* 13.2 実 Bedrock に対するスモークテスト（イベント名を含む・スタイル反映などを少数で確認、任意） _Requirements: 3.1, 3.11, 6.7_
+  - [x] 13.2 実 Bedrock に対するスモークテスト（イベント名を含む・スタイル反映などを少数で確認。AWS 認証情報がある環境でだけ実行し、無ければ skip 理由を明示） _Requirements: 3.1, 3.11, 6.7_
   - [x] 13.3 end-to-end のチェックポイント（Verification Toolkit が CI で緑になり、初版の全操作が Mock_Model で通ることを確認） _Requirements: 26.8, 26.12_
+
+- [x] 14. 本番の生成モデルと未実装の洗い出し（1st version コミット後に追加）
+  - [x] 14.1 実装の洗い出し（`NotImplementedError`・501・TODO・未接続のポートを全て列挙し、初版の範囲内の欠落を一覧にして直す） _Requirements: 3.1, 24.4_
+  - [x] 14.2 `BedrockGenerationModel` を実装する（Converse API、東京リージョンのオンデマンド、プロンプト組み立て、トークン数の取得、スロットリング・タイムアウト・一時障害の retryable への対応づけ、モデル ID の設定参照）。boto3 の Stubber／moto を使った単体テストを書く _Requirements: 3.1, 3.11, 6.7, 14.5, 24.4_
+  - [x] 14.3 Lambda 実行ロールの IAM（bedrock:InvokeModel／Converse の最小権限）と CDK のアサーションテストを確認・追加する _Requirements: 24.4_
+  - [x] 14.4 Ruby のローカルテストの総合確認（Sample_Client の全操作、run_scenarios.rb の全シナリオを、ローカル起動した Message_API に対して実行し、結果を記録する。Docker が使えれば SAM Local でも実行する） _Requirements: 26.1, 26.8, 26.9, 26.10_
+  - [x] 14.5 14 章のチェックポイント（ruff・mypy・pytest・cdk テスト・Ruby テスト・全シナリオが緑。13.2 は認証情報があれば実行） _Requirements: 26.12_
+  - [x] 14.6 SAM Local 経由の実行で認証失敗シナリオ 11 件が失敗する問題を解消する（SAM Local は CDK の GatewayResponse を適用せず、未登録トークンで 502 を返す）。シナリオに「ゲートウェイ依存」の印を付け、run_scenarios.rb で SAM Local 実行時に除外できるようにし、手順書に理由を書く。除外した挙動は CDK のアサーションテストと local_gateway 経由の実行で担保する _Requirements: 26.9, 26.10_
+  - [x] 14.7 Rails_Job が API を使う手順をそのまま読める、短く単純な Ruby のサンプル（verification/examples/）を書く。ユーザーストーリーごとに 1 ファイル（標準ライブラリだけ、各ファイル 60 行前後まで、ループ・クラス・設定の読み込みを避け上から下へ読める形）。実際にローカルで動かして確認し、手順書から案内する。既存の Sample_Client と run_scenarios.rb は残す _Requirements: 26.2, 26.3, 26.4_
+  - [x] 14.8 デプロイ済みの dev 環境（実 API Gateway・Lambda・DynamoDB・Bedrock）に対して、テスト用 API_Client を登録し、Ruby の run_scenarios.rb と examples を実行して動作を確認する。実モデルで成立しないシナリオを分類して記録し、結果を手順書に残す _Requirements: 26.8, 26.11_
 
 ## Task Dependency Graph
 
@@ -117,7 +127,13 @@ Python（Lambda）と AWS CDK（Python）で初版を実装するタスクの一
     { "id": 5, "tasks": ["6.3", "10.2"] },
     { "id": 6, "tasks": ["6.4", "12.2", "13.1"] },
     { "id": 7, "tasks": ["12.5", "12.6", "13.2"] },
-    { "id": 8, "tasks": ["13.3"] }
+    { "id": 8, "tasks": ["13.3", "14.1"] },
+    { "id": 9, "tasks": ["14.2", "14.3"] },
+    { "id": 10, "tasks": ["13.2", "14.4"] },
+    { "id": 11, "tasks": ["14.5"] },
+    { "id": 12, "tasks": ["14.6"] },
+    { "id": 13, "tasks": ["14.7"] },
+    { "id": 14, "tasks": ["14.8"] }
   ]
 }
 ```
@@ -125,6 +141,6 @@ Python（Lambda）と AWS CDK（Python）で初版を実装するタスクの一
 ## Notes
 
 - プロパティテスト（2.2、2.4、2.6、2.8、2.11、3.3、3.4、3.6、3.8、4.2、5.3、5.4、5.8、8.2、9.2）は、design の Correctness Properties P1〜P15 と 1 対 1 で対応する。実装のタスクの直後に置き、Hypothesis で最低 100 例を試す。
-- 偽の生成モデル（Mock_Model）を使うタスク（5.2〜5.5 の後処理のプロパティ、Verification Toolkit）は、外部の生成モデルを呼ばずに後処理の不変条件を確かめる。文章の質に依存する確認は、任意の 13.2（実 Bedrock のスモーク）に限る。
+- 偽の生成モデル（Mock_Model）を使うタスク（5.2〜5.5 の後処理のプロパティ、Verification Toolkit）は、外部の生成モデルを呼ばずに後処理の不変条件を確かめる。文章の質に依存する確認は、13.2（実 Bedrock のスモーク）に限る。本番の `BedrockGenerationModel` は 14.2 で実装する。
 - Content_Policy（要件 13）は初版では `ContentPolicy` port の素通り実装（5.1）にとどめ、エラーコードは OpenAPI に予約する（1.3）。運用者への通知（要件 23.5）は作らず、ログとメトリクス（9.1）までとする。
 - タスクの並列実行は依存グラフの wave に従う。ある wave のタスクはすべて、より小さい番号の wave のタスクだけに依存する。

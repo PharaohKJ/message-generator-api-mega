@@ -214,6 +214,7 @@ steps:
   - request:
       method: DELETE
       path: /v1/owners/owner-${RANDOM_ID}
+    gateway: true
     expect:
       status: 401
       json:
@@ -224,6 +225,7 @@ steps:
       path: /v1/owners/owner-${RANDOM_ID}
       headers:
         Authorization: "Bearer invalid-token-${RANDOM_ID}"
+    gateway: true
     expect:
       status: 401
       json:
@@ -233,6 +235,7 @@ steps:
       path: /v1/owners/owner-${RANDOM_ID}
       headers:
         Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+    gateway: true
     expect:
       status: 403
       json:

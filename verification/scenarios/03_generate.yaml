@@ -350,12 +350,13 @@ steps:
         platform: x
         event_info:
           event_name: 春の音楽祭
+    gateway: true
     expect:
       status: 401
       json:
         $.error_code: unauthorized
         $.retryable: false
-        $.job_id: {exists: false}
+        $.job_id: null
   - request:
       method: POST
       path: /v1/generation-jobs
@@ -368,6 +369,7 @@ steps:
         platform: x
         event_info:
           event_name: 春の音楽祭
+    gateway: true
     expect:
       status: 401
       json:
@@ -384,12 +386,13 @@ steps:
         platform: x
         event_info:
           event_name: 春の音楽祭
+    gateway: true
     expect:
       status: 403
       json:
         $.error_code: forbidden
         $.retryable: false
-        $.job_id: {exists: false}
+        $.job_id: null
 ---
 name: generate_auth_checked_before_validation
 description: 認証と権限の判定は、入力の検証より先に行われる（本文が不正でも 401 と 403 になる）。
@@ -403,6 +406,7 @@ steps:
       body:
         generation_mode: generate
         owner_id: ""
+    gateway: true
     expect:
       status: 401
       json:
@@ -415,6 +419,7 @@ steps:
       body:
         generation_mode: generate
         owner_id: ""
+    gateway: true
     expect:
       status: 403
       json:

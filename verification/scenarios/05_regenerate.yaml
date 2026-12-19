@@ -299,6 +299,7 @@ steps:
         owner_id: "owner-${RANDOM_ID}"
         idempotency_key: "${IDEMPOTENCY_KEY:regen}"
         additional_instruction: 短くしてください
+    gateway: true
     expect:
       status: 401
       json:
@@ -313,6 +314,7 @@ steps:
         owner_id: "owner-${RANDOM_ID}"
         idempotency_key: "${IDEMPOTENCY_KEY:regen}"
         additional_instruction: 短くしてください
+    gateway: true
     expect:
       status: 401
       json:
@@ -326,6 +328,7 @@ steps:
         owner_id: "owner-${RANDOM_ID}"
         idempotency_key: "${IDEMPOTENCY_KEY:regen}"
         additional_instruction: 短くしてください
+    gateway: true
     expect:
       status: 403
       json:

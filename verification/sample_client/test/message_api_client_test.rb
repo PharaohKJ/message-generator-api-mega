@@ -177,6 +177,12 @@ class MessageApiClientTest < Minitest::Test
     assert response.pending?
   end
 
+  def test_検索結果は_items_で読める
+    client = build(FakeAdapter.new(reply(200, { "items" => [{ "candidate_id" => "c1" }], "next_cursor" => nil })))
+    response = client.list_candidates(owner_id: "u1")
+    assert_equal ["c1"], response.items.map { |i| i["candidate_id"] }
+    assert_empty response.candidates
+  end
   def test_再生成_一覧_カーソル_削除_のパスと形
     adapter = FakeAdapter.new(
       reply(200, { "items" => [{ "candidate_id" => "c1" }], "next_cursor" => "cur1" }),

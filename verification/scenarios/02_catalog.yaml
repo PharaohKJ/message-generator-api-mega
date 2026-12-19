@@ -54,6 +54,7 @@ steps:
   - request:
       method: GET
       path: /v1/platforms
+    gateway: true
     expect:
       status: 401
       json:
@@ -64,6 +65,7 @@ steps:
       path: /v1/platforms
       headers:
         Authorization: "Bearer invalid-token-${RANDOM_ID}"
+    gateway: true
     expect:
       status: 401
       json:
@@ -74,6 +76,7 @@ steps:
       path: /v1/platforms
       headers:
         Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+    gateway: true
     expect:
       status: 403
       json:
@@ -140,6 +143,7 @@ steps:
   - request:
       method: GET
       path: /v1/style-presets
+    gateway: true
     expect:
       status: 401
       json:
@@ -150,6 +154,7 @@ steps:
       path: /v1/style-presets
       headers:
         Authorization: "Bearer invalid-token-${RANDOM_ID}"
+    gateway: true
     expect:
       status: 401
       json:
@@ -160,6 +165,7 @@ steps:
       path: /v1/style-presets
       headers:
         Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+    gateway: true
     expect:
       status: 403
       json:

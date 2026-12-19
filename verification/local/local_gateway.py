@@ -39,9 +39,23 @@ ACCOUNT = "000000000000"
 API_ID = "localapi"
 REGION = "ap-northeast-1"
 
+# cdk/stacks/gateway_responses.py の GatewayResponse と同じ本文（job_id は null、errors は空）。
+# 本物の API Gateway に向けた実行（2026-12-12）で、job_id と errors が無い食い違いが見つかった。
 _ERROR_BODIES = {
-    401: {"error_code": "unauthorized", "message": "認証情報を確認できません", "retryable": False},
-    403: {"error_code": "forbidden", "message": "この操作は許可されていません", "retryable": False},
+    401: {
+        "error_code": "unauthorized",
+        "message": "認証情報を確認できません",
+        "retryable": False,
+        "job_id": None,
+        "errors": [],
+    },
+    403: {
+        "error_code": "forbidden",
+        "message": "この操作は許可されていません",
+        "retryable": False,
+        "job_id": None,
+        "errors": [],
+    },
 }
 
 

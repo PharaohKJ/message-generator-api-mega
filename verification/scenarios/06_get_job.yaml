@@ -189,6 +189,7 @@ steps:
   - request:
       method: GET
       path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}
+    gateway: true
     expect:
       status: 401
       json:
@@ -199,6 +200,7 @@ steps:
       path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}
       headers:
         Authorization: "Bearer invalid-token-${RANDOM_ID}"
+    gateway: true
     expect:
       status: 401
       json:
@@ -208,6 +210,7 @@ steps:
       path: /v1/generation-jobs/job-does-not-exist-${RANDOM_ID}
       headers:
         Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
+    gateway: true
     expect:
       status: 403
       json:

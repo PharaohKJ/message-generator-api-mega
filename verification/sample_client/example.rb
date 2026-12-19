@@ -20,7 +20,16 @@ def show(label, response)
   response.errors.each { |e| puts "  - #{e['field']}: #{e['reason']}" }
 end
 
-client = MessageApiClient.new # 接続先とトークンは環境変数から読む
+begin
+  client = MessageApiClient.new # 接続先とトークンは環境変数から読む
+  raise ArgumentError, "MESSAGE_API_TOKEN が必要です" if ENV["MESSAGE_API_TOKEN"].to_s.empty?
+
+  client.health # 接続先に届くかを先に確かめる（認証は不要）
+rescue ArgumentError, MessageApiClient::ConnectionError => e
+  warn "接続の準備ができません: #{e.message}"
+  warn "MESSAGE_API_BASE_URL と MESSAGE_API_TOKEN を設定し、Message_API を起動してください。"
+  exit 2
+end
 owner_id = "user-123" # Rails_App の利用者の ID
 
 # 1. Platform の一覧を取得する

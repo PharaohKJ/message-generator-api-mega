@@ -104,6 +104,11 @@ class MessageApiClient
       (body["errors"] if error? && body.is_a?(Hash)) || []
     end
 
+    # GET /v1/candidates の応答の items（検索結果の配列）
+    def items
+      (body["items"] if body.is_a?(Hash)) || []
+    end
+
     # Result_Envelope の候補（Candidate の配列）
     def candidates
       (body["candidates"] if body.is_a?(Hash)) || []

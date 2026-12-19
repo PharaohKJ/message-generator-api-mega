@@ -18,6 +18,7 @@
 | `category` | はい | 区分。`normal`（正常）、`invalid_input`（入力の検証の失敗）、`idempotent_retry`（冪等な再送。GET では同じ操作の繰り返し）、`auth_failure`（認証の失敗）、`behavior`（上の 4 つに入らない、操作に固有の挙動。Mock_Model のしるし、別の API_Client のデータの隔離など）。 |
 | `requirements` | はい | 関連する要件の受け入れ基準の番号（例: `"15.3"`）の配列。 |
 | `steps` | はい | ステップの配列（1 件以上）。 |
+| `real_model` | いいえ | `skip` なら、実際の生成モデル（Bedrock）では成立しないシナリオ。固定の文面や変更一覧など、Mock_Model の決まった出力に依存する期待を持つ。`run_scenarios.rb --skip-nondeterministic` で実行から外す。Mock_Model に向けた実行では、印があっても実行する。既定は印なし。 |
 
 ## ステップ
 
@@ -27,6 +28,7 @@
 | `expect` | はい | 期待する応答。 |
 | `capture` | いいえ | 応答から値を取り込み、後続のステップで `{名前}` として使う。 |
 | `reuse_idempotency_key` | いいえ | 名前。この名前で前のステップが採番した Idempotency_Key を、このステップの本文の `idempotency_key` に入れる（再送）。 |
+| `gateway` | いいえ | `true` なら、API Gateway が返す 401・403 の応答（認証失敗の本文と、authorizer の例外の 401 への変換）に依存するステップ。`run_scenarios.rb --skip-gateway` で実行から外す（SAM Local は本物と違う応答を返すため）。`auth_failure` の区分で 401 または 403 を期待するステップに付ける。既定は `false`。 |
 
 ### request
 

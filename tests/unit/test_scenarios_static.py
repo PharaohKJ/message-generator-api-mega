@@ -39,7 +39,8 @@ OPERATORS = {
 JSON_TYPES = {"string", "integer", "number", "boolean", "array", "object", "null"}
 ENV_NAMES = {"TOKEN", "TOKEN_NO_PERMISSION", "TOKEN_OTHER", "RANDOM_ID"}
 SCENARIO_KEYS = {"name", "description", "operation", "category", "requirements", "steps"}
-STEP_KEYS = {"request", "expect", "capture", "reuse_idempotency_key"}
+OPTIONAL_SCENARIO_KEYS = {"real_model"}
+STEP_KEYS = {"request", "expect", "capture", "reuse_idempotency_key", "gateway"}
 REQUEST_KEYS = {"method", "path", "headers", "body"}
 EXPECT_KEYS = {"status", "json", "headers"}
 
@@ -194,7 +195,11 @@ def test_all_nine_operations_are_known_to_openapi() -> None:
 @pytest.mark.parametrize(("file", "doc"), SCENARIOS, ids=SCENARIO_IDS)
 def test_scenario_has_required_fields(file: str, doc: dict[str, Any]) -> None:
     assert isinstance(doc, dict)
-    assert set(doc) == SCENARIO_KEYS, f"キーの過不足: {set(doc) ^ SCENARIO_KEYS}"
+    keys = set(doc)
+    assert SCENARIO_KEYS <= keys <= SCENARIO_KEYS | OPTIONAL_SCENARIO_KEYS, (
+        f"キーの過不足: {keys ^ SCENARIO_KEYS}"
+    )
+    assert doc.get("real_model", "skip") == "skip"
     assert isinstance(doc["name"], str) and re.fullmatch(r"[a-z0-9_]+", doc["name"])
     assert isinstance(doc["description"], str) and doc["description"]
     assert doc["operation"] in REQUIRED_CATEGORIES
@@ -313,6 +318,18 @@ def test_auth_failure_scenarios_check_auth_errors(file: str, doc: dict[str, Any]
     if doc["steps"][0]["request"]["path"] == "/health":
         return
     assert {401, 403} <= statuses, "認証失敗の区分は 401 と 403 の両方を確かめる"
+
+
+@pytest.mark.parametrize(("file", "doc"), SCENARIOS, ids=SCENARIO_IDS)
+def test_gateway_mark_is_on_every_401_403_step_of_auth_failure(
+    file: str, doc: dict[str, Any]
+) -> None:
+    """gateway: true は、認証失敗の区分で 401・403 を期待するステップだけに付く。"""
+    for step in doc["steps"]:
+        marked = step.get("gateway", False)
+        assert isinstance(marked, bool)
+        expected = doc["category"] == "auth_failure" and step["expect"]["status"] in (401, 403)
+        assert marked == expected, f"gateway の印が合いません: {step['request']['path']}"
 
 
 # ---- 網羅 ----

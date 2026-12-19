@@ -18,3 +18,6 @@ cdk.out/
 # verification/local の生成物
 verification/local/moto.log
 verification/local/.aws-sam/
+
+# デプロイ済み環境のテスト用トークン（コミットしない）
+verification/.dev-tokens.env
