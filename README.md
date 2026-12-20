@@ -1,6 +1,8 @@
 # message-generator-api
 
 投稿文などのメッセージを、Amazon Bedrock で生成・校正する API（Message_API）。仕様は `.kiro/specs/message-generator-api/` にある。
+API を使う側（Ruby プログラマ向け）のチュートリアルは [TUTORIAL.html](TUTORIAL.html)。ブラウザで開く。
+API を AWS 上で動かす提供者（運用者）向けの手順書は [OPERATION.md](OPERATION.md)。環境を作る「構築編」と、動いている環境を運用する「運用編」に分かれている。
 
 ## ディレクトリ構成
 

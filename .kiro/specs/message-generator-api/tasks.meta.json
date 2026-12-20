@@ -1429,6 +1429,42 @@
         "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
         "timestamp": 1797027429138
       }
+    ],
+    "14.9 API を使うだけの Ruby プログラマ向けのチュートリアル（リポジトリ直下の TUTORIAL.html）を書く。1 つのシナリオを段階的に進め、全機能を実際のサンプルコードで使ってみせる。掲載コードはすべて実際に動かして確認する _Requirements: 26.1, 26.11_": [
+      {
+        "executionId": "4dafbf04-3309-4597-9d51-7e7de60790e2",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1797718927582
+      },
+      {
+        "executionId": "4dafbf04-3309-4597-9d51-7e7de60790e2",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1797720362020
+      }
+    ],
+    "14.10 提供者向けの運用手順書（リポジトリ直下の OPERATION.md）を書く。あわせて、手作業だった「API キーの作成と Usage Plan への関連付け」を manage_clients.py に取り込む（登録時に自動で行い、冪等にする） _Requirements: 1.3, 1.8, 21.8, 22.1, 22.2, 24.2_": [
+      {
+        "executionId": "818a1e48-0cef-435f-88bc-679e4042a513",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1797728371628
+      },
+      {
+        "executionId": "818a1e48-0cef-435f-88bc-679e4042a513",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1797729477057
+      }
+    ],
+    "14.11 manage_clients.py が、利用者に伝える接続先 URL を表示するようにする（register、reissue、新しい endpoint サブコマンド）。あわせて OPERATION.md を「構築編」と「運用編」に分け、運用編だけで URL を取得して利用者に渡せるようにする _Requirements: 1.3, 24.2_": [
+      {
+        "executionId": "56da3819-5801-4271-9ce4-fe9c33313aaa",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1797736006139
+      },
+      {
+        "executionId": "56da3819-5801-4271-9ce4-fe9c33313aaa",
+        "chatSessionId": "sess_70082dff-8978-40dd-bc0c-37cd3a33eeca",
+        "timestamp": 1797737192815
+      }
     ]
   }
 }

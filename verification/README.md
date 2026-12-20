@@ -317,12 +317,12 @@ export PYTHONPATH=src
 
 - `manage_clients.py` は boto3 と `message_api` を使うので、プロジェクトの `.venv` で `PYTHONPATH=src` を付けて実行する。
 - `--operations` には操作名を空白区切りの別々の引数で渡す（1 つの引用符で囲むと「未知の操作」になる）。
-- **`register` だけでは全操作が 403 になる。** REST API の API キーの取得元が `AUTHORIZER` なので、`register` が出す `usage_identifier_key` と同じ値の API キーを作り、Usage Plan `message-api-<env>` に関連付ける必要がある（`cdk/README.md` の「API_Client の登録」の 2）。dev では API キー `message-api-dev-e2e-main`、`-noperm`、`-other` を作って関連付けた。
-
+- **API キーも `register` が作る。** REST API の API キーの取得元が `AUTHORIZER` なので、`register` が出す `usage_identifier_key` と同じ値の API キーを Usage Plan `message-api-<env>` に関連付けないと、全操作が 403 になる。`register` は、API キー（名前 `message-api-<env>-<client-id>`）の作成と関連付けまで行う。冪等で、再実行しても増えない。API キーが無い登録済みの API_Client（2026-12-12 の最初の実行で、`register` が API キーを作らなかった時点のもの）には、次を実行する。トークンも API キーの値も表示しない。
 ```sh
-aws apigateway create-api-key --name message-api-dev-e2e-main --value <usage_identifier_key> --enabled
-aws apigateway create-usage-plan-key --usage-plan-id <message-api-dev の ID> --key-id <上の id> --key-type API_KEY
+export PYTHONPATH=src
+.venv/bin/python cdk/scripts/manage_clients.py --env dev ensure-api-key --client-id dev-e2e-main
 ```
+  `dev-e2e-main`、`dev-e2e-noperm`、`dev-e2e-other` の API キーは、2026-12-12 に手作業で作って関連付けた。以後は `register` が行う。
 
 ### 2. トークンの置き場所
 
@@ -419,7 +419,7 @@ SAM Local（`start_local.sh`、`--no-sam` なし）: この日は Docker のデ�
 環境: dev（東京、API Gateway REST、Lambda、DynamoDB `message-api-dev`、Bedrock `amazon.nova-lite-v1:0`）。手順は上の「デプロイ済み環境に対する実行」。
 
 - `/health`: 200。
-- 最初の実行で全操作が 403 になった。`register` だけでは API キーが無いため。API キーを作って Usage Plan に関連付けて解消した（手順の 1 に追記）。
+- 最初の実行で全操作が 403 になった。`register` が API キーを作らなかったため。API キーを手作業で作って Usage Plan に関連付けて解消した。この手順は `manage_clients.py` の `register` と `ensure-api-key` に取り込んだ（タスク 14.10）。
 - `--skip-mock --skip-nondeterministic`: 5 回実行した。最初の 3 回は `proofread_no_change` に印を付ける前で 65 件、成功 64・65・63 件。印を付けた後の 2 回は 64 件で、どちらも成功 63 件、失敗 1 件。印の対象を除く失敗は 1 回あたり 0〜1 件で、失敗したシナリオは毎回違った。どれも、そのシナリオの最初の生成で実モデルの出力が想定どおりでなかったもので、内訳は次のとおり。
   - 500 `internal_error`「モデルの出力が不正です」: JSON を解析できず、やり直しも失敗した。モデルを呼んだ要求 307 件のうち 7 件（約 2%）。解析の失敗そのものは 44 回あり、多くは 2 回目で回復した。
   - 422 `length_limit_unmet`: 文字数の上限以下の案が得られなかった。307 件のうち 2 件。

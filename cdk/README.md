@@ -19,18 +19,19 @@ AWS CDK（Python）の定義を置くディレクトリ。依存は `requirement
   - aws-lambda-powertools は AWS 公開の Lambda 層（SSM パラメータ `/aws/service/powertools/python/x86_64/python3.12/latest`）を使う。boto3 は Lambda に同梱されている。
 
 ## デプロイ前の手順
-
-1. **統合タイムアウトのクォータ引き上げ**: API Gateway の統合タイムアウトは既定で 29 秒が上限。このスタックは 60 秒を設定するため、デプロイ前に、対象リージョン（東京）のアカウントで Service Quotas から「Maximum integration timeout in milliseconds」（リージョン REST API）の引き上げを申請し、承認を得る。承認前にデプロイすると、メソッドの作成が失敗する。
-2. **Bedrock のモデルアクセス有効化**: 東京リージョンで、`config.py` の `model_id` のモデルへのアクセスを Bedrock コンソールで有効にする。推論プロファイル（`apac.*` など）を使う場合は、`compute_stack.py` の Bedrock 権限にそのプロファイルの ARN を追加する。
-3. **API_Client の登録**: `scripts/manage_clients.py` で登録・権限・上限・認証情報の再発行と失効を行う（`python scripts/manage_clients.py --env <env> register --client-id <ID>`。続けて `grant --operations ...`。詳細はスクリプト冒頭の説明）。流れは次のとおり。
+提供者向けの通しの手順（クォータ、ブートストラップ、デプロイ、利用者の登録、運用）は、リポジトリ直下の [OPERATION.md](../OPERATION.md) にある。ここには、CDK の構成に関わる補足だけを残す。
+1. **統合タイムアウトのクォータ引き上げ**: API Gateway の統合タイムアウトは既定で 29 秒が上限。このスタックは 60 秒を設定するため、デプロイ前に東京リージョンで引き上げの承認を得る。承認前にデプロイすると、メソッドの作成が失敗する。申請の手順は [OPERATION.md](../OPERATION.md) の「クォータを引き上げる」。
+2. **Bedrock のモデルアクセス有効化**: 東京リージョンで、`config.py` の `model_id` のモデルへのアクセスを有効にする。推論プロファイル（`apac.*` など）を使う場合は、`compute_stack.py` の Bedrock 権限にそのプロファイルの ARN を追加する。
+3. **API_Client の登録**: `scripts/manage_clients.py` で登録・権限・上限・認証情報の再発行と失効を行う（コマンドの流れは [OPERATION.md](../OPERATION.md) の運用編「利用者を登録する」）。仕組みは次のとおり。
    1. `register` が API_Client のトークンの SHA-256 ハッシュと、流量キー（`usageIdentifierKey`）を DynamoDB に登録する。許可する操作は空で作られるので、`grant` で足す。
-   2. 流量キーと同じ値の API キーを作り、Usage Plan に関連付ける。API キーの値が流量キーと一致しないと、Usage Plan は適用されない。API キーの値は 20 文字以上にする（`register_client` が生成する値は 32 文字）。
-   3. 流量キーは `register_client` が生成する。登録の出力で控え、API_Client の識別子とともに安全な場所に記録する。再表示はできない前提で扱う。
-   4. 上限の扱いは次のどちらかにする（CDK でできる範囲と運用に任せる範囲）。
-      - **既定の上限を使う**: スタックが作る既定の Usage Plan（`message-api-<env>`、`EnvConfig` の `rate_limit_per_second`=10、`rate_limit_burst`=20）に、その流量キーを値にした API キーを関連付ける（運用作業）。
-      - **API_Client ごとに上限を変える**: `EnvConfig.api_clients` に `ApiClientRateLimit(client_id, usage_identifier_key, rate_limit_per_second, burst_limit)` を追加してデプロイする。CDK が API_Client 用の Usage Plan と API キー（値＝流量キー）を作ってステージに関連付ける。上限は 1〜1,000 で、範囲外なら synth がエラーになる。`burst_limit` を省略すると上限の 2 倍になる。流量キーは設定ファイルに平文で置く値になるため、コードの管理先のアクセス権に注意する。
-   5. 上限を超えた要求は Lambda の前段で 429（`rate_limit_exceeded`、`Retry-After: 1`）になり、Generation_Job は作られない。流量キーごとにバケットが独立するので、ほかの API_Client には影響しない。`/health` は API キー不要で、対象外。
-   6. プロジェクト単位の流量制限は初版では作らない。将来は流量キーをプロジェクト識別子ごとに分けて、同じ `ApiClientUsagePlan` を使える。
+   2. REST API の API キーの取得元は `AUTHORIZER` なので、流量キーと同じ値の API キーを作って Usage Plan に関連付けないと、全操作が 403 になる。API キーの値が流量キーと一致しないと、Usage Plan は適用されない。**`register` が、この API キー（名前 `message-api-<env>-<client-id>`、値＝流量キー、有効）の作成と、既定の Usage Plan（`message-api-<env>`）への関連付けまで行う。** API キーの値は 20 文字以上でなければならない（`register_client` が生成する流量キーは 32 文字）。
+   3. すでに登録済みで API キーだけ無い API_Client には、`ensure-api-key --client-id <ID>` を使う。DynamoDB の登録から流量キーを読んで、API キーと関連付けを作る。`register` も `ensure-api-key` も冪等で、同じ流量キーの API キーが既にあれば何もしない（同じ値のキーが、どの Usage Plan にも関連付いていないときだけ、既定の Usage Plan に関連付ける）。`ensure-api-key` はトークンも API キーの値も表示しない。
+   4. 流量キーとトークンは `register` の出力に 1 回だけ出る。API_Client の識別子とともに安全な場所に記録する。再表示はできない前提で扱う。 利用者に伝える接続先 URL（`endpoint_url`）も、`register` と `reissue` がトークンと並べて表示する。URL だけ知りたいときは `manage_clients.py --env <env> endpoint` を使う。
+   5. 上限の扱いは次のどちらかにする（CDK でできる範囲と運用に任せる範囲）。
+      - **既定の上限を使う**: スタックが作る既定の Usage Plan（`message-api-<env>`、`EnvConfig` の `rate_limit_per_second`=10、`rate_limit_burst`=20）に、その流量キーを値にした API キーを関連付ける。`register` と `ensure-api-key` がこれを行う。
+      - **API_Client ごとに上限を変える**: `EnvConfig.api_clients` に `ApiClientRateLimit(client_id, usage_identifier_key, rate_limit_per_second, burst_limit)` を追加してデプロイする。CDK が API_Client 用の Usage Plan と API キー（名前 `message-api-<env>-<client-id>`、値＝流量キー）を作ってステージに関連付ける。上限は 1〜1,000 で、範囲外なら synth がエラーになる。`burst_limit` を省略すると上限の 2 倍になる。流量キーは設定ファイルに平文で置く値になるため、コードの管理先のアクセス権に注意する。流量キーは `register` が生成する値なので、先に `register` してから設定に写すことになる。`register` は既定の Usage Plan に同じ値の API キーを作るため、そのままデプロイすると、CDK が同じ値の API キーをもう 1 つ作ろうとして失敗する可能性がある【要確認: 実環境では未検証】。上限を個別に設定する API_Client では、デプロイの前に、`register` が作った API キー（名前 `message-api-<env>-<client-id>`）を `aws apigateway delete-api-key` で消す。デプロイ後の `ensure-api-key` は、CDK が作った API キーを見つけて何もしない。
+   6. 上限を超えた要求は Lambda の前段で 429（`rate_limit_exceeded`、`Retry-After: 1`）になり、Generation_Job は作られない。流量キーごとにバケットが独立するので、ほかの API_Client には影響しない。`/health` は API キー不要で、対象外。
+   7. プロジェクト単位の流量制限は初版では作らない。将来は流量キーをプロジェクト識別子ごとに分けて、同じ `ApiClientUsagePlan` を使える。
 4. 独自ドメインを使う場合は、`EnvConfig` の `api_domain_name` と `api_certificate_arn`（東京リージョンの ACM 証明書）を設定する。ドメインには TLS 1.2 以上のセキュリティポリシーを付ける。ドメインを使わない場合、API Gateway の既定のエンドポイントは HTTPS のみだが、TLS の最低バージョンは指定できない。
 
 ## 環境と構成の管理（要件 24.2〜24.8）

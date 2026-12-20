@@ -113,6 +113,9 @@ Python（Lambda）と AWS CDK（Python）で初版を実装するタスクの一
   - [x] 14.6 SAM Local 経由の実行で認証失敗シナリオ 11 件が失敗する問題を解消する（SAM Local は CDK の GatewayResponse を適用せず、未登録トークンで 502 を返す）。シナリオに「ゲートウェイ依存」の印を付け、run_scenarios.rb で SAM Local 実行時に除外できるようにし、手順書に理由を書く。除外した挙動は CDK のアサーションテストと local_gateway 経由の実行で担保する _Requirements: 26.9, 26.10_
   - [x] 14.7 Rails_Job が API を使う手順をそのまま読める、短く単純な Ruby のサンプル（verification/examples/）を書く。ユーザーストーリーごとに 1 ファイル（標準ライブラリだけ、各ファイル 60 行前後まで、ループ・クラス・設定の読み込みを避け上から下へ読める形）。実際にローカルで動かして確認し、手順書から案内する。既存の Sample_Client と run_scenarios.rb は残す _Requirements: 26.2, 26.3, 26.4_
   - [x] 14.8 デプロイ済みの dev 環境（実 API Gateway・Lambda・DynamoDB・Bedrock）に対して、テスト用 API_Client を登録し、Ruby の run_scenarios.rb と examples を実行して動作を確認する。実モデルで成立しないシナリオを分類して記録し、結果を手順書に残す _Requirements: 26.8, 26.11_
+  - [x] 14.9 API を使うだけの Ruby プログラマ向けのチュートリアル（リポジトリ直下の TUTORIAL.html）を書く。1 つのシナリオを段階的に進め、全機能を実際のサンプルコードで使ってみせる。掲載コードはすべて実際に動かして確認する _Requirements: 26.1, 26.11_
+  - [x] 14.10 提供者向けの運用手順書（リポジトリ直下の OPERATION.md）を書く。あわせて、手作業だった「API キーの作成と Usage Plan への関連付け」を manage_clients.py に取り込む（登録時に自動で行い、冪等にする） _Requirements: 1.3, 1.8, 21.8, 22.1, 22.2, 24.2_
+  - [x] 14.11 manage_clients.py が、利用者に伝える接続先 URL を表示するようにする（register、reissue、新しい endpoint サブコマンド）。あわせて OPERATION.md を「構築編」と「運用編」に分け、運用編だけで URL を取得して利用者に渡せるようにする _Requirements: 1.3, 24.2_
 
 ## Task Dependency Graph
 
@@ -133,7 +136,10 @@ Python（Lambda）と AWS CDK（Python）で初版を実装するタスクの一
     { "id": 11, "tasks": ["14.5"] },
     { "id": 12, "tasks": ["14.6"] },
     { "id": 13, "tasks": ["14.7"] },
-    { "id": 14, "tasks": ["14.8"] }
+    { "id": 14, "tasks": ["14.8"] },
+    { "id": 15, "tasks": ["14.9"] },
+    { "id": 16, "tasks": ["14.10"] },
+    { "id": 17, "tasks": ["14.11"] }
   ]
 }
 ```
