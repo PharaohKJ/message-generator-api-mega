@@ -269,3 +269,12 @@ def test_url_mismatch_does_not_trigger_regeneration() -> None:
     prompt = make_prompt(event_info=event, platform_profile=_WIDE)
     generate_candidates(model, prompt, 1, new_id=counter())
     assert len(model.calls) == 1
+
+
+def test_english_weekday_mismatch_is_regenerated() -> None:
+    event = EventInfo(event_name="Party", start_at=datetime(2027, 1, 9, 19, 0, tzinfo=_JST))
+    model = ScriptedModel(["Join 2027-01-09 (Tue) 19:00"], ["Join 2027-01-09 (Sat) 19:00"])
+    prompt = make_prompt(event_info=event, platform_profile=_WIDE)
+    result = generate_candidates(model, prompt, 1, new_id=counter())
+    assert [c.body for c in result.candidates] == ["Join 2027-01-09 (Sat) 19:00"]
+    assert len(model.calls) == 2

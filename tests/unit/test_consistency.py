@@ -270,3 +270,26 @@ def test_extra_item_date_without_year_compares_month_day() -> None:
     assert len(find_consistency_warnings("5月2日", ev)) == 1
     # 曜日が確認できない相手とは曜日付きの本文は一致しない
     assert len(find_consistency_warnings("5月1日(木)", ev)) == 1
+
+
+@pytest.mark.parametrize(
+    ("text", "weekday"),
+    [
+        ("2027-01-09 (Sat) 19:00", 5),
+        ("2027-01-09 (tue)", 1),
+        ("2027-01-09 Saturday", 5),
+        ("1/9, Sat", 5),
+        ("2027-01-09 Sunrise", None),
+    ],
+)
+def test_english_weekday_is_extracted(text: str, weekday: int | None) -> None:
+    dates = extract_values(text).dates
+    assert len(dates) == 1
+    assert dates[0].weekday == weekday
+
+
+def test_english_weekday_mismatch_is_detected() -> None:
+    event = EventInfo(event_name="Party", start_at=datetime(2027, 1, 9, 19, 0, tzinfo=UTC))
+    wrong = find_consistency_warnings("Join us on 2027-01-09 (Tue) 19:00", event)
+    assert [w.value_type for w in wrong] == [ConsistencyValueType.DATE]
+    assert find_consistency_warnings("Join us on 2027-01-09 (Sat) 19:00", event) == []

@@ -33,6 +33,12 @@ from message_api.domain.models import ConsistencyWarning, EventInfo
 # 半角・全角の数字
 _D = "[0-9０-９]"
 _WEEKDAYS = "月火水木金土日"
+# 英語の曜日（略称と正式名）。月曜 = 0 の順で、先頭 3 文字（小文字）から添字を引く
+_WEEKDAYS_EN = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_WD_EN = (
+    r"Mon(?:day)?|Tue(?:s(?:day)?)?|Wed(?:nesday)?|Thu(?:r(?:s(?:day)?)?)?"
+    r"|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?"
+)
 
 _URL_RE = re.compile(r"https?://[\x21-\x7e]+", re.IGNORECASE)
 
@@ -48,9 +54,11 @@ _DATE_RE = re.compile(
     (?:
         [ 　]?[(（](?P<w1>[{_WEEKDAYS}])(?:曜日?)?[)）]
       | (?P<w2>[{_WEEKDAYS}])曜日?
+      | [ ]?[(（](?P<w3>{_WD_EN})[)）]
+      | [ ,]{{1,2}}(?P<w4>{_WD_EN})(?![A-Za-z])
     )?
     """,
-    re.VERBOSE,
+    re.VERBOSE | re.IGNORECASE,
 )
 
 _TIME_RE = re.compile(
@@ -153,7 +161,12 @@ def extract_values(text: str) -> ExtractedValues:
         if not _valid_day(year, month, day):
             continue
         wd_s = g.get("w1") or g.get("w2")
-        weekday = _WEEKDAYS.index(wd_s) if wd_s else None
+        wd_en = g.get("w3") or g.get("w4")
+        weekday: int | None = None
+        if wd_s:
+            weekday = _WEEKDAYS.index(wd_s)
+        elif wd_en:
+            weekday = _WEEKDAYS_EN.index(wd_en[:3].lower())
         dates.append(
             ExtractedDate(
                 year=year,
