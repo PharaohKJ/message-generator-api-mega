@@ -56,6 +56,8 @@ class Prompt:
     reference_bodies: tuple[str, ...] = ()
     previous_bodies: tuple[str, ...] = ()
     candidate_count: int = 1
+    # 前回の案の誤りを直させる指示（日時の不一致で再生成するときに付ける）
+    correction_notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

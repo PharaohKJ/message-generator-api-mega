@@ -22,6 +22,7 @@ from message_api.domain.counting import count_text_length
 from message_api.domain.dedup import filter_new
 from message_api.domain.enums import (
     ConsistencyKind,
+    ConsistencyValueType,
     ErrorCode,
     GenerationMode,
     ReflectionStatus,
@@ -76,13 +77,32 @@ def default_reflection_judge(body: str, bullet: str) -> bool:
     return bullet.strip() in body
 
 
+# 日付・時刻の不一致があった案を作り直させるときの指示（要件 REQ-03）
+_DATETIME_CORRECTION_NOTE = (
+    "前回の案に、イベント情報と一致しない日付・曜日・時刻の記載がありました。"
+    "日時は、イベント情報の「開始」「終了」に示した日付・曜日・時刻のとおりに書いてください。"
+)
+
+
+def _has_datetime_mismatch(body: str, prompt: Prompt) -> bool:
+    """本文の日付・曜日・時刻が Event_Info と食い違うかを返す。URL の不一致は含めない。"""
+    return any(
+        w.kind is ConsistencyKind.MISMATCH
+        and w.value_type in (ConsistencyValueType.DATE, ConsistencyValueType.TIME)
+        for w in find_consistency_warnings(body, prompt.event_info)
+    )
+
+
 def _classify(
     bodies: Sequence[str],
     prior_bodies: Sequence[str],
     prompt: Prompt,
     hashtag_limit: int,
-) -> tuple[list[str], int, int]:
-    """本文を後処理し、（残す本文、上限超過で除いた件数、重複で除いた件数）を返す。"""
+) -> tuple[list[str], list[str], int, int]:
+    """本文を後処理し、（残す本文、日時が不一致の本文、上限超過で除いた件数、重複で除いた件数）を返す。
+
+    日時が不一致の本文は上限と重複の検査を通ったものだけで、残す本文には含めない。
+    """
     profile = prompt.platform_profile
     within: list[str] = []
     over = 0
@@ -94,7 +114,10 @@ def _classify(
         else:
             within.append(body)
     kept_idx, removed_idx = filter_new(within, prior_bodies)
-    return [within[i] for i in kept_idx], over, len(removed_idx)
+    fresh = [within[i] for i in kept_idx]
+    consistent = [b for b in fresh if not _has_datetime_mismatch(b, prompt)]
+    inconsistent = [b for b in fresh if _has_datetime_mismatch(b, prompt)]
+    return consistent, inconsistent, over, len(removed_idx)
 
 
 def generate_candidates(
@@ -116,6 +139,10 @@ def generate_candidates(
     1 回の呼び出しでまとめて再生成する。これを最大 ``MAX_RETRY_ROUNDS``（2）ラウンド行う。
     再生成の指示には、ここまでに残した本文も既出の案として加えて重複を避けさせる。
     1 ラウンドは 1 回の生成呼び出しなので、追加の生成は最大 2 回になる。
+
+    日時の不一致（日付・曜日・時刻）がある案は、残す案に数えずやり直しの対象にする。
+    やり直しの指示には、日時を Event_Info のとおりに書くよう添える（REQ-03）。
+    ラウンドを使い切っても不足するときだけ、不一致のある案を警告つきで補う。
 
     不足の扱い（要件 7.9、7.10、11.5、11.6）:
     - 1 件以上残れば、あるだけを返し、不足した件数を length_shortfall と
@@ -140,6 +167,8 @@ def generate_candidates(
     prior = tuple(prompt.previous_bodies if previous_bodies is None else previous_bodies)
 
     kept: list[str] = []
+    # 日時が不一致の案。やり直しても置き換えられなかったときだけ、警告つきで返す
+    fallback: list[str] = []
     total_over = 0
     total_dup = 0
     input_tokens = 0
@@ -150,21 +179,28 @@ def generate_candidates(
     for _ in range(MAX_RETRY_ROUNDS + 1):
         call_prompt = replace(
             prompt,
-            previous_bodies=prior + tuple(kept),
+            previous_bodies=prior + tuple(kept) + tuple(fallback),
             candidate_count=needed,
+            correction_notes=(_DATETIME_CORRECTION_NOTE,) if fallback else (),
         )
         output = model.generate(call_prompt, needed)
         model_id = output.model_id
         input_tokens += output.input_tokens
         output_tokens += output.output_tokens
 
-        fresh, over, dup = _classify(output.candidates, prior + tuple(kept), prompt, hashtag_limit)
+        fresh, inconsistent, over, dup = _classify(
+            output.candidates, prior + tuple(kept) + tuple(fallback), prompt, hashtag_limit
+        )
         total_over += over
         total_dup += dup
         kept.extend(fresh[:needed])
+        fallback.extend(inconsistent)
         needed = n - len(kept)
         if needed <= 0:
             break
+    if len(kept) < n and fallback:
+        # 日時の不一致は警告で伝える（要件 12.7）。やり直しても直らなかった案だけを使う
+        kept.extend(fallback[: n - len(kept)])
 
     warnings: list[Warning] = []
     if not kept:
