@@ -880,7 +880,14 @@ components:
           description: 照合の対象。candidate または draft_message。値の追加で拡張する。
         event_field:
           type: string
-          description: 照合に使った Event_Info の項目名。
+          description: |
+            照合に使った Event_Info の項目名。OpenAPI の入力項目名（starts_at、ends_at、url、
+            または追加項目のキー）で示す。複数あるときはカンマでつなぐ（event_fields と同じ順）。
+        event_fields:
+          type: array
+          description: event_field を配列にしたもの。event_values と同じ順で 1 対 1 に対応する。
+          items:
+            type: string
         event_values:
           type: array
           items:

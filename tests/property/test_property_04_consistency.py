@@ -348,7 +348,7 @@ def test_property4_missing_items_are_reported_once_each(
     assert all(w.kind is ConsistencyKind.MISSING for w in warnings)
     expected = []
     if not with_start:
-        expected.append("start_at")
+        expected.append("starts_at")
     if not with_url:
         expected.append("url")
     assert [w.event_field for w in warnings] == expected
@@ -433,7 +433,7 @@ def test_property4_warning_contents(pair, target) -> None:
             assert 0 <= w.start < w.end <= len(body)
             assert body[w.start : w.end] == w.matched_text
         else:
-            assert w.event_field in ("start_at", "url")
+            assert w.event_field in ("starts_at", "url")
             assert len(w.event_values) == 1
 
 

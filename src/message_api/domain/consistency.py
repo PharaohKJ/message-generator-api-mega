@@ -10,8 +10,9 @@
 - 要件 12.4 の「日付の一致する日付、または時刻の一致する時刻がない」は、日付も時刻も
   どちらも見つからない場合に記載漏れとする。片方だけ書いてあれば記載漏れにしない。
 - 不一致の警告の ``event_field`` と ``event_values`` は、同じ種類の Event_Info の値を
-  すべて同じ順序で並べる。``event_field`` は項目名をカンマで連ねた文字列で、
-  ``event_values`` の各要素と先頭から 1 対 1 に対応する。
+  すべて同じ順序で並べる。項目名は OpenAPI の入力項目名（starts_at、ends_at、url）にそろえる。
+  ``event_field`` は項目名をカンマで連ねた文字列、``event_fields`` は同じ項目名の配列で、
+  どちらも ``event_values`` の各要素と先頭から 1 対 1 に対応する。
 - Event_Info の日時は ``datetime`` が持つ年月日・時分をそのまま使う。本文の日付・時刻は
   Event_Info で指定されたタイムゾーンの値として扱うので、変換はしない（要件 12.8）。
 """
@@ -64,6 +65,7 @@ _DATE_RE = re.compile(
 _TIME_RE = re.compile(
     rf"""
     (?<!{_D})(?<![:：])
+    (?<![+＋])(?<![(（]-)(?<!UTC-)(?<!GMT-)
     (?P<ap>午前|午後)?[ 　]?
     (?:
         (?P<h1>{_D}{{1,2}})[:：](?P<mi1>{_D}{{2}})(?![:：])
@@ -166,7 +168,9 @@ def extract_values(text: str) -> ExtractedValues:
         if wd_s:
             weekday = _WEEKDAYS.index(wd_s)
         elif wd_en:
-            weekday = _WEEKDAYS_EN.index(wd_en[:3].lower())
+            # IGNORECASE は ſ（長い s）も s として照合するので、casefold で畳んでから引く
+            key = wd_en[:3].casefold()
+            weekday = _WEEKDAYS_EN.index(key) if key in _WEEKDAYS_EN else None
         dates.append(
             ExtractedDate(
                 year=year,
@@ -313,9 +317,9 @@ def _collect_event_values(event_info: EventInfo) -> list[_EventValue]:
     """照合に使う Event_Info の値（開始日時、終了日時、URL、追加項目）を順に集める。"""
     values: list[_EventValue] = []
     if event_info.start_at is not None:
-        values.extend(_datetime_values("start_at", event_info.start_at))
+        values.extend(_datetime_values("starts_at", event_info.start_at))
     if event_info.end_at is not None:
-        values.extend(_datetime_values("end_at", event_info.end_at))
+        values.extend(_datetime_values("ends_at", event_info.end_at))
     if event_info.url is not None:
         values.append(_EventValue(field="url", text=event_info.url, url=event_info.url))
     for key, raw in event_info.extra_items:
@@ -338,6 +342,7 @@ def _mismatch(
         kind=ConsistencyKind.MISMATCH,
         target=target,
         event_field=",".join(v.field for v in same_kind),
+        event_fields=tuple(v.field for v in same_kind),
         event_values=tuple(v.text for v in same_kind),
         value_type=value_type,
         matched_text=matched_text,
@@ -396,7 +401,7 @@ def find_consistency_warnings(
     # 記載漏れ（要件 12.4）: 開始日時と URL
     start_at = event_info.start_at
     if start_at is not None:
-        start_date, start_time = (v for v in _datetime_values("start_at", start_at))
+        start_date, start_time = (v for v in _datetime_values("starts_at", start_at))
         assert start_date.date is not None and start_time.time is not None
         has_date = any(dates_match(d, start_date.date) for d in extracted.dates)
         has_time = any(times_match(t, start_time.time) for t in extracted.times)
@@ -405,7 +410,8 @@ def find_consistency_warnings(
                 ConsistencyWarning(
                     kind=ConsistencyKind.MISSING,
                     target=target,
-                    event_field="start_at",
+                    event_field="starts_at",
+                    event_fields=("starts_at",),
                     event_values=(start_at.isoformat(),),
                 )
             )
@@ -417,6 +423,7 @@ def find_consistency_warnings(
                     kind=ConsistencyKind.MISSING,
                     target=target,
                     event_field="url",
+                    event_fields=("url",),
                     event_values=(event_url,),
                 )
             )

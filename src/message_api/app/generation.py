@@ -15,13 +15,16 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 
 from message_api.app.model_ports import GenerationModel, Prompt
 from message_api.domain.consistency import find_consistency_warnings
 from message_api.domain.counting import count_text_length
+from message_api.domain.datetime_format import format_datetime_with_weekday
 from message_api.domain.dedup import filter_new
 from message_api.domain.enums import (
     ConsistencyKind,
+    ConsistencyTarget,
     ConsistencyValueType,
     ErrorCode,
     GenerationMode,
@@ -80,7 +83,7 @@ def default_reflection_judge(body: str, bullet: str) -> bool:
 # 日付・時刻の不一致があった案を作り直させるときの指示（要件 REQ-03）
 _DATETIME_CORRECTION_NOTE = (
     "前回の案に、イベント情報と一致しない日付・曜日・時刻の記載がありました。"
-    "日時は、イベント情報の「開始」「終了」に示した日付・曜日・時刻のとおりに書いてください。"
+    "日時は、イベント情報に示した日付・曜日・時刻のとおりに書いてください。"
 )
 
 
@@ -280,10 +283,53 @@ def _build_candidate(
     )
 
 
+_FIELD_LABELS = {"starts_at": "開始日時", "ends_at": "終了日時", "url": "URL"}
+_DATETIME_FIELDS = frozenset({"starts_at", "ends_at"})
+_VALUE_TYPE_LABELS = {
+    ConsistencyValueType.DATE: "日付",
+    ConsistencyValueType.TIME: "時刻",
+    ConsistencyValueType.URL: "URL",
+}
+
+
+def _describe_event_value(field: str, value: str) -> str:
+    """警告に載せる Event_Info の値。日時は曜日を添えて読みやすくする。"""
+    label = _FIELD_LABELS.get(field, field)
+    shown = value
+    if field in _DATETIME_FIELDS:
+        try:
+            shown = format_datetime_with_weekday(datetime.fromisoformat(value))
+        except ValueError:
+            shown = value
+    return f"{label}（{shown}）"
+
+
+def consistency_message(item: ConsistencyWarning) -> str:
+    """ConsistencyWarning の内容を、人が読める 1 文にする（REQ-06）。
+
+    本文のどの記述が Event_Info のどの値と食い違うか、または何が記載されていないかを
+    具体的な値つきで示す。
+    """
+    fields = item.event_fields or tuple(item.event_field.split(","))
+    values = [
+        _describe_event_value(field, value)
+        for field, value in zip(fields, item.event_values, strict=False)
+    ]
+    where = "下書き" if item.target is ConsistencyTarget.DRAFT_MESSAGE else "本文"
+    if item.kind is ConsistencyKind.MISMATCH:
+        kind_label = _VALUE_TYPE_LABELS.get(item.value_type, "") if item.value_type else ""
+        quoted = f"{where}の{kind_label}「{item.matched_text}」"
+        if len(values) == 1:
+            return f"{quoted}が{values[0]}と一致しません"
+        return f"{quoted}が{'、'.join(values)}のどれとも一致しません"
+    detail = values[0] if values else _FIELD_LABELS.get(item.event_field, item.event_field)
+    if item.event_field == "starts_at":
+        return f"{detail}の日付も時刻も{where}に記載されていません"
+    return f"{detail}が{where}に記載されていません"
+
+
 def _consistency_warning(item: ConsistencyWarning) -> Warning:
     """ConsistencyWarning を Candidate に付ける Warning に包む。"""
-    if item.kind is ConsistencyKind.MISMATCH:
-        message = "本文の日付・時刻・URL が Event_Info と一致しません"
-    else:
-        message = "Event_Info の日付・時刻・URL が本文に記載されていません"
-    return Warning(kind=WarningKind.CONSISTENCY, message=message, consistency=item)
+    return Warning(
+        kind=WarningKind.CONSISTENCY, message=consistency_message(item), consistency=item
+    )

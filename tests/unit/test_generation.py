@@ -278,3 +278,47 @@ def test_english_weekday_mismatch_is_regenerated() -> None:
     result = generate_candidates(model, prompt, 1, new_id=counter())
     assert [c.body for c in result.candidates] == ["Join 2027-01-09 (Sat) 19:00"]
     assert len(model.calls) == 2
+
+
+def _only_warning(body: str, event: EventInfo) -> str:
+    result = generate_candidates(
+        ScriptedModel([body]), make_prompt(event_info=event, platform_profile=_WIDE), 1
+    )
+    (warning,) = [
+        w
+        for w in result.candidates[0].warnings
+        if w.consistency and w.consistency.kind is ConsistencyKind.MISMATCH
+    ]
+    return warning.message
+
+
+def test_mismatch_message_names_text_field_and_value_with_weekday() -> None:
+    event = EventInfo(event_name="懇親会", start_at=datetime(2027, 1, 9, 19, 0, tzinfo=_JST))
+    message = _only_warning("1月9日(火)に開催", event)
+    assert (
+        message
+        == "本文の日付「1月9日(火)」が開始日時（2027-01-09 (土) 19:00 (+09:00)）と一致しません"
+    )
+
+
+def test_mismatch_message_lists_every_value_when_there_are_several() -> None:
+    message = _only_warning("1月9日(火)に開催", _SAT_EVENT)
+    assert "開始日時（2027-01-09 (土) 19:00 (+09:00)）" in message
+    assert "終了日時（2027-01-09 (土) 21:00 (+09:00)）" in message
+    assert message.endswith("のどれとも一致しません")
+
+
+def test_missing_messages_show_the_expected_value() -> None:
+    event = EventInfo(
+        event_name="会",
+        start_at=datetime(2027, 1, 9, 19, 0, tzinfo=_JST),
+        url="https://example.com/e",
+    )
+    result = generate_candidates(
+        ScriptedModel(["詳細はこちら"]), make_prompt(event_info=event, platform_profile=_WIDE), 1
+    )
+    messages = [w.message for w in result.candidates[0].warnings]
+    assert messages == [
+        "開始日時（2027-01-09 (土) 19:00 (+09:00)）の日付も時刻も本文に記載されていません",
+        "URL（https://example.com/e）が本文に記載されていません",
+    ]

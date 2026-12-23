@@ -204,7 +204,7 @@ def test_mismatch_warning_contents_and_all_same_type_values() -> None:
     assert w.value_type is ConsistencyValueType.DATE
     assert w.matched_text == "5月12日"
     assert (w.start, w.end) == (body.index("5月12日"), body.index("5月12日") + 5)
-    assert w.event_field == "start_at,end_at"
+    assert w.event_field == "starts_at,ends_at"
     assert w.event_values == (START.isoformat(), end.isoformat())
 
 
@@ -228,7 +228,7 @@ def test_missing_start_when_neither_date_nor_time_present() -> None:
     assert len(ws) == 1
     w = ws[0]
     assert w.kind is ConsistencyKind.MISSING
-    assert w.event_field == "start_at"
+    assert w.event_field == "starts_at"
     assert w.event_values == (START.isoformat(),)
     assert w.value_type is None and w.start is None and w.matched_text is None
 
@@ -250,7 +250,7 @@ def test_missing_url() -> None:
 def test_missing_both_start_and_url_yield_two_warnings() -> None:
     ev = _event(url="https://example.com/e")
     ws = find_consistency_warnings("よろしく", ev)
-    assert [w.event_field for w in ws] == ["start_at", "url"]
+    assert [w.event_field for w in ws] == ["starts_at", "url"]
 
 
 def test_extra_items_are_used_for_matching() -> None:
@@ -293,3 +293,32 @@ def test_english_weekday_mismatch_is_detected() -> None:
     wrong = find_consistency_warnings("Join us on 2027-01-09 (Tue) 19:00", event)
     assert [w.value_type for w in wrong] == [ConsistencyValueType.DATE]
     assert find_consistency_warnings("Join us on 2027-01-09 (Sat) 19:00", event) == []
+
+
+def test_utc_offset_in_parentheses_is_not_a_time() -> None:
+    event = EventInfo(event_name="x", start_at=datetime(2027, 1, 9, 19, 0, tzinfo=JST))
+    assert find_consistency_warnings("2027-01-09 (Sat) 19:00 (+09:00)", event) == []
+    assert [t.hour for t in extract_values("19:00 (-05:00) UTC-5:00").times] == [19]
+    assert [t.hour for t in extract_values("19:00-21:00").times] == [19, 21]
+
+
+def test_long_s_does_not_crash_weekday_lookup() -> None:
+    dates = extract_values("2027-01-09 (ſat)").dates
+    assert [d.weekday for d in dates] in ([None], [5])
+
+
+def test_event_fields_use_openapi_names_and_are_in_step_with_values() -> None:
+    event = EventInfo(
+        event_name="x",
+        start_at=datetime(2027, 1, 9, 19, 0, tzinfo=JST),
+        end_at=datetime(2027, 1, 9, 21, 0, tzinfo=JST),
+    )
+    (warning,) = [
+        w
+        for w in find_consistency_warnings("2027-01-10 に開催", event)
+        if w.kind is ConsistencyKind.MISMATCH
+    ]
+    assert warning.event_field == "starts_at,ends_at"
+    assert warning.event_fields == ("starts_at", "ends_at")
+    assert len(warning.event_fields) == len(warning.event_values)
+    assert warning.to_dict()["event_fields"] == ["starts_at", "ends_at"]
