@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
@@ -226,3 +226,55 @@ def test_rejects_proofread_mode(mode: GenerationMode) -> None:
 def test_rejects_out_of_range_n(n: int) -> None:
     with pytest.raises(ValueError):
         generate_candidates(ScriptedModel(), make_prompt(), n)
+
+
+_JST = timezone(timedelta(hours=9))
+_SAT_EVENT = EventInfo(
+    event_name="懇親会",
+    start_at=datetime(2027, 1, 9, 19, 0, tzinfo=_JST),
+    end_at=datetime(2027, 1, 9, 21, 0, tzinfo=_JST),
+)
+_WIDE = PlatformProfile(
+    max_length=200, count_method="code_points", max_hashtags=2, url_count_method="actual"
+)
+
+
+def test_weekday_mismatch_is_regenerated_with_correction_note() -> None:
+    model = ScriptedModel(["1月9日(火)に開催"], ["1月9日(土)に開催"])
+    prompt = make_prompt(event_info=_SAT_EVENT, platform_profile=_WIDE)
+    result = generate_candidates(model, prompt, 1, new_id=counter())
+    assert [c.body for c in result.candidates] == ["1月9日(土)に開催"]
+    assert result.candidates[0].warnings == ()
+    assert len(model.calls) == 2
+    assert model.calls[0][0].correction_notes == ()
+    assert model.calls[1][0].correction_notes != ()
+    # 誤った案は既出の案として渡し、同じ案を繰り返させない
+    assert "1月9日(火)に開催" in model.calls[1][0].previous_bodies
+
+
+def test_weekday_mismatch_kept_with_warning_when_retries_do_not_fix_it() -> None:
+    model = ScriptedModel(["1月9日(火)に開催"], ["1月9日(火)に開催!"], ["1月9日(月)に開催"])
+    prompt = make_prompt(event_info=_SAT_EVENT, platform_profile=_WIDE)
+    result = generate_candidates(model, prompt, 1, new_id=counter())
+    assert len(model.calls) == 3
+    assert len(result.candidates) == 1
+    kinds = [w.consistency.kind for w in result.candidates[0].warnings if w.consistency]
+    assert ConsistencyKind.MISMATCH in kinds
+    assert result.warnings == ()
+
+
+def test_url_mismatch_does_not_trigger_regeneration() -> None:
+    event = EventInfo(event_name="会", url="https://example.com/a")
+    model = ScriptedModel(["詳細 https://example.com/b https://example.com/a"])
+    prompt = make_prompt(event_info=event, platform_profile=_WIDE)
+    generate_candidates(model, prompt, 1, new_id=counter())
+    assert len(model.calls) == 1
+
+
+def test_english_weekday_mismatch_is_regenerated() -> None:
+    event = EventInfo(event_name="Party", start_at=datetime(2027, 1, 9, 19, 0, tzinfo=_JST))
+    model = ScriptedModel(["Join 2027-01-09 (Tue) 19:00"], ["Join 2027-01-09 (Sat) 19:00"])
+    prompt = make_prompt(event_info=event, platform_profile=_WIDE)
+    result = generate_candidates(model, prompt, 1, new_id=counter())
+    assert [c.body for c in result.candidates] == ["Join 2027-01-09 (Sat) 19:00"]
+    assert len(model.calls) == 2

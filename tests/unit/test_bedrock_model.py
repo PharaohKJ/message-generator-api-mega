@@ -243,3 +243,37 @@ def test_proofread_unlocatable_change_yields_empty_changes() -> None:
         output = model.generate(proofread_prompt("元の本文"), 1)
     assert output.proofread_body == "直した本文"
     assert output.changes == ()
+
+
+def test_event_start_and_end_include_weekday_in_prompt() -> None:
+    from datetime import datetime, timedelta, timezone
+
+    from message_api.infra.bedrock_model import _build_user
+
+    jst = timezone(timedelta(hours=9))
+    event = EventInfo(
+        event_name="懇親会",
+        start_at=datetime(2027, 1, 9, 19, 0, tzinfo=jst),
+        end_at=datetime(2027, 1, 9, 21, 0, tzinfo=jst),
+    )
+    text = _build_user(make_prompt(event_info=event), 1)
+    assert "- 開始: 2027-01-09 (土) 19:00 (+09:00)" in text
+    assert "- 終了: 2027-01-09 (土) 21:00 (+09:00)" in text
+
+
+def test_weekday_is_english_when_output_language_is_en() -> None:
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    from message_api.infra.bedrock_model import _build_user
+
+    event = EventInfo(event_name="Party", start_at=datetime(2027, 1, 9, 19, 0, tzinfo=UTC))
+    prompt = make_prompt(event_info=event, style_parameters=replace(STYLE, output_language="en"))
+    assert "- 開始: 2027-01-09 (Sat) 19:00 (+00:00)" in _build_user(prompt, 1)
+
+
+def test_correction_notes_are_added_to_prompt() -> None:
+    from message_api.infra.bedrock_model import _build_user
+
+    text = _build_user(make_prompt(correction_notes=("日時を直す",)), 1)
+    assert "## 前回の案の修正点（必ず直す）\n- 日時を直す" in text
