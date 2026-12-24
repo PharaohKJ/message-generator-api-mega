@@ -322,3 +322,45 @@ def test_event_fields_use_openapi_names_and_are_in_step_with_values() -> None:
     assert warning.event_fields == ("starts_at", "ends_at")
     assert len(warning.event_fields) == len(warning.event_values)
     assert warning.to_dict()["event_fields"] == ["starts_at", "ends_at"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "19:00 (utc-05:00)",
+        "19:00 (−05:00)",
+        "19:00 (UTC -05:00)",
+        "19:00 (GMT－05:00)",
+    ],
+)
+def test_negative_utc_offsets_are_not_times(text: str) -> None:
+    assert [t.hour for t in extract_values(text).times] == [19]
+
+
+def test_legacy_event_field_names_are_normalized_on_read() -> None:
+    from message_api.domain.models import ConsistencyWarning
+
+    legacy = ConsistencyWarning.from_dict(
+        {
+            "kind": "mismatch",
+            "target": "candidate",
+            "event_field": "start_at,end_at",
+            "event_values": ["a", "b"],
+        }
+    )
+    assert legacy.event_field == "starts_at,ends_at"
+    assert legacy.event_fields == ("starts_at", "ends_at")
+    stored = ConsistencyWarning.from_dict(
+        {
+            "kind": "missing",
+            "target": "candidate",
+            "event_field": "start_at",
+            "event_fields": ["start_at"],
+            "event_values": ["a"],
+        }
+    )
+    assert (stored.event_field, stored.event_fields) == ("starts_at", ("starts_at",))
+
+
+def test_iso_timestamp_with_negative_offset_yields_no_time() -> None:
+    assert extract_values("2027-01-09T19:00:00-05:00").times == ()
