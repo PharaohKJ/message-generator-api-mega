@@ -271,7 +271,10 @@ def _build_candidate(
     # Event_Info がなければ find_consistency_warnings は空を返す（要件 4.8、12.10）。
     # 警告があっても Candidate は除かない（要件 12.7）。
     warnings = tuple(
-        _consistency_warning(w) for w in find_consistency_warnings(body, prompt.event_info)
+        _consistency_warning(w)
+        for w in find_consistency_warnings(
+            body, prompt.event_info, url_policy=prompt.include_event_url
+        )
     )
     return Candidate(
         candidate_id=new_id(),

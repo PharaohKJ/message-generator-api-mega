@@ -523,6 +523,16 @@ components:
       type: string
       description: 校正でどこまで直すか。省略時は standard。
       enum: [minimal, standard, rewrite]
+    UrlPolicy:
+      type: string
+      description: |
+        event_info.url を本文に書くかどうか。省略時は required。
+        required は本文に書かせ、書かれていなければ記載漏れの警告を付ける。
+        optional は書いても書かなくてもよく、記載漏れの警告を付けない。
+        omit は本文に書かせず、記載漏れの警告を付けない。
+        generate と from_bullets では生成の指示にも反映する。いずれの値でも、
+        event_info にない URL が本文にあれば不一致の警告を付ける。
+      enum: [required, optional, omit]
     JobStatus:
       type: string
       description: Generation_Job の状態。
@@ -785,6 +795,8 @@ components:
           maxItems: 5
           items:
             $ref: "#/components/schemas/ReferenceMessageInput"
+        include_event_url:
+          $ref: "#/components/schemas/UrlPolicy"
         delivery_mode:
           $ref: "#/components/schemas/DeliveryMode"
     RegenerationRequest:

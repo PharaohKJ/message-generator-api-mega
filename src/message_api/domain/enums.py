@@ -33,6 +33,19 @@ class ProofreadLevel(StrEnum):
     REWRITE = "rewrite"
 
 
+class UrlPolicy(StrEnum):
+    """イベント URL（event_info.url）を本文に書くかどうかの方針（REQ-04）。
+
+    required: 本文に書く。書かれていなければ記載漏れの警告を付ける（既定）。
+    optional: 書いてもよい。書かれていなくても警告しない。
+    omit: 本文には書かない。書かれていなくても警告しない。
+    """
+
+    REQUIRED = "required"
+    OPTIONAL = "optional"
+    OMIT = "omit"
+
+
 class ChangeKind(StrEnum):
     """校正の変更の種別（要件 5.4）。"""
 

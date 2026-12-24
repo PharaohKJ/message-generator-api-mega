@@ -179,12 +179,18 @@ def proofread_message(
 
     # Event_Info がなければ find_consistency_warnings は空を返す（要件 12.10）
     warnings.extend(
-        _consistency_warning(w) for w in find_consistency_warnings(body, prompt.event_info)
+        _consistency_warning(w)
+        for w in find_consistency_warnings(
+            body, prompt.event_info, url_policy=prompt.include_event_url
+        )
     )
     draft_warnings = tuple(
         _consistency_warning(w)
         for w in find_consistency_warnings(
-            draft, prompt.event_info, target=ConsistencyTarget.DRAFT_MESSAGE
+            draft,
+            prompt.event_info,
+            target=ConsistencyTarget.DRAFT_MESSAGE,
+            url_policy=prompt.include_event_url,
         )
     )
 

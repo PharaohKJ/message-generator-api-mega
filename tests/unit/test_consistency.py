@@ -15,6 +15,7 @@ from message_api.domain.enums import (
     ConsistencyKind,
     ConsistencyTarget,
     ConsistencyValueType,
+    UrlPolicy,
 )
 from message_api.domain.models import EventInfo
 
@@ -359,8 +360,33 @@ def test_legacy_event_field_names_are_normalized_on_read() -> None:
             "event_values": ["a"],
         }
     )
-    assert (stored.event_field, stored.event_fields) == ("starts_at", ("starts_at",))
+    # event_fields が明示されているときは、追加項目のキー（start_at）をそのまま残す
+    assert (stored.event_field, stored.event_fields) == ("start_at", ("start_at",))
 
 
 def test_iso_timestamp_with_negative_offset_yields_no_time() -> None:
     assert extract_values("2027-01-09T19:00:00-05:00").times == ()
+
+
+@pytest.mark.parametrize(
+    ("policy", "expects_missing"),
+    [(UrlPolicy.REQUIRED, True), (UrlPolicy.OPTIONAL, False), (UrlPolicy.OMIT, False)],
+)
+def test_missing_url_warning_follows_url_policy(policy: UrlPolicy, expects_missing: bool) -> None:
+    event = EventInfo(event_name="x", url="https://example.com/e")
+    warnings = find_consistency_warnings("本文だけ", event, url_policy=policy)
+    assert any(w.event_field == "url" for w in warnings) is expects_missing
+
+
+def test_url_mismatch_is_reported_regardless_of_url_policy() -> None:
+    event = EventInfo(event_name="x", url="https://example.com/e")
+    warnings = find_consistency_warnings(
+        "https://other.example.com/", event, url_policy=UrlPolicy.OMIT
+    )
+    assert [w.kind for w in warnings] == [ConsistencyKind.MISMATCH]
+
+
+def test_offsets_without_seconds_or_with_spaces_are_not_times() -> None:
+    assert [t.hour for t in extract_values("19:00 ( -05:00)").times] == [19]
+    assert [t.hour for t in extract_values("2027-01-09T19:00-05:00").times] == [19]
+    assert [t.hour for t in extract_values("19:00-21:00").times] == [19, 21]

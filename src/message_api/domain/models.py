@@ -300,12 +300,10 @@ class ConsistencyWarning:
     def __post_init__(self) -> None:
         # event_fields を省いて作ったとき（保存済みの旧データを含む）は event_field から補う。
         # 旧データの内部名（start_at、end_at）は OpenAPI の入力項目名にそろえる。
-        fields = self.event_fields or (
-            tuple(self.event_field.split(",")) if self.event_field else ()
-        )
-        fields = tuple(_LEGACY_EVENT_FIELDS.get(f, f) for f in fields)
-        object.__setattr__(self, "event_fields", fields)
-        if fields and self.event_field != ",".join(fields):
+        # event_fields が明示されているときは、追加項目のキー（start_at など）を含めてそのまま使う。
+        if not self.event_fields and self.event_field:
+            fields = tuple(_LEGACY_EVENT_FIELDS.get(f, f) for f in self.event_field.split(","))
+            object.__setattr__(self, "event_fields", fields)
             object.__setattr__(self, "event_field", ",".join(fields))
 
     def to_dict(self) -> Dict:
@@ -521,6 +519,7 @@ class JobInput:
     additional_instruction: str | None = None
     candidate_count: int | None = None
     target_candidate_id: str | None = None
+    include_event_url: str | None = None
 
     def to_dict(self) -> Dict:
         return {
@@ -532,6 +531,7 @@ class JobInput:
             "additional_instruction": self.additional_instruction,
             "candidate_count": self.candidate_count,
             "target_candidate_id": self.target_candidate_id,
+            "include_event_url": self.include_event_url,
         }
 
     @classmethod
@@ -547,6 +547,7 @@ class JobInput:
             additional_instruction=data.get("additional_instruction"),
             candidate_count=data.get("candidate_count"),
             target_candidate_id=data.get("target_candidate_id"),
+            include_event_url=data.get("include_event_url"),
         )
 
 

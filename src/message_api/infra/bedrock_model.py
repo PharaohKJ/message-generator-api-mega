@@ -17,7 +17,13 @@ from botocore.exceptions import BotoCoreError, ClientError, ConnectionError, Rea
 
 from message_api.app.model_ports import ModelOutput, ModelUnavailableError, Prompt
 from message_api.domain.datetime_format import format_datetime_with_weekday
-from message_api.domain.enums import ChangeKind, ErrorCode, GenerationMode, ProofreadLevel
+from message_api.domain.enums import (
+    ChangeKind,
+    ErrorCode,
+    GenerationMode,
+    ProofreadLevel,
+    UrlPolicy,
+)
 from message_api.domain.errors import ApiError, build_error
 from message_api.domain.models import Change, EventInfo
 
@@ -235,6 +241,18 @@ def _format_event(event: EventInfo, language: str = "ja") -> list[str]:
     return [f"- {key}: {value}" for key, value in items if value]
 
 
+def _url_instructions(prompt: Prompt) -> list[str]:
+    """event_info.url を本文に書くかどうかの指示（REQ-04）。URL がなければ指示は要らない。"""
+    event = prompt.event_info
+    if event is None or not event.url:
+        return []
+    if prompt.include_event_url is UrlPolicy.REQUIRED:
+        return [f"- イベント情報の URL（{event.url}）を、そのままの形で本文に 1 回含めてください。"]
+    if prompt.include_event_url is UrlPolicy.OMIT:
+        return ["- 本文には URL を書かないでください（URL は別の場所で案内します）。"]
+    return []
+
+
 def _section(title: str, body: list[str]) -> list[str]:
     return [f"## {title}", *body, ""] if body else []
 
@@ -246,6 +264,8 @@ def _build_user(prompt: Prompt, n: int) -> str:
             "イベント情報",
             _format_event(prompt.event_info, prompt.style_parameters.output_language),
         )
+    if prompt.generation_mode is not GenerationMode.PROOFREAD:
+        parts += _section("URL の扱い", _url_instructions(prompt))
     if prompt.bullet_points:
         parts += _section("書きたい要点", [f"- {point}" for point in prompt.bullet_points])
     if prompt.reference_bodies:

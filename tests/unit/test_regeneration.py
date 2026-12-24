@@ -238,3 +238,12 @@ def test_collect_ancestors_stops_on_missing_or_cycle() -> None:
         "b": _job(job_id="b", parent_job_id="a"),
     }
     assert collect_ancestor_job_ids(jobs["a"], jobs.get) == ("b",)
+
+
+def test_include_event_url_is_inherited_and_defaults_to_required() -> None:
+    from message_api.domain.enums import UrlPolicy
+
+    assert _build(_job(), _request()).include_event_url is UrlPolicy.REQUIRED
+    parent = _job()
+    parent = replace(parent, input=replace(parent.input, include_event_url="omit"))
+    assert _build(parent, _request()).include_event_url is UrlPolicy.OMIT
