@@ -286,7 +286,12 @@ def _build_candidate(
     )
 
 
-_FIELD_LABELS = {"starts_at": "開始日時", "ends_at": "終了日時", "url": "URL"}
+_FIELD_LABELS = {
+    "starts_at": "開始日時",
+    "ends_at": "終了日時",
+    "url": "URL",
+    "related_urls": "関連 URL",
+}
 _DATETIME_FIELDS = frozenset({"starts_at", "ends_at"})
 _VALUE_TYPE_LABELS = {
     ConsistencyValueType.DATE: "日付",
@@ -325,6 +330,8 @@ def consistency_message(item: ConsistencyWarning) -> str:
         if len(values) == 1:
             return f"{quoted}が{values[0]}と一致しません"
         return f"{quoted}が{'、'.join(values)}のどれとも一致しません"
+    if len(values) > 1:
+        return f"{'、'.join(values)}のいずれも{where}に記載されていません"
     detail = values[0] if values else _FIELD_LABELS.get(item.event_field, item.event_field)
     if item.event_field == "starts_at":
         return f"{detail}の日付も時刻も{where}に記載されていません"

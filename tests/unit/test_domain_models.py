@@ -289,3 +289,11 @@ def test_result_envelope_の_to_dict_は項目を省かない固定の形() -> N
 def test_値オブジェクトは不変() -> None:
     with pytest.raises(FrozenInstanceError):
         STYLE.tone = "x"  # type: ignore[misc]
+
+
+def test_event_info_related_urls_round_trip_and_default_for_old_data() -> None:
+    from message_api.domain.models import RelatedUrl
+
+    event = EventInfo(event_name="x", related_urls=(RelatedUrl("申込", "https://e.com", True),))
+    assert EventInfo.from_dict(event.to_dict()) == event
+    assert EventInfo.from_dict({"event_name": "x"}).related_urls == ()

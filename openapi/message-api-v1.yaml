@@ -632,6 +632,32 @@ components:
           type: string
           description: 主催者。
           maxLength: 200
+        related_urls:
+          type: array
+          description: |
+            ラベルつきの関連 URL（公式サイト、申込ページなど）。最大 20 件。
+            本文にあっても不一致の警告にならない URL として扱う。
+            記載漏れの警告は次の規則で付ける（include_event_url が required のとき）。
+            primary が true の URL があれば、その URL だけを必須にして、書かれていないものごとに警告する。
+            primary がなければ、url と関連 URL のどれか 1 つが書かれていればよい。
+          maxItems: 20
+          items:
+            type: object
+            required: [label, url]
+            properties:
+              label:
+                type: string
+                minLength: 1
+                maxLength: 100
+              url:
+                type: string
+                format: uri
+                description: http または https で始まる絶対 URL。
+                maxLength: 2048
+              primary:
+                type: boolean
+                description: 本文に必須の URL か。省略時は false。
+                default: false
         extra_fields:
           type: array
           description: 追加項目（キーと値の組）。

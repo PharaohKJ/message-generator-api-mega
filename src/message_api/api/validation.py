@@ -35,7 +35,7 @@ from message_api.domain.enums import (
     UrlPolicy,
 )
 from message_api.domain.errors import ApiError, build_error
-from message_api.domain.models import ErrorItem, EventInfo
+from message_api.domain.models import ErrorItem, EventInfo, RelatedUrl
 
 # ---- 上限と下限（要件の番号を併記） ----
 OWNER_ID_MAX = 128  # 要件 2.2
@@ -66,6 +66,8 @@ ORGANIZER_MAX = 200
 EXTRA_FIELDS_MAX = 20
 EXTRA_KEY_MAX = 100
 EXTRA_VALUE_MAX = 500
+RELATED_URLS_MAX = 20  # REQ-05
+RELATED_URL_LABEL_MAX = 100
 
 # 初版が対応する Delivery_Mode（要件 17.2）
 SUPPORTED_DELIVERY_MODES: tuple[DeliveryMode, ...] = (DeliveryMode.SYNC,)
@@ -289,6 +291,17 @@ def _read_str(
     return value
 
 
+def _read_bool(c: _Collector, obj: Mapping[str, Any], key: str, field: str) -> bool | None:
+    """真偽値の項目を読む。"""
+    value = obj.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        c.invalid(field, "真偽値でなければなりません")
+        return None
+    return value
+
+
 def _read_int(
     c: _Collector,
     obj: Mapping[str, Any],
@@ -421,6 +434,7 @@ def _read_event_info(
     audience = _read_str(c, raw, "audience", "event_info.audience", max_len=AUDIENCE_MAX)
     organizer = _read_str(c, raw, "organizer", "event_info.organizer", max_len=ORGANIZER_MAX)
     extra_items = _read_extra_fields(c, raw)
+    related_urls = _read_related_urls(c, raw, "event_info.related_urls")
 
     return EventInfo(
         event_ref=event_ref,
@@ -433,7 +447,40 @@ def _read_event_info(
         audience=audience,
         organizer=organizer,
         extra_items=extra_items,
+        related_urls=related_urls,
     )
+
+
+def _read_related_urls(c: _Collector, raw: Mapping[str, Any], field: str) -> tuple[RelatedUrl, ...]:
+    """ラベルつきの関連 URL の一覧を検証する（REQ-05）。"""
+    items = _read_array(c, raw, field.rsplit(".", 1)[-1], field)
+    if items is None:
+        return ()
+    if len(items) > RELATED_URLS_MAX:
+        c.invalid(field, f"{RELATED_URLS_MAX} 件以下でなければなりません（現在 {len(items)} 件）")
+    urls: list[RelatedUrl] = []
+    for i, item in enumerate(items):
+        prefix = f"{field}[{i}]"
+        if not isinstance(item, dict):
+            c.invalid(prefix, "オブジェクトでなければなりません")
+            continue
+        label = _read_str(
+            c,
+            item,
+            "label",
+            f"{prefix}.label",
+            min_len=1,
+            max_len=RELATED_URL_LABEL_MAX,
+            required=True,
+        )
+        url = _read_str(c, item, "url", f"{prefix}.url", max_len=URL_MAX, required=True)
+        if url is not None and not _is_http_url(url):
+            c.invalid(f"{prefix}.url", "http または https で始まる絶対 URL ではありません")
+            url = None
+        primary = _read_bool(c, item, "primary", f"{prefix}.primary")
+        if label is not None and url is not None:
+            urls.append(RelatedUrl(label=label, url=url, primary=bool(primary)))
+    return tuple(urls)
 
 
 def _read_extra_fields(c: _Collector, raw: Mapping[str, Any]) -> tuple[tuple[str, str], ...]:

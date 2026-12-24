@@ -79,15 +79,17 @@ _TIME_RE = re.compile(
 
 
 _SIGN = "[+＋\\-−－]"
+_ISO_OFFSET = rf"{_SIGN}{_D}{{2}}:?{_D}{{2}}"
 # UTC オフセット（時刻として拾わないよう、時刻を探す前に空白へ置き換える）:
 # 括弧内のオフセット、UTC/GMT つきのオフセット、秒の有無や T の大小を問わない ISO 日時の末尾
 _OFFSET_RE = re.compile(
     rf"""
-    (?<=[(（])[ 　]*(?:(?:utc|gmt)[ 　]*)?{_SIGN}[ 　]*{_D}{{1,2}}(?::{_D}{{2}})?[ 　]*(?=[)）])
-  | (?:utc|gmt)[ 　]*{_SIGN}[ 　]*{_D}{{1,2}}(?::{_D}{{2}})?
-  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}){_SIGN}{_D}{{2}}:?{_D}{{2}}
-  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}:{_D}{{2}}){_SIGN}{_D}{{2}}:?{_D}{{2}}
-  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}:{_D}{{2}}\.{_D}{{1}}){_SIGN}{_D}{{2}}:?{_D}{{2}}
+    (?<=[(（])[ 　]*(?:(?:utc|gmt)[ 　]*)?{_SIGN}[ 　]*{_D}{{1,2}}(?:[:：]{_D}{{2}})?[ 　]*(?=[)）])
+  | (?:utc|gmt)[ 　]*{_SIGN}[ 　]*{_D}{{1,2}}(?:[:：]{_D}{{2}})?
+  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}){_ISO_OFFSET}
+  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}:{_D}{{2}}){_ISO_OFFSET}
+  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}:{_D}{{2}}\.{_D}){_ISO_OFFSET}
+  | (?<={_D}{{4}}[-/－／]{_D}{{2}}[-/－／]{_D}{{2}}[ 　]{_D}{{2}}:{_D}{{2}}:{_D}{{2}}){_ISO_OFFSET}
     """,
     re.VERBOSE | re.IGNORECASE,
 )
@@ -339,6 +341,9 @@ def _collect_event_values(event_info: EventInfo) -> list[_EventValue]:
         values.extend(_datetime_values("ends_at", event_info.end_at))
     if event_info.url is not None:
         values.append(_EventValue(field="url", text=event_info.url, url=event_info.url))
+    values.extend(
+        _EventValue(field="related_urls", text=r.url, url=r.url) for r in event_info.related_urls
+    )
     for key, raw in event_info.extra_items:
         found = extract_values(raw)
         values.extend(_EventValue(field=key, text=d.text, date=d) for d in found.dates)
@@ -366,6 +371,41 @@ def _mismatch(
         start=start,
         end=end,
     )
+
+
+def _missing_url_warnings(
+    event_info: EventInfo, body_urls: tuple[ExtractedUrl, ...], target: ConsistencyTarget
+) -> list[ConsistencyWarning]:
+    """URL の記載漏れの警告（要件 12.4、REQ-05）。
+
+    - primary の関連 URL がある: primary の URL だけを必須にし、書かれていないものごとに警告する。
+    - primary はなく関連 URL がある: event_info.url と関連 URL のどれか 1 つが書かれていればよい。
+      どれも書かれていなければ、候補すべてを値に並べた警告を 1 件付ける。
+    - 関連 URL がない: event_info.url が必須（従来どおり）。
+    """
+
+    def present(url: str) -> bool:
+        return any(urls_match(u.url, url) for u in body_urls)
+
+    def missing(fields: tuple[str, ...], values: tuple[str, ...]) -> ConsistencyWarning:
+        return ConsistencyWarning(
+            kind=ConsistencyKind.MISSING,
+            target=target,
+            event_field=",".join(fields),
+            event_fields=fields,
+            event_values=values,
+        )
+
+    primaries = [r for r in event_info.related_urls if r.primary]
+    if primaries:
+        return [missing(("related_urls",), (r.url,)) for r in primaries if not present(r.url)]
+    candidates: list[tuple[str, str]] = []
+    if event_info.url is not None:
+        candidates.append(("url", event_info.url))
+    candidates.extend(("related_urls", r.url) for r in event_info.related_urls)
+    if not candidates or any(present(url) for _, url in candidates):
+        return []
+    return [missing(tuple(f for f, _ in candidates), tuple(u for _, u in candidates))]
 
 
 def find_consistency_warnings(
@@ -435,16 +475,6 @@ def find_consistency_warnings(
                     event_values=(start_at.isoformat(),),
                 )
             )
-    if event_info.url is not None and url_policy is UrlPolicy.REQUIRED:
-        event_url = event_info.url
-        if not any(urls_match(u.url, event_url) for u in extracted.urls):
-            warnings.append(
-                ConsistencyWarning(
-                    kind=ConsistencyKind.MISSING,
-                    target=target,
-                    event_field="url",
-                    event_fields=("url",),
-                    event_values=(event_url,),
-                )
-            )
+    if url_policy is UrlPolicy.REQUIRED:
+        warnings.extend(_missing_url_warnings(event_info, extracted.urls, target))
     return warnings
