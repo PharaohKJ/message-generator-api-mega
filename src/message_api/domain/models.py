@@ -543,6 +543,10 @@ class JobInput:
     target_candidate_id: str | None = None
     include_event_url: str | None = None
     content_instruction: str | None = None
+    fixed_hashtags: tuple[str, ...] = ()
+    allow_additional_hashtags: bool = False
+    reserved_length: int = 0
+    hashtag_count_explicit: bool = False
 
     def to_dict(self) -> Dict:
         return {
@@ -556,6 +560,10 @@ class JobInput:
             "target_candidate_id": self.target_candidate_id,
             "include_event_url": self.include_event_url,
             "content_instruction": self.content_instruction,
+            "fixed_hashtags": list(self.fixed_hashtags),
+            "allow_additional_hashtags": self.allow_additional_hashtags,
+            "reserved_length": self.reserved_length,
+            "hashtag_count_explicit": self.hashtag_count_explicit,
         }
 
     @classmethod
@@ -573,6 +581,10 @@ class JobInput:
             target_candidate_id=data.get("target_candidate_id"),
             include_event_url=data.get("include_event_url"),
             content_instruction=data.get("content_instruction"),
+            fixed_hashtags=tuple(data.get("fixed_hashtags") or ()),
+            allow_additional_hashtags=bool(data.get("allow_additional_hashtags", False)),
+            reserved_length=int(data.get("reserved_length") or 0),
+            hashtag_count_explicit=bool(data.get("hashtag_count_explicit", False)),
         )
 
 

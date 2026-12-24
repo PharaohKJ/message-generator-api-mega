@@ -78,6 +78,7 @@ from message_api.domain.models import (
     ErrorItem,
     GenerationJob,
     JobInput,
+    PlatformProfile,
     ReferenceMessage,
 )
 from message_api.domain.models import Warning as WarningItem
@@ -193,6 +194,39 @@ class _RecordingModel:
         self.output_tokens += output.output_tokens
         self.model_id = output.model_id
         return output
+
+
+def effective_profile(
+    profile: PlatformProfile, fixed_hashtags: tuple[str, ...], reserved_length: int
+) -> PlatformProfile:
+    """生成に使う Platform_Profile を返す（REQ-02）。
+
+    ``reserved_length`` は、呼び出し側が後から本文に足す分の文字数。上限から引いた値を
+    max_length とする。引くと 1 文字も残らない、または固定ハッシュタグの数が Platform の
+    ハッシュタグ数の上限を超えるときは invalid_request にする。
+    """
+    items: list[ErrorItem] = []
+    if reserved_length and reserved_length >= profile.max_length:
+        items.append(
+            ErrorItem(
+                "reserved_length",
+                f"Platform の文字数の上限（{profile.max_length}）より小さくなければなりません",
+            )
+        )
+    if len(fixed_hashtags) > profile.max_hashtags:
+        items.append(
+            ErrorItem(
+                "fixed_hashtags",
+                f"Platform のハッシュタグ数の上限（{profile.max_hashtags}）以下にしてください",
+            )
+        )
+    if items:
+        raise ApiError(
+            build_error(ErrorCode.INVALID_REQUEST, "リクエストの内容が不正です", errors=items)
+        )
+    if not reserved_length:
+        return profile
+    return replace(profile, max_length=profile.max_length - reserved_length)
 
 
 @dataclass(frozen=True)
@@ -434,6 +468,9 @@ class GenerationJobService:
             platform.profile.max_hashtags,
         )
 
+        hashtag_count_explicit = (
+            regeneration.hashtag_count_explicit or request.style_overrides.hashtag_count is not None
+        )
         event_ref = regeneration.event_info.event_ref if regeneration.event_info else None
         compared = select_comparison_candidates(
             self._repo,
@@ -454,11 +491,17 @@ class GenerationJobService:
             target_candidate_id=regeneration.target_candidate_id,
             include_event_url=regeneration.include_event_url.value,
             content_instruction=regeneration.content_instruction,
+            fixed_hashtags=regeneration.fixed_hashtags,
+            allow_additional_hashtags=regeneration.allow_additional_hashtags,
+            reserved_length=regeneration.reserved_length,
+            hashtag_count_explicit=hashtag_count_explicit,
         )
         prompt = Prompt(
             generation_mode=regeneration.generation_mode,
             platform_id=platform.platform_id,
-            platform_profile=platform.profile,
+            platform_profile=effective_profile(
+                platform.profile, regeneration.fixed_hashtags, regeneration.reserved_length
+            ),
             style_parameters=resolved.parameters,
             template_version=self._config.template_version,
             style_instruction=regeneration.style_instruction,
@@ -473,6 +516,9 @@ class GenerationJobService:
             candidate_count=regeneration.candidate_count or DEFAULT_CANDIDATE_COUNT,
             include_event_url=regeneration.include_event_url,
             content_instruction=regeneration.content_instruction,
+            fixed_hashtags=regeneration.fixed_hashtags,
+            allow_additional_hashtags=regeneration.allow_additional_hashtags,
+            hashtag_count_explicit=hashtag_count_explicit,
         )
         plan = _Plan(
             prompt=prompt,
@@ -705,6 +751,9 @@ class GenerationJobService:
             inputs=request.reference_messages,
         )
 
+        hashtag_count_explicit = (
+            request.style_overrides.hashtag_count is not None or request.style_preset_id is not None
+        )
         event_ref = request.event_info.event_ref if request.event_info else None
         compared = select_comparison_candidates(
             self._repo,
@@ -723,12 +772,18 @@ class GenerationJobService:
             candidate_count=request.candidate_count,
             include_event_url=request.include_event_url.value,
             content_instruction=request.content_instruction,
+            fixed_hashtags=request.fixed_hashtags,
+            allow_additional_hashtags=request.allow_additional_hashtags,
+            reserved_length=request.reserved_length,
+            hashtag_count_explicit=hashtag_count_explicit,
         )
         count = request.candidate_count or DEFAULT_CANDIDATE_COUNT
         prompt = Prompt(
             generation_mode=request.generation_mode,
             platform_id=platform.platform_id,
-            platform_profile=platform.profile,
+            platform_profile=effective_profile(
+                platform.profile, request.fixed_hashtags, request.reserved_length
+            ),
             style_parameters=resolved.parameters,
             template_version=self._config.template_version,
             style_instruction=request.style_instruction,
@@ -741,6 +796,9 @@ class GenerationJobService:
             candidate_count=count,
             include_event_url=request.include_event_url,
             content_instruction=request.content_instruction,
+            fixed_hashtags=request.fixed_hashtags,
+            allow_additional_hashtags=request.allow_additional_hashtags,
+            hashtag_count_explicit=hashtag_count_explicit,
         )
         return _Plan(
             prompt=prompt,

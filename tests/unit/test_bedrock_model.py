@@ -397,3 +397,62 @@ def test_content_instruction_is_an_independent_section_and_system_rule() -> None
         content_instruction="x", generation_mode=GenerationMode.PROOFREAD, draft_message="下書き"
     )
     assert "今回の投稿で案内したい内容" not in _build_user(proofread, 1)
+
+
+def test_hashtag_lines_for_generation() -> None:
+    from message_api.infra.bedrock_model import _build_system
+
+    plain = _build_system(make_prompt())
+    assert "- ハッシュタグの数: 2 個" in plain
+    fixed = _build_system(make_prompt(fixed_hashtags=("#BuriKaigi", "#懇親会")))
+    assert (
+        "次のハッシュタグを、そのままの表記で本文の末尾にまとめて入れる: #BuriKaigi #懇親会"
+        in fixed
+    )
+    assert "上のハッシュタグ以外のハッシュタグは書かない（創作しない）" in fixed
+    assert "ハッシュタグの数" not in fixed
+    more = _build_system(make_prompt(fixed_hashtags=("#a",), allow_additional_hashtags=True))
+    assert "上のほかに、ハッシュタグを 2 個まで追加してよい" in more
+
+
+@pytest.mark.parametrize(
+    ("explicit", "expected"),
+    [(False, "下書きにあるハッシュタグは削除せず"), (True, "ハッシュタグの数: 2 個")],
+)
+def test_proofread_keeps_existing_hashtags_unless_count_is_explicit(
+    explicit: bool, expected: str
+) -> None:
+    from message_api.infra.bedrock_model import _build_system
+
+    prompt = make_prompt(
+        generation_mode=GenerationMode.PROOFREAD,
+        draft_message="下書き",
+        hashtag_count_explicit=explicit,
+    )
+    assert expected in _build_system(prompt)
+
+
+def test_proofread_with_fixed_hashtags_keeps_them() -> None:
+    from message_api.infra.bedrock_model import _build_system
+
+    prompt = make_prompt(
+        generation_mode=GenerationMode.PROOFREAD, draft_message="下書き", fixed_hashtags=("#a",)
+    )
+    system = _build_system(prompt)
+    assert "次のハッシュタグは必ず残す: #a" in system
+    assert "以外のハッシュタグは追加しない" in system
+
+
+def test_proofread_fixed_hashtags_take_priority_over_explicit_count() -> None:
+    from message_api.infra.bedrock_model import _build_system
+
+    prompt = make_prompt(
+        generation_mode=GenerationMode.PROOFREAD,
+        draft_message="下書き",
+        fixed_hashtags=("#a",),
+        hashtag_count_explicit=True,
+        style_parameters=StyleParameters("friendly", "polite", "short", "few", 0, "ja"),
+    )
+    system = _build_system(prompt)
+    assert "次のハッシュタグは必ず残す: #a" in system
+    assert "ハッシュタグの数" not in system

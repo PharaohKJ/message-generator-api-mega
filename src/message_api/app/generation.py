@@ -66,9 +66,71 @@ class GenerationResult:
     output_tokens: int
 
 
+_URL_SPAN_RE = re.compile(r"https?://[\x21-\x7e]+", re.IGNORECASE)
+
+
+def _hashtag_matches(body: str) -> list[re.Match[str]]:
+    """本文中のハッシュタグの一致を現れる順に返す。URL の内側（``?q=#a`` など）は除く。"""
+    spans = [m.span() for m in _URL_SPAN_RE.finditer(body)]
+    return [
+        m
+        for m in _HASHTAG_RE.finditer(body)
+        if not any(start <= m.start() < end for start, end in spans)
+    ]
+
+
 def extract_hashtags(body: str) -> tuple[str, ...]:
-    """本文中のハッシュタグを、本文中の表記のまま、現れる順に取り出す。"""
-    return tuple(m.group(0) for m in _HASHTAG_RE.finditer(body))
+    """本文中のハッシュタグを、本文中の表記のまま、現れる順に取り出す。URL の内側は除く。"""
+    return tuple(m.group(0) for m in _hashtag_matches(body))
+
+
+def hashtag_limit_for(prompt: Prompt) -> int:
+    """本文に許すハッシュタグ数の上限。固定ハッシュタグがあれば、その数も含める（REQ-02）。"""
+    max_hashtags = prompt.platform_profile.max_hashtags
+    count = prompt.style_parameters.hashtag_count
+    fixed = prompt.fixed_hashtags
+    if not fixed:
+        return min(count, max_hashtags)
+    extra = count if prompt.allow_additional_hashtags else 0
+    return min(len(fixed) + extra, max_hashtags)
+
+
+def apply_fixed_hashtags(body: str, prompt: Prompt) -> str:
+    """固定ハッシュタグを本文に反映する（REQ-02）。
+
+    固定ハッシュタグの指定がなければ本文をそのまま返す。指定があるときは、
+    ``allow_additional_hashtags`` が偽なら固定ハッシュタグ以外のハッシュタグを本文から除き、
+    本文にない固定ハッシュタグを末尾に足す（末尾の行がハッシュタグだけならその行に続ける）。
+    ハッシュタグの大文字と小文字は区別しない。
+    """
+    fixed = prompt.fixed_hashtags
+    if not fixed:
+        return body
+    keys = {tag.casefold() for tag in fixed}
+    if not prompt.allow_additional_hashtags:
+        pieces: list[str] = []
+        position = 0
+        for match in _hashtag_matches(body):
+            if match.group(0).casefold() not in keys:
+                pieces.append(body[position : match.start()])
+                position = match.end()
+        pieces.append(body[position:])
+        body = "".join(pieces)
+        body = re.sub(r"(?m)^[ \t　]+|[ \t　]+$", "", body)
+        body = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", body)
+        body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    present = {tag.casefold() for tag in extract_hashtags(body)}
+    missing = [tag for tag in fixed if tag.casefold() not in present]
+    if not missing:
+        return body
+    if not body.strip():
+        return " ".join(missing)
+    lines = body.rstrip().split("\n")
+    tokens = lines[-1].split()
+    if tokens and all(token.startswith("#") for token in tokens):
+        lines[-1] = f"{lines[-1].rstrip()} {' '.join(missing)}"
+        return "\n".join(lines)
+    return f"{body.rstrip()}\n{' '.join(missing)}"
 
 
 def default_reflection_judge(body: str, bullet: str) -> bool:
@@ -175,7 +237,7 @@ def generate_candidates(
         raise ValueError(f"候補数は {MIN_CANDIDATE_COUNT} 以上 {MAX_CANDIDATE_COUNT} 以下です")
 
     profile = prompt.platform_profile
-    hashtag_limit = min(prompt.style_parameters.hashtag_count, profile.max_hashtags)
+    hashtag_limit = hashtag_limit_for(prompt)
     prior = tuple(prompt.previous_bodies if previous_bodies is None else previous_bodies)
 
     kept: list[str] = []
@@ -200,8 +262,9 @@ def generate_candidates(
         input_tokens += output.input_tokens
         output_tokens += output.output_tokens
 
+        bodies = [apply_fixed_hashtags(body, prompt) for body in output.candidates]
         fresh, inconsistent, over, dup = _classify(
-            output.candidates, prior + tuple(kept) + tuple(fallback), prompt, hashtag_limit
+            bodies, prior + tuple(kept) + tuple(fallback), prompt, hashtag_limit
         )
         total_over += over
         total_dup += dup

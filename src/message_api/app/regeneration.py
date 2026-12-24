@@ -62,6 +62,10 @@ class RegenerationPlan:
     rewrite_target_body: str | None = None
     include_event_url: UrlPolicy = UrlPolicy.REQUIRED
     content_instruction: str | None = None
+    fixed_hashtags: tuple[str, ...] = ()
+    allow_additional_hashtags: bool = False
+    reserved_length: int = 0
+    hashtag_count_explicit: bool = False
 
 
 def _not_found() -> ApiError:
@@ -167,6 +171,10 @@ def build_regeneration_input(
         rewrite_target_body=rewrite_target_body,
         include_event_url=UrlPolicy(parent.input.include_event_url or UrlPolicy.REQUIRED),
         content_instruction=parent.input.content_instruction,
+        fixed_hashtags=parent.input.fixed_hashtags,
+        allow_additional_hashtags=parent.input.allow_additional_hashtags,
+        reserved_length=parent.input.reserved_length,
+        hashtag_count_explicit=parent.input.hashtag_count_explicit,
     )
 
 
