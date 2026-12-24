@@ -379,3 +379,18 @@ def test_tentative_schedule_is_stated_in_prompt_for_generation_only() -> None:
     assert "日時の扱い" not in proofread
     fixed = _build_user(make_prompt(event_info=EventInfo(event_name="祭り")), 1)
     assert "仮決め" not in fixed
+
+
+def test_content_instruction_is_an_independent_section_and_system_rule() -> None:
+    from message_api.infra.bedrock_model import _build_system, _build_user
+
+    prompt = make_prompt(content_instruction="LT 登壇者を募集する")
+    assert "## 今回の投稿で案内したい内容・目的\nLT 登壇者を募集する" in _build_user(prompt, 1)
+    assert "今回の投稿で案内したい内容・目的」は" in _build_system(prompt)
+    plain = make_prompt()
+    assert "今回の投稿で案内したい内容" not in _build_user(plain, 1)
+    assert "今回の投稿で案内したい内容" not in _build_system(plain)
+    proofread = make_prompt(
+        content_instruction="x", generation_mode=GenerationMode.PROOFREAD, draft_message="下書き"
+    )
+    assert "今回の投稿で案内したい内容" not in _build_user(proofread, 1)

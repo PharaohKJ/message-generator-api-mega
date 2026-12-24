@@ -628,3 +628,36 @@ def test_schedule_tentative_defaults_to_false_and_is_read() -> None:
 def test_schedule_tentative_must_be_boolean() -> None:
     body = gen_body(event_info={"event_name": "勉強会", "schedule_tentative": "true"})
     assert "event_info.schedule_tentative" in fields_of(fail_gen(body))
+
+
+def test_content_instruction_is_read_for_generate_and_from_bullets() -> None:
+    assert validate_generation_request(gen_body(), CTX).content_instruction is None
+    req = validate_generation_request(gen_body(content_instruction="登壇者を募集する"), CTX)
+    assert req.content_instruction == "登壇者を募集する"
+    bullets = gen_body(
+        generation_mode="from_bullets", bullet_points=["a"], content_instruction="締切の案内"
+    )
+    assert validate_generation_request(bullets, CTX).content_instruction == "締切の案内"
+
+
+def test_content_instruction_length_and_type_are_checked() -> None:
+    assert (
+        validate_generation_request(
+            gen_body(content_instruction="あ" * 1000), CTX
+        ).content_instruction
+        == "あ" * 1000
+    )
+    assert "content_instruction" in fields_of(fail_gen(gen_body(content_instruction="あ" * 1001)))
+    assert "content_instruction" in fields_of(fail_gen(gen_body(content_instruction=1)))
+
+
+def test_content_instruction_is_rejected_for_proofread() -> None:
+    body = {
+        "generation_mode": "proofread",
+        "owner_id": "o",
+        "idempotency_key": "k",
+        "platform": "Facebook",
+        "draft_message": "下書き",
+        "content_instruction": "案内",
+    }
+    assert "content_instruction" in fields_of(fail_gen(body))

@@ -61,6 +61,7 @@ class RegenerationPlan:
     target_candidate_id: str | None = None
     rewrite_target_body: str | None = None
     include_event_url: UrlPolicy = UrlPolicy.REQUIRED
+    content_instruction: str | None = None
 
 
 def _not_found() -> ApiError:
@@ -165,6 +166,7 @@ def build_regeneration_input(
         target_candidate_id=request.candidate_id,
         rewrite_target_body=rewrite_target_body,
         include_event_url=UrlPolicy(parent.input.include_event_url or UrlPolicy.REQUIRED),
+        content_instruction=parent.input.content_instruction,
     )
 
 

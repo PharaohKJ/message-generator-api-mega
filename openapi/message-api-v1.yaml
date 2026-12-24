@@ -815,6 +815,14 @@ components:
           type: string
           description: 自由記述のスタイル指示。Unicode コードポイント単位で 500 文字以下。
           maxLength: 500
+        content_instruction:
+          type: string
+          description: |
+            今回の投稿で案内したい内容・目的（参加募集の開始、登壇者の募集、締切前日のリマインドなど）。
+            generate と from_bullets で使い、生成の指示の独立した項目として渡す。
+            Unicode コードポイント単位で 1,000 文字以下。proofread では指定できない（invalid_request）。
+            書かれた日付・時刻・URL は、整合性の照合で不一致にしない候補として使う。
+          maxLength: 1000
         candidate_count:
           type: integer
           description: 候補数（generate と from_bullets）。省略時は 3。proofread では Candidate は 1 件。

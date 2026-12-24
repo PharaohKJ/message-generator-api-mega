@@ -199,6 +199,12 @@ def _build_system(prompt: Prompt) -> str:
         "事実を創作せず、入力にない日時・場所・URL を書かないでください。"
         "日付に曜日を添えるときは、入力に示した曜日をそのまま使ってください。"
     )
+    if prompt.content_instruction and prompt.generation_mode is not GenerationMode.PROOFREAD:
+        lines.append(
+            "「今回の投稿で案内したい内容・目的」は、この投稿で何を案内するかの指示です。"
+            "その切り口と目的に沿って書いてください。ただし、上の制約は変えず、"
+            "入力にない事実は創作しないでください。"
+        )
     if prompt.generation_mode is GenerationMode.PROOFREAD:
         level = prompt.proofread_level or ProofreadLevel.STANDARD
         kinds = "、".join(kind.value for kind in ChangeKind)
@@ -292,6 +298,8 @@ def _build_user(prompt: Prompt, n: int) -> str:
                     "「予定」「変更の可能性あり」など、仮であることが伝わる表現にしてください。"
                 ],
             )
+    if prompt.content_instruction and prompt.generation_mode is not GenerationMode.PROOFREAD:
+        parts += _section("今回の投稿で案内したい内容・目的", [prompt.content_instruction])
     if prompt.generation_mode is not GenerationMode.PROOFREAD:
         parts += _section("URL の扱い", _url_instructions(prompt))
     if prompt.bullet_points:

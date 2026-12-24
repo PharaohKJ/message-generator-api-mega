@@ -247,3 +247,9 @@ def test_include_event_url_is_inherited_and_defaults_to_required() -> None:
     parent = _job()
     parent = replace(parent, input=replace(parent.input, include_event_url="omit"))
     assert _build(parent, _request()).include_event_url is UrlPolicy.OMIT
+
+
+def test_content_instruction_is_inherited() -> None:
+    parent = _job()
+    parent = replace(parent, input=replace(parent.input, content_instruction="締切の案内"))
+    assert _build(parent, _request()).content_instruction == "締切の案内"
