@@ -59,6 +59,8 @@ _TRANSIENT_ERROR_CODES = frozenset(
     }
 )
 
+_JSON_ONLY = "出力は JSON オブジェクト 1 つだけにし、前後に説明やコードブロックを付けない。形式:"
+
 _LEVEL_GUIDE = {
     ProofreadLevel.MINIMAL: "誤字脱字・文法・表記ゆれだけを直す。文体や構成は変えない。",
     ProofreadLevel.STANDARD: "誤字脱字・文法・表記ゆれに加え、読みにくい表現を最小限で整える。",
@@ -128,11 +130,13 @@ class BedrockGenerationModel:
                         proofread_body=body,
                         changes=changes,
                     )
+                bodies, reflected = _parse_candidates_with_reflections(data, n, prompt)
                 return ModelOutput(
-                    candidates=_parse_candidates(data, n),
+                    candidates=bodies,
                     model_id=self.model_id,
                     input_tokens=input_tokens,
                     output_tokens=output_tokens,
+                    reflected_bullets=reflected,
                 )
             except ValueError:
                 # 本文は出さず、回数だけ残す（P15）
@@ -240,18 +244,28 @@ def _build_system(prompt: Prompt) -> str:
         kinds = "、".join(kind.value for kind in ChangeKind)
         lines += [
             f"校正の水準: {level.value}。{_LEVEL_GUIDE[level]}",
-            "出力は JSON オブジェクト 1 つだけにし、前後に説明やコードブロックを付けない。形式:",
+            _JSON_ONLY,
             '{"proofread_body": "校正後の本文", "changes": '
             '[{"before": "直す前の語句", "after": "直した後の語句", '
             f'"kind": "{kinds} のどれか", "reason": "理由（200 文字以内）"}}]}}',
             "直す箇所がなければ proofread_body は原文のままにし、changes は空の配列にする。",
         ]
     else:
-        lines += [
-            "出力は JSON オブジェクト 1 つだけにし、前後に説明やコードブロックを付けない。形式:",
-            '{"candidates": ["案 1 の本文", "案 2 の本文"]}',
-            "candidates の各要素が 1 件の独立した案で、互いに内容が重ならないようにする。",
-        ]
+        if prompt.generation_mode is GenerationMode.FROM_BULLETS and prompt.bullet_points:
+            lines += [
+                _JSON_ONLY,
+                '{"candidates": [{"body": "案 1 の本文", "reflected_bullets": [1, 2]}, '
+                '{"body": "案 2 の本文", "reflected_bullets": [1]}]}',
+                "candidates の各要素が 1 件の独立した案で、互いに内容が重ならないようにする。",
+                "reflected_bullets には、その案の本文に内容を盛り込んだ「書きたい要点」の番号を"
+                "入れる。言い換えや要約で盛り込んだ要点も含める。盛り込んでいない要点は入れない。",
+            ]
+        else:
+            lines += [
+                _JSON_ONLY,
+                '{"candidates": ["案 1 の本文", "案 2 の本文"]}',
+                "candidates の各要素が 1 件の独立した案で、互いに内容が重ならないようにする。",
+            ]
     return "\n".join(lines)
 
 
@@ -405,6 +419,52 @@ def _parse_candidates(data: dict[str, Any], n: int) -> tuple[str, ...]:
     if not bodies:
         raise ValueError("candidates が空です")
     return tuple(bodies[:n])
+
+
+def _parse_candidates_with_reflections(
+    data: dict[str, Any], n: int, prompt: Prompt
+) -> tuple[tuple[str, ...], tuple[tuple[int, ...] | None, ...]]:
+    """candidates を n 件までの本文と、from_bullets の盛り込み済みの要点の番号に分ける。
+
+    要素は本文の文字列、または ``{"body": ..., "reflected_bullets": [...]}`` のオブジェクト。
+    番号は 1 から要点の件数までの整数だけを残し、それ以外は捨てる。
+    ``reflected_bullets`` がない要素の番号は None（モデルは答えていない）。
+    要点がない依頼（generate）では、番号は読まず、空のタプルを返す。
+    """
+    raw = data.get("candidates")
+    if not isinstance(raw, list):
+        raise ValueError("candidates が配列ではありません")
+    bullet_count = len(prompt.bullet_points or ())
+    bodies: list[str] = []
+    reflected: list[tuple[int, ...] | None] = []
+    for item in raw:
+        if isinstance(item, str):
+            body, numbers = item, None
+        elif isinstance(item, dict) and isinstance(item.get("body"), str):
+            body = item["body"]
+            numbers = _read_bullet_numbers(item.get("reflected_bullets"), bullet_count)
+        else:
+            raise ValueError("candidates の要素が文字列でもオブジェクトでもありません")
+        if body.strip():
+            bodies.append(body.strip())
+            reflected.append(numbers)
+    if not bodies:
+        raise ValueError("candidates が空です")
+    if not bullet_count:
+        return tuple(bodies[:n]), ()
+    return tuple(bodies[:n]), tuple(reflected[:n])
+
+
+def _read_bullet_numbers(value: Any, bullet_count: int) -> tuple[int, ...] | None:
+    """reflected_bullets を、範囲内の整数の昇順の組にする。配列でなければ None。"""
+    if not isinstance(value, list):
+        return None
+    numbers = {
+        v
+        for v in value
+        if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= bullet_count
+    }
+    return tuple(sorted(numbers))
 
 
 def _parse_proofread(data: dict[str, Any], draft: str) -> tuple[str, tuple[Change, ...]]:
