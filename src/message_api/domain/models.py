@@ -248,6 +248,39 @@ class EventInfo:
 
 
 @dataclass(frozen=True)
+class ProjectContext:
+    """イベントが属するプロジェクト（シリーズ・ブランド・公式アカウント）の共通情報（REQ-09）。
+
+    Event_Info とは分けて渡し、プロジェクト全体の背景と個別イベントの詳細を混同させない。
+    ``related_urls`` は本文にあっても不一致にしない URL として使う（記載は必須にしない）。
+    ``hashtags`` はプロジェクトの公式ハッシュタグで、生成の参考として渡す（本文への反映は
+    ``fixed_hashtags`` で指定する）。
+    """
+
+    name: str | None = None
+    description: str | None = None
+    related_urls: tuple[RelatedUrl, ...] = ()
+    hashtags: tuple[str, ...] = ()
+
+    def to_dict(self) -> Dict:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "related_urls": [r.to_dict() for r in self.related_urls],
+            "hashtags": list(self.hashtags),
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ProjectContext:
+        return cls(
+            name=data.get("name"),
+            description=data.get("description"),
+            related_urls=tuple(RelatedUrl.from_dict(r) for r in data.get("related_urls") or ()),
+            hashtags=tuple(data.get("hashtags") or ()),
+        )
+
+
+@dataclass(frozen=True)
 class Change:
     """校正の変更 1 件（要件 5.3）。start と end は Draft_Message 内のコードポイント位置。"""
 
@@ -547,6 +580,7 @@ class JobInput:
     allow_additional_hashtags: bool = False
     reserved_length: int = 0
     hashtag_count_explicit: bool = False
+    project_context: ProjectContext | None = None
 
     def to_dict(self) -> Dict:
         return {
@@ -564,6 +598,9 @@ class JobInput:
             "allow_additional_hashtags": self.allow_additional_hashtags,
             "reserved_length": self.reserved_length,
             "hashtag_count_explicit": self.hashtag_count_explicit,
+            "project_context": (
+                None if self.project_context is None else self.project_context.to_dict()
+            ),
         }
 
     @classmethod
@@ -585,6 +622,11 @@ class JobInput:
             allow_additional_hashtags=bool(data.get("allow_additional_hashtags", False)),
             reserved_length=int(data.get("reserved_length") or 0),
             hashtag_count_explicit=bool(data.get("hashtag_count_explicit", False)),
+            project_context=(
+                None
+                if data.get("project_context") is None
+                else ProjectContext.from_dict(data["project_context"])
+            ),
         )
 
 

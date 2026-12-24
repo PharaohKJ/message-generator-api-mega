@@ -395,3 +395,19 @@ def test_apply_fixed_hashtags_keeps_url_fragments() -> None:
 
 def test_apply_fixed_hashtags_returns_only_tags_when_nothing_else_is_left() -> None:
     assert apply_fixed_hashtags("#unwanted", _tag_prompt(fixed_hashtags=("#a", "#b"))) == "#a #b"
+
+
+def test_project_related_urls_are_not_url_mismatches() -> None:
+    from message_api.domain.models import ProjectContext, RelatedUrl
+
+    event = EventInfo(event_name="会", url="https://example.com/e")
+    project = ProjectContext(related_urls=(RelatedUrl("公式", "https://example.com/"),))
+    model = ScriptedModel(["詳細 https://example.com/e 公式 https://example.com/"])
+    prompt = make_prompt(event_info=event, platform_profile=_WIDE, project_context=project)
+    result = generate_candidates(model, prompt, 1, new_id=counter())
+    assert result.candidates[0].warnings == ()
+    other = ScriptedModel(["詳細 https://example.com/e https://other.example/"])
+    result = generate_candidates(other, prompt, 1, new_id=counter())
+    assert [w.consistency.matched_text for w in result.candidates[0].warnings if w.consistency] == [
+        "https://other.example/"
+    ]

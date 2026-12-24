@@ -35,7 +35,7 @@ from message_api.domain.enums import (
     UrlPolicy,
 )
 from message_api.domain.errors import ApiError, build_error
-from message_api.domain.models import ErrorItem, EventInfo, RelatedUrl
+from message_api.domain.models import ErrorItem, EventInfo, ProjectContext, RelatedUrl
 
 # ---- 上限と下限（要件の番号を併記） ----
 OWNER_ID_MAX = 128  # 要件 2.2
@@ -55,6 +55,8 @@ CONTENT_INSTRUCTION_MAX = 1000  # REQ-01
 FIXED_HASHTAGS_MAX = 10  # REQ-02
 FIXED_HASHTAG_MAX = 100
 RESERVED_LENGTH_MAX = 10000
+PROJECT_NAME_MAX = 200  # REQ-09
+PROJECT_DESCRIPTION_MAX = 5000
 ADDITIONAL_INSTRUCTION_MAX = 500  # 要件 10.5
 ID_FIELD_MAX = 128  # style_preset_id、candidate_id の長さ
 STYLE_VALUE_MAX = 64  # Style_Parameters の文字列項目の長さ（OpenAPI の maxLength）
@@ -168,6 +170,7 @@ class GenerationRequest:
     style_overrides: StyleOverrides = StyleOverrides()
     style_instruction: str | None = None
     content_instruction: str | None = None
+    project_context: ProjectContext | None = None
     fixed_hashtags: tuple[str, ...] = ()
     allow_additional_hashtags: bool = False
     reserved_length: int = 0
@@ -303,22 +306,29 @@ _FIXED_HASHTAG_RE = re.compile(r"[#＃]?\w+")
 
 
 def _read_fixed_hashtags(c: _Collector, obj: Mapping[str, Any]) -> tuple[str, ...]:
-    """固定ハッシュタグの一覧を検証する（REQ-02）。
+    """固定ハッシュタグの一覧を検証する（REQ-02）。"""
+    return _read_hashtag_list(c, obj, "fixed_hashtags", "fixed_hashtags")
+
+
+def _read_hashtag_list(
+    c: _Collector, obj: Mapping[str, Any], key: str, field_name: str
+) -> tuple[str, ...]:
+    """ハッシュタグの一覧を検証する（REQ-02、REQ-09）。
 
     先頭の ``#``（全角の ``＃`` を含む）は省いてあってもよく、結果は ``#`` つきにそろえる。
     大文字と小文字だけが違うものは同じものとして、先に書かれた方だけを残す。
     """
-    items = _read_array(c, obj, "fixed_hashtags", "fixed_hashtags")
+    items = _read_array(c, obj, key, field_name)
     if items is None:
         return ()
     if len(items) > FIXED_HASHTAGS_MAX:
         c.invalid(
-            "fixed_hashtags",
+            field_name,
             f"{FIXED_HASHTAGS_MAX} 件以下でなければなりません（現在 {len(items)} 件）",
         )
     tags: list[str] = []
     for i, item in enumerate(items):
-        field = f"fixed_hashtags[{i}]"
+        field = f"{field_name}[{i}]"
         if not isinstance(item, str):
             c.invalid(field, "文字列でなければなりません")
             continue
@@ -333,6 +343,22 @@ def _read_fixed_hashtags(c: _Collector, obj: Mapping[str, Any]) -> tuple[str, ..
         if tag.casefold() not in {t.casefold() for t in tags}:
             tags.append(tag)
     return tuple(tags)
+
+
+def _read_project_context(c: _Collector, obj: Mapping[str, Any]) -> ProjectContext | None:
+    """プロジェクトの共通情報を検証する（REQ-09）。項目はすべて省略できる。"""
+    raw = _read_object(c, obj, "project_context", "project_context")
+    if raw is None:
+        return None
+    name = _read_str(c, raw, "name", "project_context.name", max_len=PROJECT_NAME_MAX)
+    description = _read_str(
+        c, raw, "description", "project_context.description", max_len=PROJECT_DESCRIPTION_MAX
+    )
+    related_urls = _read_related_urls(c, raw, "project_context.related_urls")
+    hashtags = _read_hashtag_list(c, raw, "hashtags", "project_context.hashtags")
+    return ProjectContext(
+        name=name, description=description, related_urls=related_urls, hashtags=hashtags
+    )
 
 
 def _read_bool(c: _Collector, obj: Mapping[str, Any], key: str, field: str) -> bool | None:
@@ -796,6 +822,7 @@ def validate_generation_request(body: Any, ctx: ValidationContext) -> Generation
     if content_instruction is not None and mode is GenerationMode.PROOFREAD:
         c.invalid("content_instruction", "proofread では指定できません")
         content_instruction = None
+    project_context = _read_project_context(c, obj)
     fixed_hashtags = _read_fixed_hashtags(c, obj)
     allow_additional = _read_bool(c, obj, "allow_additional_hashtags", "allow_additional_hashtags")
     reserved_length = _read_int(
@@ -838,6 +865,7 @@ def validate_generation_request(body: Any, ctx: ValidationContext) -> Generation
         style_overrides=style_overrides,
         style_instruction=style_instruction,
         content_instruction=content_instruction,
+        project_context=project_context,
         fixed_hashtags=fixed_hashtags,
         allow_additional_hashtags=bool(allow_additional),
         reserved_length=reserved_length or 0,

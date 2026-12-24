@@ -659,3 +659,14 @@ def test_reserved_length_の分だけ上限が下がる(app: Any) -> None:
     status, body = post(app, generate_body("k-reserved", candidate_count=1, reserved_length=270))
     assert status == 200
     assert body["candidates"][0]["length"] <= 10
+
+
+def test_プロジェクト情報つきの生成は成功する(app: Any) -> None:
+    project = {
+        "name": "BuriKaigi",
+        "related_urls": [{"label": "公式", "url": "https://example.com/"}],
+    }
+    status, body = post(app, generate_body("k-project", project_context=project))
+    assert status == 200
+    job = get(app, f"/v1/generation-jobs/{body['job_id']}")[1]
+    assert job["status"] == "succeeded"

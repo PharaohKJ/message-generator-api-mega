@@ -217,3 +217,16 @@ def test_proofread_以外や_draft_なしは_value_error() -> None:
         proofread_message(model, make_prompt(generation_mode=GenerationMode.GENERATE))
     with pytest.raises(ValueError):
         proofread_message(model, make_prompt(draft_message=None))
+
+
+def test_プロジェクトの関連_url_は候補と_draft_のどちらでも不一致にならない() -> None:
+    from message_api.domain.models import ProjectContext, RelatedUrl
+
+    event = EventInfo(url="https://example.com/ok")
+    project = ProjectContext(related_urls=(RelatedUrl("公式", "https://example.com/site"),))
+    draft = "詳細 https://example.com/ok https://example.com/site"
+    model = ScriptedModel(out(draft))
+    prompt = make_prompt(draft, event_info=event, platform_profile=WIDE, project_context=project)
+    result = proofread_message(model, prompt)
+    assert result.candidate.warnings == ()
+    assert result.warnings == ()

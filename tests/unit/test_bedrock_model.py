@@ -456,3 +456,31 @@ def test_proofread_fixed_hashtags_take_priority_over_explicit_count() -> None:
     system = _build_system(prompt)
     assert "次のハッシュタグは必ず残す: #a" in system
     assert "ハッシュタグの数" not in system
+
+
+def test_project_context_is_a_separate_section_before_event_info() -> None:
+    from message_api.domain.models import ProjectContext, RelatedUrl
+    from message_api.infra.bedrock_model import _build_user
+
+    project = ProjectContext(
+        name="BuriKaigi",
+        description="富山のカンファレンス",
+        related_urls=(RelatedUrl("公式", "https://example.com/"),),
+        hashtags=("#BuriKaigi",),
+    )
+    text = _build_user(make_prompt(project_context=project), 1)
+    assert text.index("## プロジェクト情報") < text.index("## イベント情報")
+    assert "- プロジェクト名: BuriKaigi" in text
+    assert "- 説明: 富山のカンファレンス" in text
+    assert "- 関連 URL（公式）: https://example.com/" in text
+    assert "- 公式ハッシュタグ: #BuriKaigi" in text
+    proofread = _build_user(
+        make_prompt(
+            project_context=project,
+            generation_mode=GenerationMode.PROOFREAD,
+            draft_message="下書き",
+        ),
+        1,
+    )
+    assert "プロジェクト情報" not in proofread
+    assert "プロジェクト情報" not in _build_user(make_prompt(), 1)
