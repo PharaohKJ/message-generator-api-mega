@@ -466,3 +466,8 @@ def test_related_urls_follow_url_policy() -> None:
 def test_offset_after_seconds_with_space_separator_is_not_a_time() -> None:
     assert [t.hour for t in extract_values("2027-01-09 19:00:00-05:00").times] == []
     assert [t.hour for t in extract_values("19:00 (－０５：００)").times] == [19]
+
+
+def test_time_range_with_seconds_keeps_its_end_time() -> None:
+    assert [t.hour for t in extract_values("19:00:00-21:00").times] == [21]
+    assert [t.hour for t in extract_values("2027-01-09 19:00:00-05:00").times] == []

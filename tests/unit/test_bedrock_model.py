@@ -317,7 +317,7 @@ def test_related_urls_are_listed_and_instructed() -> None:
     )
     text = _build_user(make_prompt(event_info=event), 1)
     assert "- 関連 URL（公式）: https://example.com/" in text
-    assert "- 関連 URL（申込）（本文に必ず含める）: https://example.com/apply" in text
+    assert "- 関連 URL（申込）（主要な URL）: https://example.com/apply" in text
     assert "関連 URL「申込」（https://example.com/apply）を、そのままの形で" in text
     assert "「公式」（" not in text.split("## URL の扱い")[1]
     no_primary = EventInfo(
@@ -328,3 +328,36 @@ def test_related_urls_are_listed_and_instructed() -> None:
     text = _build_user(make_prompt(event_info=no_primary), 1)
     assert "少なくとも 1 つ" in text
     assert "https://example.com/e https://example.com/" in text
+
+
+@pytest.mark.parametrize(
+    ("mode", "policy", "has_instruction"),
+    [
+        (GenerationMode.GENERATE, "required", True),
+        (GenerationMode.GENERATE, "optional", False),
+        (GenerationMode.GENERATE, "omit", False),
+        (GenerationMode.PROOFREAD, "required", False),
+    ],
+)
+def test_primary_related_url_gets_no_mandatory_text_outside_required_generation(
+    mode: GenerationMode, policy: str, has_instruction: bool
+) -> None:
+    from message_api.domain.enums import UrlPolicy
+    from message_api.domain.models import RelatedUrl
+    from message_api.infra.bedrock_model import _build_user
+
+    event = EventInfo(
+        event_name="祭り",
+        related_urls=(RelatedUrl("申込", "https://example.com/apply", primary=True),),
+    )
+    text = _build_user(
+        make_prompt(
+            event_info=event,
+            generation_mode=mode,
+            include_event_url=UrlPolicy(policy),
+            draft_message="下書き",
+        ),
+        1,
+    )
+    assert ("そのままの形で本文に 1 回含めてください" in text) is has_instruction
+    assert "必ず含める" not in text

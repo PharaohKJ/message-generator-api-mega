@@ -240,7 +240,7 @@ def _format_event(event: EventInfo, language: str = "ja") -> list[str]:
     items.extend(event.extra_items)
     lines = [f"- {key}: {value}" for key, value in items if value]
     for related in event.related_urls:
-        mark = "（本文に必ず含める）" if related.primary else ""
+        mark = "（主要な URL）" if related.primary else ""
         lines.append(f"- 関連 URL（{related.label}）{mark}: {related.url}")
     return lines
 
