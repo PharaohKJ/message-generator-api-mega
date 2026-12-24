@@ -66,9 +66,7 @@ _DATE_RE = re.compile(
 _TIME_RE = re.compile(
     rf"""
     (?<!{_D})(?<![:：])
-    (?<![+＋])(?<![(（][-−－])(?<![uU][tT][cC][-−－])(?<![gG][mM][tT][-−－])
-    (?<![uU][tT][cC][ 　][-−－])(?<![gG][mM][tT][ 　][-−－])
-    (?<![(（][ 　][-−－])(?<!T{_D}{_D}:{_D}{_D}[-−－])(?<!:{_D}{_D}:{_D}{_D}[-−－])
+    (?<![+＋])
     (?P<ap>午前|午後)?[ 　]?
     (?:
         (?P<h1>{_D}{{1,2}})[:：](?P<mi1>{_D}{{2}})(?![:：])
@@ -77,6 +75,21 @@ _TIME_RE = re.compile(
     (?!{_D})
     """,
     re.VERBOSE,
+)
+
+
+_SIGN = "[+＋\\-−－]"
+# UTC オフセット（時刻として拾わないよう、時刻を探す前に空白へ置き換える）:
+# 括弧内のオフセット、UTC/GMT つきのオフセット、秒の有無や T の大小を問わない ISO 日時の末尾
+_OFFSET_RE = re.compile(
+    rf"""
+    (?<=[(（])[ 　]*(?:(?:utc|gmt)[ 　]*)?{_SIGN}[ 　]*{_D}{{1,2}}(?::{_D}{{2}})?[ 　]*(?=[)）])
+  | (?:utc|gmt)[ 　]*{_SIGN}[ 　]*{_D}{{1,2}}(?::{_D}{{2}})?
+  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}){_SIGN}{_D}{{2}}:?{_D}{{2}}
+  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}:{_D}{{2}}){_SIGN}{_D}{{2}}:?{_D}{{2}}
+  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}:{_D}{{2}}\.{_D}{{1}}){_SIGN}{_D}{{2}}:?{_D}{{2}}
+    """,
+    re.VERBOSE | re.IGNORECASE,
 )
 
 
@@ -150,6 +163,7 @@ def extract_values(text: str) -> ExtractedValues:
     masked = text
     for u in urls:
         masked = masked[: u.start] + " " * (u.end - u.start) + masked[u.end :]
+    masked = _OFFSET_RE.sub(lambda m: " " * len(m.group(0)), masked)
 
     dates: list[ExtractedDate] = []
     for m in _DATE_RE.finditer(masked):

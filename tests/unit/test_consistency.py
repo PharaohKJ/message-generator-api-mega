@@ -390,3 +390,16 @@ def test_offsets_without_seconds_or_with_spaces_are_not_times() -> None:
     assert [t.hour for t in extract_values("19:00 ( -05:00)").times] == [19]
     assert [t.hour for t in extract_values("2027-01-09T19:00-05:00").times] == [19]
     assert [t.hour for t in extract_values("19:00-21:00").times] == [19, 21]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "19:00 (  -05:00)",
+        "2027-01-09t19:00-05:00",
+        "19:00 (UTC -05:00)",
+        "19:00 UTC-5:00",
+    ],
+)
+def test_offsets_with_extra_spaces_or_lowercase_t_are_not_times(text: str) -> None:
+    assert [t.hour for t in extract_values(text).times] == [19]
