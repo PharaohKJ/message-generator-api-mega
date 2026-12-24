@@ -92,6 +92,10 @@ class ModelOutput:
     output_tokens: int
     proofread_body: str | None = None
     changes: tuple[Change, ...] = ()
+    # from_bullets で、モデルが「内容を盛り込んだ」と答えた要点の番号（先頭を 1 とする）。
+    # ``candidates`` と同じ順で並べる。要素が None の案は、モデルが答えていない。
+    # 空のタプルは、モデルから情報を得ていないことを表す（REQ-08）。
+    reflected_bullets: tuple[tuple[int, ...] | None, ...] = ()
 
 
 class GenerationModel(Protocol):

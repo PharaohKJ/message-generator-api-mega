@@ -484,3 +484,51 @@ def test_project_context_is_a_separate_section_before_event_info() -> None:
     )
     assert "プロジェクト情報" not in proofread
     assert "プロジェクト情報" not in _build_user(make_prompt(), 1)
+
+
+def _bullets_prompt() -> Prompt:
+    return make_prompt(
+        generation_mode=GenerationMode.FROM_BULLETS, bullet_points=("要点A", "要点B", "要点C")
+    )
+
+
+def test_from_bullets_asks_for_reflected_bullets_and_reads_them() -> None:
+    from message_api.infra.bedrock_model import _build_system
+
+    assert "reflected_bullets" in _build_system(_bullets_prompt())
+    assert "reflected_bullets" not in _build_system(make_prompt())
+    model, stubber = make_model()
+    body = json.dumps(
+        {
+            "candidates": [
+                {"body": "案A", "reflected_bullets": [3, 1, 1, 9, 0, "x", True]},
+                {"body": "案B"},
+                "案C",
+            ]
+        },
+        ensure_ascii=False,
+    )
+    stubber.add_response("converse", converse_response(body))
+    with stubber:
+        output = model.generate(_bullets_prompt(), 3)
+    assert output.candidates == ("案A", "案B", "案C")
+    assert output.reflected_bullets == ((1, 3), None, None)
+
+
+def test_generate_mode_ignores_reflected_bullets() -> None:
+    model, stubber = make_model()
+    body = json.dumps({"candidates": [{"body": "案A", "reflected_bullets": [1]}]})
+    stubber.add_response("converse", converse_response(body))
+    with stubber:
+        output = model.generate(make_prompt(), 1)
+    assert output.candidates == ("案A",)
+    assert output.reflected_bullets == ()
+
+
+def test_malformed_candidate_objects_are_retried_then_rejected() -> None:
+    model, stubber = make_model()
+    bad = json.dumps({"candidates": [{"text": "案A"}]})
+    stubber.add_response("converse", converse_response(bad))
+    stubber.add_response("converse", converse_response(bad))
+    with stubber, pytest.raises(InvalidModelOutputError):
+        model.generate(_bullets_prompt(), 1)

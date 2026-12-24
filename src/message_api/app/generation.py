@@ -13,6 +13,7 @@ AWS にも I/O にも依存しない。モデルと ID 採番関数は引数で�
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -133,13 +134,24 @@ def apply_fixed_hashtags(body: str, prompt: Prompt) -> str:
     return f"{body.rstrip()}\n{' '.join(missing)}"
 
 
-def default_reflection_judge(body: str, bullet: str) -> bool:
-    """既定の反映判定。本文が項目の内容を部分文字列として含めば反映とする。
+def _squash(text: str) -> str:
+    """表記の違い（全角半角、大文字小文字、空白、記号）を除いた比較用の文字列にする。"""
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(ch for ch in folded if unicodedata.category(ch)[0] in "LN")
 
+
+def default_reflection_judge(body: str, bullet: str) -> bool:
+    """既定の反映判定。本文が項目の内容を、表記の違いを除いて含めば反映とする。
+
+    全角半角、大文字小文字、空白、句読点などの記号の違いは無視する。
     限界: 言い換え・要約で盛り込まれた項目（要件 4.7 では反映）は、文字列が一致しないため
-    未反映と判定される。精度が必要な場合は、モデルの判定を使う関数を差し替える。
+    この関数だけでは未反映と判定される。generate_candidates は、これにモデルが答えた
+    「盛り込んだ要点の番号」（ModelOutput.reflected_bullets）を合わせて判定する（REQ-08）。
     """
-    return bullet.strip() in body
+    if bullet.strip() in body:
+        return True
+    squashed = _squash(bullet)
+    return bool(squashed) and squashed in _squash(body)
 
 
 # 日付・時刻の不一致があった案を作り直させるときの指示（要件 REQ-03）
@@ -247,6 +259,7 @@ def generate_candidates(
     prior = tuple(prompt.previous_bodies if previous_bodies is None else previous_bodies)
 
     kept: list[str] = []
+    reflected_by_body: dict[str, tuple[int, ...] | None] = {}
     # 日時が不一致の案。やり直しても置き換えられなかったときだけ、警告つきで返す
     fallback: list[str] = []
     total_over = 0
@@ -269,6 +282,10 @@ def generate_candidates(
         output_tokens += output.output_tokens
 
         bodies = [apply_fixed_hashtags(body, prompt) for body in output.candidates]
+        # モデルが答えた、盛り込み済みの要点の番号（from_bullets）。後処理後の本文に結び付ける
+        for body, numbers in zip(bodies, output.reflected_bullets, strict=False):
+            # 同じ本文が複数あるときは、先頭の案の答えだけを使う（答えがなければ None のまま）
+            reflected_by_body.setdefault(body, numbers)
         fresh, inconsistent, over, dup = _classify(
             bodies, prior + tuple(kept) + tuple(fallback), prompt, hashtag_limit
         )
@@ -315,7 +332,10 @@ def generate_candidates(
                 )
             )
 
-    candidates = tuple(_build_candidate(body, prompt, new_id, reflection_judge) for body in kept)
+    candidates = tuple(
+        _build_candidate(body, prompt, new_id, reflection_judge, reflected_by_body.get(body))
+        for body in kept
+    )
     return GenerationResult(
         candidates=candidates,
         warnings=tuple(warnings),
@@ -330,8 +350,13 @@ def _build_candidate(
     prompt: Prompt,
     new_id: Callable[[], str],
     reflection_judge: Callable[[str, str], bool],
+    model_reflected: tuple[int, ...] | None = None,
 ) -> Candidate:
-    """本文から Candidate を組み立てる（ハッシュタグ、文字数、反映状況、整合性の警告）。"""
+    """本文から Candidate を組み立てる（ハッシュタグ、文字数、反映状況、整合性の警告）。
+
+    要点は、``reflection_judge`` が反映と判定するか、モデルが盛り込んだと答えた
+    番号（``model_reflected``）に入っていれば反映とする（REQ-08）。
+    """
     reflections: tuple[BulletReflection, ...] | None = None
     if prompt.generation_mode is GenerationMode.FROM_BULLETS:
         # 項目と同じ件数・同じ順で並べる。番号は先頭を 1 とする（要件 4.3）。
@@ -340,7 +365,7 @@ def _build_candidate(
                 index=i,
                 status=(
                     ReflectionStatus.REFLECTED
-                    if reflection_judge(body, bullet)
+                    if i in (model_reflected or ()) or reflection_judge(body, bullet)
                     else ReflectionStatus.NOT_REFLECTED
                 ),
             )

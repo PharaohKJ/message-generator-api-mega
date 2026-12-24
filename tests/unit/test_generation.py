@@ -411,3 +411,78 @@ def test_project_related_urls_are_not_url_mismatches() -> None:
     assert [w.consistency.matched_text for w in result.candidates[0].warnings if w.consistency] == [
         "https://other.example/"
     ]
+
+
+@pytest.mark.parametrize(
+    ("body", "bullet", "expected"),
+    [
+        ("開催は５月１０日です", "開催は5月10日", True),
+        ("Python 勉強会", "python勉強会", True),
+        ("場所：渋谷、駅から徒歩5分", "場所: 渋谷 駅から徒歩5分", True),
+        ("参加は無料です", "持ち物は筆記用具", False),
+        ("、。", "、。", True),  # 記号だけの項目は元の文字列が含まれていれば反映
+        ("本文", "！！", False),
+    ],
+)
+def test_default_reflection_judge_ignores_notation_differences(
+    body: str, bullet: str, expected: bool
+) -> None:
+    assert default_reflection_judge(body, bullet) is expected
+
+
+class _HintedModel:
+    """盛り込み済みの要点の番号つきで本文を返す偽のモデル。"""
+
+    def __init__(self, bodies: list[str], reflected: list[tuple[int, ...] | None]) -> None:
+        self.bodies, self.reflected = bodies, reflected
+
+    def generate(self, prompt: Prompt, n: int) -> ModelOutput:
+        return ModelOutput(
+            candidates=tuple(self.bodies),
+            model_id="fake",
+            input_tokens=1,
+            output_tokens=1,
+            reflected_bullets=tuple(self.reflected),
+        )
+
+
+def test_bullets_the_model_says_it_covered_are_reflected_even_when_paraphrased() -> None:
+    prompt = make_prompt(
+        generation_mode=GenerationMode.FROM_BULLETS,
+        bullet_points=("開催は来週の土曜日", "参加費は無料", "持ち物は筆記用具"),
+    )
+    model = _HintedModel(["来週土曜に開催。タダで参加できます", "別の案"], [(1, 2), None])
+    result = generate_candidates(model, prompt, 2, new_id=counter())
+    first, second = result.candidates
+    assert first.bullet_reflections is not None and second.bullet_reflections is not None
+    assert [r.status for r in first.bullet_reflections] == [
+        ReflectionStatus.REFLECTED,
+        ReflectionStatus.REFLECTED,
+        ReflectionStatus.NOT_REFLECTED,
+    ]
+    # モデルが答えていない案は、文字列の一致だけで判定する
+    assert {r.status for r in second.bullet_reflections} == {ReflectionStatus.NOT_REFLECTED}
+
+
+def test_reflection_hint_follows_the_body_after_fixed_hashtags_are_applied() -> None:
+    prompt = make_prompt(
+        generation_mode=GenerationMode.FROM_BULLETS,
+        bullet_points=("要点A",),
+        platform_profile=_WIDE,
+        fixed_hashtags=("#a",),
+    )
+    model = _HintedModel(["言い換えた文"], [(1,)])
+    (candidate,) = generate_candidates(model, prompt, 1, new_id=counter()).candidates
+    assert candidate.body == "言い換えた文\n#a"
+    assert candidate.bullet_reflections is not None
+    assert candidate.bullet_reflections[0].status is ReflectionStatus.REFLECTED
+
+
+def test_duplicate_body_uses_the_first_candidates_reflection_answer() -> None:
+    prompt = make_prompt(
+        generation_mode=GenerationMode.FROM_BULLETS, bullet_points=("言い換えた要点",)
+    )
+    model = _HintedModel(["同じ本文", "同じ本文"], [None, (1,)])
+    (candidate,) = generate_candidates(model, prompt, 1, new_id=counter()).candidates
+    assert candidate.bullet_reflections is not None
+    assert candidate.bullet_reflections[0].status is ReflectionStatus.NOT_REFLECTED

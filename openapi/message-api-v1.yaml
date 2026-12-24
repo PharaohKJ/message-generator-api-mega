@@ -962,7 +962,11 @@ components:
     # ---- 結果 ----
     BulletReflection:
       type: object
-      description: Bullet_Points の 1 項目の反映状況（from_bullets）。
+      description: |
+        Bullet_Points の 1 項目の反映状況（from_bullets）。
+        本文が項目を表記の違い（全角半角、大文字小文字、空白、記号）を除いて含むか、
+        生成モデルが「その項目の内容を盛り込んだ」と答えた項目を reflected とする。
+        言い換えや要約で盛り込まれた項目も、モデルが答えれば reflected になる。
       required: [index, status]
       properties:
         index:
