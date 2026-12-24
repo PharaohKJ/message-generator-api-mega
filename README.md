@@ -4,6 +4,7 @@
 API を使う側（Ruby プログラマ向け）のチュートリアルは [TUTORIAL.html](TUTORIAL.html)。ブラウザで開く。
 API を AWS 上で動かす提供者（運用者）向けの手順書は [OPERATION.md](OPERATION.md)。環境を作る「構築編」と、動いている環境を運用する「運用編」に分かれている。
 
+告知の運用に合わせた指定（案内内容、固定ハッシュタグ、URL の扱い、関連 URL、仮決めの日時、プロジェクト情報）と、ユースケースの一覧は [docs/usecases.md](docs/usecases.md)。
 ## ディレクトリ構成
 
 | パス | 内容 |

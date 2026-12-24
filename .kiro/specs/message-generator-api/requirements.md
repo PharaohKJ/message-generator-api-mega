@@ -613,3 +613,26 @@ Message_API は、結果の返し方を次の順に増やす。
 10. THE Verification_Toolkit SHALL 実際の生成モデルを使う接続先（開発環境など）に対しても、同じ Sample_Client と Test_Scenario を、接続先と認証情報の指定を変えるだけで実行できるようにする。
 11. THE Message_API SHALL Verification_Toolkit の使い方（起動の手順、接続先と認証情報の指定、Sample_Client の実行例、Test_Scenario の実行方法）を記した手順書を同じリポジトリに含める。
 12. THE Message_API SHALL Verification_Toolkit を継続的インテグレーションで実行できるようにし、Mock_Model を使う Test_Scenario を、外部のネットワーク接続なしで実行して合否を判定できるようにする。
+
+### Requirement 27: 告知の運用に合わせた指定（運用要望 REQ-01〜REQ-09）
+
+**User Story:** Message_API を使う広報アカウントの運用者として、同じイベントについて投稿ごとに目的を変え、公式のハッシュタグと決まった URL の扱いで告知文を作りたい。曜日の誤りや、運用と合わない警告で、案を手で直す手間を減らしたい。
+
+要望の出どころは、API を利用するアプリ（tewaketter）の `docs/mega_api_requirements.md`。項目の追加はすべて任意で、省略したときの動きは変えない（OpenAPI v1 の、項目の追加だけで拡張する方針）。
+
+#### Acceptance Criteria
+
+1. WHERE リクエストに content_instruction（1,000 文字以下）が含まれる場合、THE Message_API SHALL generate と from_bullets で、その内容を「今回の投稿で案内したい内容・目的」として、Event_Info とは独立した項目で生成モデルに渡し、書かれた日付・時刻・URL を要件 12 の照合で不一致にしない候補に加える。proofread で指定されたときは invalid_request にする。（REQ-01）
+2. WHERE リクエストに fixed_hashtags（10 件以下）が含まれる場合、THE Message_API SHALL generate と from_bullets で、返すすべての Candidate の本文にそれらを含める。allow_additional_hashtags が false（既定）のときは、それ以外のハッシュタグを本文から除く。固定ハッシュタグの数が Platform のハッシュタグ数の上限を超えるときは invalid_request にする。（REQ-02）
+3. WHERE リクエストに reserved_length が含まれる場合、THE Message_API SHALL Platform の文字数の上限から reserved_length を引いた値を、その依頼の生成・校正の上限にする。上限以上の値は invalid_request にする。（REQ-02）
+4. WHEN proofread の依頼に style_parameters.hashtag_count と style_preset_id のどちらも含まれないとき、THE Message_API SHALL ハッシュタグの数を 0 に固定せず、下書きのハッシュタグを削除しないよう生成モデルに指示する。fixed_hashtags があるときは、それを残し、allow_additional_hashtags が false なら追加しないよう指示する。（REQ-02）
+5. THE Message_API SHALL 生成モデルに渡す開始・終了日時に、日時のタイムゾーンの暦に基づく曜日を添える（出力言語が en のときは英語の曜日）。（REQ-03）
+6. WHEN generate または from_bullets の案に、Event_Info と食い違う日付・曜日・時刻の記載があるとき、THE Message_API SHALL その案を要件 7.14 のやり直しの対象にし、修正の指示を添えて再生成する。やり直しても直らなかった案だけを、要件 12 の警告つきで返す。（REQ-03）
+7. THE Message_API SHALL 本文の曜日の照合で、日本語と英語（Mon〜Sun、正式名）の曜日を扱い、UTC オフセットを時刻として取り出さない。（REQ-03）
+8. WHERE リクエストに include_event_url（required、optional、omit）が含まれる場合、THE Message_API SHALL required（既定）では event_info.url を本文に含めるよう生成モデルに指示して記載漏れを警告し、optional と omit では記載漏れを警告しない。omit では URL を書かないよう指示する。Event_Info にない URL が本文にあるときの不一致の警告は、いずれの値でも付ける。（REQ-04）
+9. WHERE event_info に related_urls（ラベル、URL、primary。20 件以下）が含まれる場合、THE Message_API SHALL それらを本文にあっても不一致にしない URL として扱う。記載漏れは、primary の URL があればそれらだけを必須とし、なければ url と related_urls のどれか 1 つが書かれていれば警告しない。（REQ-05）
+10. THE Message_API SHALL Consistency_Warning の event_field を OpenAPI の入力項目名（starts_at、ends_at、url、related_urls、追加項目のキー）で示し、同じ内容の配列 event_fields を加え、Warning の message に、本文の該当記述と Event_Info の値（日時は曜日つき）を含める。（REQ-06）
+11. WHERE event_info に schedule_tentative が true で含まれる場合、THE Message_API SHALL generate と from_bullets で、日時を断定せず仮であることが伝わる表現にするよう生成モデルに指示する。（REQ-07）
+12. THE Message_API SHALL from_bullets の Bullet_Points の反映状況で、本文が項目を表記の違いを除いて含むか、生成モデルが内容を盛り込んだと答えた項目を reflected とする。（REQ-08）
+13. WHERE リクエストに project_context（name、description、related_urls、hashtags）が含まれる場合、THE Message_API SHALL generate と from_bullets で、Event_Info とは別の項目として生成モデルに渡し、related_urls を不一致にしない URL に加える。hashtags は参考として渡すだけで、本文には自動では入れない。（REQ-09）
+14. WHEN 再生成を依頼されたとき、THE Message_API SHALL 元の Generation_Job の content_instruction、fixed_hashtags、allow_additional_hashtags、reserved_length、include_event_url、project_context を引き継ぐ。（要件 10.3 の拡張）

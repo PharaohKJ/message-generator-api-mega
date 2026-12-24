@@ -97,7 +97,7 @@ footer{margin:60px 0 40px;color:var(--muted);font-size:.85rem;border-top:1px sol
 <nav id="toc" aria-label="目次">
 <details open>
 <summary>目次</summary>
-<ol><li><a href="#ch0">第 0 章 はじめに、準備、共通の関数</a></li><li><a href="#ch1">第 1 章 接続と認証を確かめる</a></li><li><a href="#ch2">第 2 章 使える投稿先と文体を調べる</a></li><li><a href="#ch3">第 3 章 告知文を 3 案作る（generate）</a></li><li><a href="#ch4">第 4 章 文体を調整する</a></li><li><a href="#ch5">第 5 章 箇条書きから作る（from_bullets）</a></li><li><a href="#ch6">第 6 章 下書きを校正する（proofread）</a></li><li><a href="#ch7">第 7 章 気に入らない案を作り直す（再生成）</a></li><li><a href="#ch8">第 8 章 過去の文面を参考にする</a></li><li><a href="#ch9">第 9 章 これまでの案を振り返る（履歴）</a></li><li><a href="#ch10">第 10 章 失敗したときの送り直し方</a></li><li><a href="#ch11">第 11 章 利用者のデータを削除する</a></li><li><a href="#ch-flow">全体の流れ</a></li><li><a href="#appendix">付録</a></li><li><ul><li><a href="#appA">A エラーコード一覧</a></li><li><a href="#appB">B 操作とエンドポイント</a></li><li><a href="#appC">C 用語集</a></li><li><a href="#appD">D 今後の予定</a></li></ul></li></ol>
+<ol><li><a href="#ch0">第 0 章 はじめに、準備、共通の関数</a></li><li><a href="#ch1">第 1 章 接続と認証を確かめる</a></li><li><a href="#ch2">第 2 章 使える投稿先と文体を調べる</a></li><li><a href="#ch3">第 3 章 告知文を 3 案作る（generate）</a></li><li><a href="#ch4">第 4 章 文体を調整する</a></li><li><a href="#ch5">第 5 章 箇条書きから作る（from_bullets）</a></li><li><a href="#ch6">第 6 章 下書きを校正する（proofread）</a></li><li><a href="#ch7">第 7 章 気に入らない案を作り直す（再生成）</a></li><li><a href="#ch8">第 8 章 過去の文面を参考にする</a></li><li><a href="#ch9">第 9 章 これまでの案を振り返る（履歴）</a></li><li><a href="#ch10">第 10 章 失敗したときの送り直し方</a></li><li><a href="#ch11">第 11 章 利用者のデータを削除する</a></li><li><a href="#ch12">第 12 章 告知の運用に合わせて指定する</a></li><li><a href="#ch-flow">全体の流れ</a></li><li><a href="#appendix">付録</a></li><li><ul><li><a href="#appA">A エラーコード一覧</a></li><li><a href="#appB">B 操作とエンドポイント</a></li><li><a href="#appC">C 用語集</a></li><li><a href="#appD">D 今後の予定</a></li></ul></li></ol>
 </details>
 </nav>
 <main>
@@ -302,13 +302,13 @@ puts <span class="st">"全体の警告: #{first["warnings"].map { |w| w["kind"] 
 適用したスタイル: {"tone":"friendly","writing_style":"polite","length":"medium","emoji_amount":"few","hashtag_count":3,"output_language":"ja"}
 --- 案1（120 文字）cand_01MA874VCHXEHRPJT91F9X4K10
 春の桜の香りを楽しめる限定ラテが登場！ことりカフェ本店で3/20から4/10まで開催中です🌸 #桜ラテ #ことりカフェ #限定メニュー
-  警告 consistency（missing、url）: Event_Info の日付・時刻・URL が本文に記載されていません
+  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
 --- 案2（131 文字）cand_01MA874VCJFS62HT1YH073AQWK
 期間限定の桜ラテが登場！ことりカフェ本店で春の訪れを感じてみませんか？🌸 開催期間：3/20～4/10 #春の桜ラテ #桜スイーツ #ことりカフェ
-  警告 consistency（missing、url）: Event_Info の日付・時刻・URL が本文に記載されていません
+  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
 --- 案3（126 文字）cand_01MA874VCJ7Y73RQQC1ZQ5SVMZ
 桜の香りが漂う春限定のラテをご用意しました。ことりカフェ本店にて3月20日から4月10日まで🌸 #春の味覚 #桜ラテフェア #ことりカフェ
-  警告 consistency（missing、url）: Event_Info の日付・時刻・URL が本文に記載されていません
+  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
 全体の警告: []</pre></div>
 <h3>送る内容</h3>
 <p>依頼に必ず必要なのは、<code>generation_mode</code>、<code>owner_id</code>、<code>idempotency_key</code>、<code>platform</code> の 4 つです。<code>generate</code> では、これに <code>event_info</code> を加えます。<code>event_info</code> の中で必須なのは <code>event_name</code> だけです。ほかの項目は省略できますが、渡した情報の範囲で文面が作られます。</p><div class="tablewrap"><table class=""><thead><tr><th>event_info の項目</th><th>内容</th><th>上限</th></tr></thead><tbody><tr><td><code>event_name</code>（必須）</td><td>イベント名</td><td>200 文字</td></tr><tr><td><code>event_ref</code></td><td>自分のシステムでイベントを見分ける ID。同じ値で続けて作ると、既出の案と重ならない案になります（第 9 章）。</td><td>100 文字</td></tr><tr><td><code>starts_at</code>、<code>ends_at</code></td><td>開始・終了の日時。タイムゾーン付きの ISO 8601 形式（<code>2027-03-20T10:00:00+09:00</code>）。終了が開始より前だと 400 になります。</td><td></td></tr><tr><td><code>venue</code></td><td>開催場所</td><td>500 文字</td></tr><tr><td><code>summary</code></td><td>概要</td><td>5000 文字</td></tr><tr><td><code>url</code></td><td><code>http</code> か <code>https</code> で始まる URL</td><td>2048 文字</td></tr><tr><td><code>audience</code></td><td>対象者</td><td>500 文字</td></tr><tr><td><code>organizer</code></td><td>主催者</td><td>200 文字</td></tr><tr><td><code>extra_fields</code></td><td>追加項目。<code>{ key: "...", value: "..." }</code> の配列</td><td>20 件まで（key 100 文字、value 500 文字）</td></tr></tbody></table></div>
@@ -344,12 +344,15 @@ puts <span class="st">"全体の警告: #{first["warnings"].map { |w| w["kind"] 
       "warnings": [
         {
           "kind": "consistency",
-          "message": "Event_Info の日付・時刻・URL が本文に記載されていません",
+          "message": "開始日時（2027-03-20 (土) 10:00 (+09:00)）の日付も時刻も本文に記載されていません",
           "details": null,
           "consistency": {
             "kind": "missing",
             "target": "candidate",
-            "event_field": "start_at",
+            "event_field": "starts_at",
+            "event_fields": [
+              "starts_at"
+            ],
             "event_values": [
               "2027-03-20T10:00:00+09:00"
             ],
@@ -361,12 +364,15 @@ puts <span class="st">"全体の警告: #{first["warnings"].map { |w| w["kind"] 
         },
         {
           "kind": "consistency",
-          "message": "Event_Info の日付・時刻・URL が本文に記載されていません",
+          "message": "URL（https://kotori-cafe.example.com/spring）が本文に記載されていません",
           "details": null,
           "consistency": {
             "kind": "missing",
             "target": "candidate",
             "event_field": "url",
+            "event_fields": [
+              "url"
+            ],
             "event_values": [
               "https://kotori-cafe.example.com/spring"
             ],
@@ -595,10 +601,10 @@ puts <span class="st">"元の Job の案は変わっていない: #{original["ca
 <div class="out"><div class="out-head">出力の例</div><pre>新しい Job: job_01MA8751AKEKYXBY9M8YYCW65H（元の Job: job_01MA874T9QW82N5GNKDXX4DDTY）
 --- 案1（164 文字）cand_01MA875253DPZ651CKSV4SW31N
 春の桜の香りを楽しめる限定ラテが登場！ことりカフェ本店で3月20日から4月10日まで開催中です🌸 期間中、テイクアウトなら100円引き！ #春の味覚 #桜ラテフェア #ことりカフェ
-  警告 consistency（missing、url）: Event_Info の日付・時刻・URL が本文に記載されていません
+  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
 --- 案2（152 文字）cand_01MA875253D2MVGXK2N0MFDH1V
 3月20日から4月10日まで、ことりカフェ本店では春の桜の香りを楽しめる限定ラテが登場！期間中、雨の日は焼き菓子をプレゼント🌸 #春の味覚 #桜ラテ #ことりカフェ
-  警告 consistency（missing、url）: Event_Info の日付・時刻・URL が本文に記載されていません
+  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
 元の Job の案の数: 3
 元の Job の案は変わっていない: true</pre></div>
 <p>再生成の依頼で必要なのは、<code>owner_id</code>、<code>idempotency_key</code>、<code>additional_instruction</code>（追加の指示、1〜500 文字）です。元の Job の入力（イベント情報、投稿先、文体など）は引き継がれるので、送り直す必要はありません。ほかの項目は、変えたいものだけを送ります。</p><div class="tablewrap"><table class=""><thead><tr><th>任意の項目</th><th>意味</th></tr></thead><tbody><tr><td><code>candidate_id</code></td><td>書き直したい案の ID。元の Job の案でないと、400（<code>candidate_not_in_parent_job</code>）になります。</td></tr><tr><td><code>style_parameters</code></td><td>文体の項目の上書き。</td></tr><tr><td><code>candidate_count</code></td><td>案の数（1〜5）。</td></tr><tr><td><code>reference_messages</code></td><td>参考文の指定。送ると、元の Job から引き継いだ一覧は、全体が置き換わります。</td></tr></tbody></table></div>
@@ -654,22 +660,25 @@ warnings.each <span class="kw">do</span> |w|
 参考にした文面（direct）: 【秋の栗モンブランフェア】10月1日から開催！ことりカフェ本店で、渋皮栗のモンブ…
 --- 案1（136 文字）cand_01MA875345V5MBY08Y984C40Q9
 春の訪れを感じる限定ラテが登場！ことりカフェ本店で3月20日から4月10日まで、桜の香りを堪能できます🌸 #春の味覚 #桜ラテフェア #ことりカフェ
-  警告 consistency（missing、url）: Event_Info の日付・時刻・URL が本文に記載されていません
+  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
 --- 案2（134 文字）cand_01MA8753461WP7EM7MEPRCYHTF
 桜のシロップを使った春限定のラテを提供中！ことりカフェ本店で、3月20日から4月10日まで楽しんでください🌸 #春の味覚 #桜ラテ #ことりカフェ
-  警告 consistency（missing、url）: Event_Info の日付・時刻・URL が本文に記載されていません
+  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
 校正後: 春の桜ラテフェアは3月20日から開催です。期間中は桜のシロップを使った限定ラテをぜひお楽しみください。詳細は https://kotori-cafe.example.com/spring をご覧ください。
 整合性の警告はありません</pre></div>
 <p>応答の <code>reference_messages</code> には、実際に使われた参考文が入ります。指定の方法を表す <code>method</code>（<code>candidate_id</code> か <code>direct</code>）と、本文がつきます。秋のイベントの日付（10 月 1 日）や URL は、案の本文に入っていません。参考にするのは文体や言い回しで、日付や URL は、依頼のイベント情報にあるものだけが使われます。</p>
 <h3>日時や URL が食い違っているとき</h3>
-<p>案（校正では校正後の本文）に書かれた日付、時刻、URL は、<code>event_info</code> の開始・終了日時や URL と照合されます。食い違いがあると、案の <code>warnings</code> に <code>consistency</code> の警告が付きます。この実行では、間違った日付（3 月 18 日）と URL（<code>/summer</code>）が、校正でイベント情報に合わせて直されたので、警告は付きませんでした。食い違ったまま案に残ったときは、次のような警告になります。</p><div class="out"><div class="out-head">警告の例（本文に食い違いが残ったとき）</div><pre>{
+<p>案（校正では校正後の本文）に書かれた日付、時刻、URL は、<code>event_info</code> の開始・終了日時、URL、関連 URL と照合されます。警告の <code>message</code> には、本文のどの記述が、イベント情報のどの値と食い違うか（または何が書かれていないか）が、具体的な値つきで入ります。日付に曜日が添えてあるときは、曜日も照合します。食い違いがあると、案の <code>warnings</code> に <code>consistency</code> の警告が付きます。この実行では、間違った日付（3 月 18 日）と URL（<code>/summer</code>）が、校正でイベント情報に合わせて直されたので、警告は付きませんでした。食い違ったまま案に残ったときは、次のような警告になります。</p><div class="out"><div class="out-head">警告の例（本文に食い違いが残ったとき）</div><pre>{
   "kind": "consistency",
-  "message": "本文の日付・時刻・URL が Event_Info と一致しません",
+  "message": "本文の URL「https://kotori-cafe.example.com/summer」が URL（https://kotori-cafe.example.com/spring）と一致しません",
   "details": null,
   "consistency": {
     "kind": "mismatch",
     "target": "candidate",
     "event_field": "url",
+    "event_fields": [
+      "url"
+    ],
     "event_values": [
       "https://kotori-cafe.example.com/spring"
     ],
@@ -679,12 +688,12 @@ warnings.each <span class="kw">do</span> |w|
     "end": 64
   }
 }</pre></div>
-<div class="tablewrap"><table class=""><thead><tr><th>consistency の項目</th><th>意味</th></tr></thead><tbody><tr><td><code>kind</code></td><td><code>mismatch</code>（食い違い）か <code>missing</code>（書かれていない）。</td></tr><tr><td><code>event_field</code></td><td>照合に使ったイベント情報の項目。<code>url</code>、<code>start_at</code> など。<code>start_at,end_at</code> のように、複数の項目をカンマでつないだ値になることがあります。</td></tr><tr><td><code>event_values</code></td><td>イベント情報に書かれていた値。</td></tr><tr><td><code>value_type</code>、<code>matched_text</code></td><td><code>mismatch</code> のとき、本文で見つかった値の種類（<code>date</code>、<code>time</code>、<code>url</code>）と文字列。<code>missing</code> では <code>null</code>。</td></tr><tr><td><code>start</code>、<code>end</code></td><td><code>matched_text</code> の本文中の位置（文字数、先頭が 0）。<code>missing</code> では <code>null</code>。</td></tr></tbody></table></div>
+<div class="tablewrap"><table class=""><thead><tr><th>consistency の項目</th><th>意味</th></tr></thead><tbody><tr><td><code>kind</code></td><td><code>mismatch</code>（食い違い）か <code>missing</code>（書かれていない）。</td></tr><tr><td><code>event_field</code>、<code>event_fields</code></td><td>照合に使ったイベント情報の項目。依頼の項目名（<code>starts_at</code>、<code>ends_at</code>、<code>url</code>、<code>related_urls</code>、追加項目のキー）で示します。<code>event_field</code> は複数の項目をカンマでつないだ文字列（<code>starts_at,ends_at</code> など）、<code>event_fields</code> は同じ内容の配列です。</td></tr><tr><td><code>event_values</code></td><td>イベント情報に書かれていた値。<code>event_fields</code> と同じ順に対応します。</td></tr><tr><td><code>value_type</code>、<code>matched_text</code></td><td><code>mismatch</code> のとき、本文で見つかった値の種類（<code>date</code>、<code>time</code>、<code>url</code>）と文字列。<code>missing</code> では <code>null</code>。</td></tr><tr><td><code>start</code>、<code>end</code></td><td><code>matched_text</code> の本文中の位置（文字数、先頭が 0）。<code>missing</code> では <code>null</code>。</td></tr></tbody></table></div>
 <div class="points"><h4>次に使うポイント</h4><ul>
 <li>気に入った案の <code>candidate_id</code> を参考文にすると、そのイベントの「いつもの調子」を引き継げます。</li>
 <li>参考文の日付や URL は、案に使われません。日付と URL は、イベント情報で渡します。</li>
 <li>校正では、下書きの日付や URL が、<code>event_info</code> に合わせて直されることがあります（この実行がそうでした）。</li>
-<li><code>mismatch</code> の警告が付いた案は、投稿の前に、本文の日付や URL を手元で直すか、作り直します。</li>
+<li><code>mismatch</code> の警告が付いた案は、投稿の前に、本文の日付や URL を手元で直すか、作り直します。生成（generate、from_bullets）では、日付・曜日・時刻の食い違いがある案を、API が先に作り直します。作り直しても直らなかった案だけが、警告つきで返ります。</li>
 </ul></div></section>
 <section id="ch9" class="chapter">
 <h2>第 9 章 これまでの案を振り返る（履歴）</h2>
@@ -948,6 +957,54 @@ Job の取得: 404 not_found</pre></div>
 <li>退会の処理から、<code>DELETE /v1/owners/{owner_id}</code> を呼びます。2 回呼んでも、受付の応答が返ります。</li>
 <li>案をずっと残したい場合は、API の履歴に頼らず、自分のシステムに保存します。</li>
 </ul></div></section>
+<section id="ch12" class="chapter">
+<h2>第 12 章 告知の運用に合わせて指定する</h2>
+<p class="goal"><span class="tag">やりたいこと</span>同じイベントの告知を、投稿ごとに目的を変えて、公式のハッシュタグと決まった URL で作る。</p>
+<p>広報の運用では、同じイベントについて「参加募集の開始」「登壇者の募集」「申込締切の前日」「当日の会場案内」のように、投稿ごとに伝えたいことが変わります。公式のハッシュタグだけを使い、URL の載せ方も運用で決まっています。この章の項目は、そのための任意の指定です。どれも省略できて、省略したときの動きは第 3 章までと同じです。この章のコードは、第 0 章の <code>create_job</code> と、第 3 章の <code>EVENT</code> を使います。出力は、書き方を示す例です。</p>
+<h3>今回の投稿で案内したい内容を渡す（content_instruction）</h3>
+<p><code>content_instruction</code>（1,000 文字以下）に、この投稿で何を案内したいかを書きます。<code>event_info</code> がイベントそのものの情報であるのに対し、これは今回の投稿の目的です。<code>generate</code> と <code>from_bullets</code> で使えます。<code>proofread</code> では指定できません（400）。ここに書いた日付や URL は、本文にあっても <code>mismatch</code> の警告になりません。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>status, job, = create_job(
+  { generation_mode: "generate", platform: "x", event_info: EVENT,
+    content_instruction: "桜ラテのテイクアウトの予約受付を始めたことを知らせる。予約は 3月15日まで。" },
+  correlation_id: "tutorial-12-focus"
+)</code></pre></div>
+<h3>公式のハッシュタグだけを使う（fixed_hashtags）</h3>
+<p><code>fixed_hashtags</code> に公式のハッシュタグ（最大 10 件、先頭の <code>#</code> は省けます）を渡すと、すべての案の本文に、そのハッシュタグが入ります。生成が入れなかったときは、API が本文の末尾に足します。<code>allow_additional_hashtags</code> を省略（または <code>false</code>）にすると、これ以外のハッシュタグは、生成されても本文から取り除かれます。<code>true</code> にすると、<code>hashtag_count</code> の個数まで、ほかのハッシュタグを足せます。固定のハッシュタグを含めて、文字数の上限に収まる案だけが返ります。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>status, job, = create_job(
+  { generation_mode: "generate", platform: "x", event_info: EVENT,
+    fixed_hashtags: ["ことりカフェ", "#桜ラテフェア"] },
+  correlation_id: "tutorial-12-tags"
+)
+job["candidates"].each { |c| p c["hashtags"] }   # => ["#ことりカフェ", "#桜ラテフェア"]</code></pre></div>
+<ul>
+<li>固定のハッシュタグの数は、投稿先のハッシュタグ数の上限（X は 5 個）以下にします。超えると 400 です。</li>
+<li>呼び出し側で、本文の後ろに別の文字（返信への誘導など）を足すときは、<code>reserved_length</code> にその文字数を渡します。投稿先の上限から引いた値を上限にして生成するので、足したあとも収まります。投稿先の上限以上の値は 400 です。</li>
+<li>校正（<code>proofread</code>）では、<code>fixed_hashtags</code> のハッシュタグを残し、ほかは足さないように指示します。<code>hashtag_count</code> も <code>style_preset_id</code> も指定しないときは、ハッシュタグの数を 0 にはせず、下書きのハッシュタグを削除しないよう指示します。</li>
+</ul>
+<h3>URL を本文に書くかどうか（include_event_url）</h3>
+<p><code>include_event_url</code> で、<code>event_info.url</code> などの URL を本文に書くかどうかを決めます。投稿の本文には載せず、返信に URL を貼る運用でも使えます。</p>
+<div class="tablewrap"><table class=""><thead><tr><th>値</th><th>生成の指示</th><th>書かれていないときの警告</th></tr></thead><tbody><tr><td><code>required</code>（省略時）</td><td>URL を本文にそのまま書く</td><td>付く（<code>missing</code>、<code>url</code>）</td></tr><tr><td><code>optional</code></td><td>指示しない</td><td>付かない</td></tr><tr><td><code>omit</code></td><td>URL を本文に書かない</td><td>付かない</td></tr></tbody></table></div>
+<p>どの値でも、イベント情報にない URL が本文に書かれたときは、<code>mismatch</code> の警告が付きます。</p>
+<h3>複数の関連 URL を渡す（event_info.related_urls）</h3>
+<p>公式サイト、申込ページ、タイムテーブルのように、URL が複数あるときは、<code>event_info.related_urls</code> に <code>{label, url, primary}</code> の組を最大 20 件渡します。関連 URL は、本文にあっても <code>mismatch</code> になりません。<code>include_event_url</code> が <code>required</code> のときの、書かれていない URL の警告は、次の規則です。</p>
+<ul>
+<li><code>primary: true</code> の URL があるときは、その URL だけが必須です。書かれていないものごとに、警告が付きます。</li>
+<li><code>primary</code> がなければ、<code>url</code> と関連 URL のどれか 1 つが書かれていれば、警告は付きません。</li>
+</ul><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>event = EVENT.merge(
+  related_urls: [
+    { label: "申込ページ", url: "https://kotori-cafe.example.com/spring/apply", primary: true },
+    { label: "公式サイト", url: "https://kotori-cafe.example.com/" }
+  ]
+)</code></pre></div>
+<h3>日時が仮決めのとき（event_info.schedule_tentative）</h3>
+<p>企画の段階で日時が確定していないときは、<code>event_info.schedule_tentative</code> を <code>true</code> にします。生成では、日時を断定せず、「予定」「変更の可能性あり」のように、仮であることが伝わる書き方になります。日時の照合には影響しません。</p>
+<h3>プロジェクトの情報を分けて渡す（project_context）</h3>
+<p>1 つのシリーズやブランドの下に、本会、懇親会、勉強会のように複数のイベントがあるときは、共通の情報を <code>project_context</code>（<code>name</code>、<code>description</code>、<code>related_urls</code>、<code>hashtags</code>）に入れ、イベント個別の情報は <code>event_info</code> に入れます。生成の指示では「プロジェクト情報」と「イベント情報」が別の項目になります。<code>project_context.related_urls</code> は、本文にあっても <code>mismatch</code> になりません（書くことは必須にしません）。<code>project_context.hashtags</code> は、参考として渡すだけで、本文には自動では入りません。本文に入れるには <code>fixed_hashtags</code> を指定します。</p>
+<h3>要点が言い換えられても反映と判定される（from_bullets）</h3>
+<p>第 5 章の <code>bullet_reflections</code> は、本文が要点を（全角半角、大文字小文字、空白、記号の違いを除いて）含むか、生成モデルが「内容を盛り込んだ」と答えた要点を <code>reflected</code> にします。言い換えや要約で盛り込まれた要点も、<code>reflected</code> になります。</p>
+<div class="points"><h4>次に使うポイント</h4><ul>
+<li>運用で決まっているハッシュタグと URL の扱いは、依頼ごとに <code>fixed_hashtags</code> と <code>include_event_url</code> で渡します。</li>
+<li>再生成（第 7 章）は、元の依頼の <code>content_instruction</code>、<code>fixed_hashtags</code>、<code>include_event_url</code>、<code>project_context</code>、<code>reserved_length</code> を引き継ぎます。</li>
+<li>どの項目も、省略すれば第 3 章までと同じ動きです。</li>
+</ul></div></section>
 <section id="ch-flow" class="chapter">
 <h2>全体の流れ</h2>
 <p class="goal"><span class="tag">やりたいこと</span>ここまでの章を 1 つの流れとして見直す。</p>
@@ -965,6 +1022,7 @@ Job の取得: 404 not_found</pre></div>
 <li><span class="ch">第 9 章 履歴を振り返る</span><br><span class="api"><code>GET /v1/candidates</code>、<code>GET /v1/candidates/{candidate_id}</code>、<code>GET /v1/generation-jobs/{job_id}</code>、続けて generate</span><br><span class="pass">受け渡す値: <code>candidate_id</code>（第 11 章で削除の確認に使う）</span></li>
 <li><span class="ch">第 10 章 失敗とやり直し</span><br><span class="api">同じ Idempotency_Key での再送と 409。送り直す関数と、エラーの説明。</span></li>
 <li><span class="ch">第 11 章 データの削除</span><br><span class="api"><code>DELETE /v1/owners/{owner_id}</code>、削除後の検索と取得（404）</span></li>
+<li><span class="ch">第 12 章 告知の運用に合わせて指定する</span><br><span class="api"><code>POST /v1/generation-jobs</code>（<code>content_instruction</code>、<code>fixed_hashtags</code>、<code>include_event_url</code>、<code>related_urls</code>、<code>schedule_tentative</code>、<code>project_context</code>）</span></li>
 </ol>
 <h3>Rails に組み込むときの対応</h3>
 <ul>
@@ -976,8 +1034,8 @@ Job の取得: 404 not_found</pre></div>
 <section id="appendix" class="chapter">
 <h2>付録</h2>
 <h3 id="appA">付録 A エラーコード一覧</h3><p>エラーの応答は、すべて第 1 章の共通の形です。分岐には <code>error_code</code> と <code>retryable</code> を使います。値は将来増えることがあるので、知らない <code>error_code</code> が来たときは、HTTP ステータスと <code>retryable</code> で扱えるようにしておきます。</p><div class="tablewrap"><table class=""><thead><tr><th>HTTP</th><th>error_code</th><th>retryable</th><th>意味</th><th>対処</th></tr></thead><tbody><tr><td>400</td><td><code>invalid_request</code></td><td>false</td><td>入力の誤り。<code>errors</code> に、問題のある項目（<code>field</code>）と理由（<code>reason</code>）がすべて入る。</td><td>入力を直す。</td></tr><tr><td>400</td><td><code>unsupported_value</code></td><td>false</td><td>選べない値（文体の項目、校正の水準など）。</td><td><code>errors[].supported_values</code> の値から選ぶ。</td></tr><tr><td>400</td><td><code>unknown_style_preset</code></td><td>false</td><td>存在しないプリセットの ID。</td><td>第 2 章の一覧から選ぶ。</td></tr><tr><td>400</td><td><code>unsupported_delivery_mode</code></td><td>false</td><td><code>delivery_mode</code> に <code>sync</code> 以外を指定した。</td><td>指定をやめるか <code>sync</code> にする（付録 D）。</td></tr><tr><td>400</td><td><code>reference_not_found</code></td><td>false</td><td>参考文の <code>candidate_id</code> が見つからない、または別の Owner_ID の案。</td><td><code>candidate_id</code> を確かめる。</td></tr><tr><td>400</td><td><code>candidate_not_in_parent_job</code></td><td>false</td><td>再生成の <code>candidate_id</code> が、元の Job の案ではない。</td><td>元の Job の案を指定する。</td></tr><tr><td>400</td><td><code>invalid_callback_url</code></td><td>false</td><td>次版のための予約。初版では発生しません。</td><td></td></tr><tr><td>401</td><td><code>unauthorized</code></td><td>false</td><td>トークンがない、または無効。</td><td>トークンを確かめる。</td></tr><tr><td>403</td><td><code>forbidden</code></td><td>false</td><td>その操作が許可されていない。</td><td>提供者に権限の追加を頼む。</td></tr><tr><td>404</td><td><code>not_found</code></td><td>false</td><td>Job や案がない、自分のものではない、削除された、保持期間が過ぎた。どの場合も同じ応答。</td><td>ID と Owner_ID を確かめる。</td></tr><tr><td>409</td><td><code>parent_job_not_succeeded</code></td><td>元が処理中なら true、失敗なら false</td><td>再生成の元の Job が成功していない。</td><td>処理中なら少し待って送り直す。失敗なら別の Job を元にする。</td></tr><tr><td>409</td><td><code>idempotency_key_conflict</code></td><td>false</td><td>同じ Idempotency_Key で内容が違う。</td><td>別の依頼には新しいキーを使う。</td></tr><tr><td>413</td><td><code>request_too_large</code></td><td>false</td><td>リクエスト本文が 256 KB を超えた。</td><td>内容を短くする。</td></tr><tr><td>422</td><td><code>length_limit_unmet</code></td><td>false</td><td>文字数かハッシュタグ数の上限以下の案を作れなかった。<code>job_id</code> あり。</td><td>内容を変えて、新しいキーで依頼し直す。</td></tr><tr><td>422</td><td><code>no_new_candidate</code></td><td>false</td><td>既出の案と異なる案を作れなかった。<code>job_id</code> あり。</td><td>内容を変えて、新しいキーで依頼し直す。</td></tr><tr><td>422</td><td><code>content_policy_violation</code></td><td>false</td><td>予約。初版では発生しません。</td><td></td></tr><tr><td>429</td><td><code>rate_limit_exceeded</code></td><td>true</td><td>1 秒あたりの流量の上限を超えた。<code>Retry-After</code> あり。</td><td>待って、同じ内容を送り直す。</td></tr><tr><td>429</td><td><code>daily_quota_exceeded</code></td><td>false</td><td>1 日あたりの作成数の上限を超えた。<code>quota_reset_at</code> あり。</td><td><code>quota_reset_at</code> 以降にやり直す。</td></tr><tr><td>500</td><td><code>internal_error</code></td><td>false</td><td>予期しない障害。</td><td>新しいキーで 1 回やり直し、続くなら提供者に連絡する。</td></tr><tr><td>503</td><td><code>model_unavailable</code></td><td>true</td><td>生成のモデルが一時的に使えない。作成後の失敗では <code>job_id</code> あり。</td><td>待って、同じキーで送り直す。</td></tr><tr><td>503</td><td><code>service_unavailable</code></td><td>true</td><td>サービスが一時的に使えない（<code>/health</code> の異常を含む）。</td><td>待って、送り直す。</td></tr><tr><td>503</td><td><code>content_check_unavailable</code></td><td>true</td><td>予約。初版では発生しません。</td><td></td></tr><tr><td>504</td><td><code>timeout</code></td><td>true</td><td>待ち時間に収まらなかった。<code>job_id</code> あり。</td><td>同じキーで送り直す。</td></tr></tbody></table></div>
-<h3 id="appB">付録 B 操作とエンドポイントの一覧</h3><div class="tablewrap"><table class=""><thead><tr><th>操作</th><th>メソッドとパス</th><th>章</th><th>成功したときの HTTP</th></tr></thead><tbody><tr><td>稼働の確認（認証不要）</td><td><code>GET /health</code></td><td>1</td><td>200（異常は 503）</td></tr><tr><td>投稿先の一覧</td><td><code>GET /v1/platforms</code></td><td>2</td><td>200</td></tr><tr><td>文体のプリセットの一覧</td><td><code>GET /v1/style-presets</code></td><td>2</td><td>200</td></tr><tr><td>生成（generate、from_bullets）と校正（proofread）</td><td><code>POST /v1/generation-jobs</code></td><td>3、4、5、6、8</td><td>200（処理中の Job への再送は 202）</td></tr><tr><td>再生成</td><td><code>POST /v1/generation-jobs/{job_id}/regenerations</code></td><td>7</td><td>200（202 の場合あり）</td></tr><tr><td>Job の取得</td><td><code>GET /v1/generation-jobs/{job_id}</code></td><td>7、9</td><td>200（状態が処理中や失敗でも 200）</td></tr><tr><td>履歴の検索</td><td><code>GET /v1/candidates</code></td><td>9</td><td>200</td></tr><tr><td>案の取得</td><td><code>GET /v1/candidates/{candidate_id}</code></td><td>9</td><td>200</td></tr><tr><td>利用者のデータの削除</td><td><code>DELETE /v1/owners/{owner_id}</code></td><td>11</td><td>202</td></tr></tbody></table></div>
-<p><code>/health</code> 以外は、トークンが必要です。操作ごとに許可の有無が決まっていて、許可されていない操作は 403 になります。すべてのパスは <code>/v1</code> から始まります（<code>/health</code> を除く）。同じ <code>/v1</code> の中では、項目や選べる値が増えることはあっても、既存の項目の名前や意味は変わりません。受け取る側は、知らない項目が増えても動くように書いておきます。</p><h3 id="appC">付録 C 用語集</h3><div class="tablewrap"><table class=""><thead><tr><th>用語</th><th>意味</th></tr></thead><tbody><tr><td>Owner_ID（<code>owner_id</code>）</td><td>自分のシステムの利用者を表す ID（1〜128 文字）。履歴の検索、データの削除、既出の案と重ならないようにする判定は、この単位で行う。</td></tr><tr><td>Event_Ref（<code>event_ref</code>）</td><td>自分のシステムでイベントを見分ける ID（100 文字まで）。同じ Event_Ref で続けて依頼すると、既出の案と同じ本文が返らない。履歴の絞り込みにも使う。</td></tr><tr><td>Idempotency_Key（<code>idempotency_key</code>）</td><td>依頼を見分けるキー（1〜255 文字、大文字と小文字は別）。同じ依頼の送り直しだけ、同じ値にする。24 時間記録される。</td></tr><tr><td>Correlation_ID（<code>correlation_id</code>）</td><td>処理を追跡するための任意の文字列（128 文字まで）。応答にそのまま返る。</td></tr><tr><td>Job（Generation_Job、<code>job_id</code>）</td><td>生成、校正、再生成の 1 回の依頼とその結果。状態は <code>queued</code>、<code>processing</code>、<code>succeeded</code>、<code>failed</code>。</td></tr><tr><td>Candidate（案、<code>candidate_id</code>）</td><td>投稿文の案 1 件。採用・不採用の状態は持たない。</td></tr><tr><td>Platform（<code>platform</code>）</td><td>投稿先。<code>x</code>、<code>instagram</code>、<code>facebook</code>。文字数やハッシュタグ数の上限が決まっている。</td></tr><tr><td>Style_Parameters</td><td>文体を決める 6 項目（<code>tone</code>、<code>writing_style</code>、<code>length</code>、<code>emoji_amount</code>、<code>hashtag_count</code>、<code>output_language</code>）。</td></tr><tr><td>Style_Preset（<code>style_preset_id</code>）</td><td>Style_Parameters のひな形。個別の指定で一部を上書きできる。</td></tr><tr><td>Result_Envelope</td><td>生成、校正、再生成、Job の取得が返す、共通の形の JSON（第 3 章）。</td></tr><tr><td>Reference_Message</td><td>参考にする過去の文面。Candidate_ID か本文の直接指定で渡す（第 8 章）。</td></tr><tr><td>Bullet_Points（<code>bullet_points</code>）</td><td>箇条書きの要点。<code>from_bullets</code> で渡す（第 5 章）。</td></tr><tr><td>Draft_Message（<code>draft_message</code>）</td><td>校正の対象にする下書き。<code>proofread</code> で渡す（第 6 章）。</td></tr><tr><td>Proofread_Level（<code>proofread_level</code>）</td><td>校正の水準。<code>minimal</code>、<code>standard</code>、<code>rewrite</code>。</td></tr></tbody></table></div>
+<h3 id="appB">付録 B 操作とエンドポイントの一覧</h3><div class="tablewrap"><table class=""><thead><tr><th>操作</th><th>メソッドとパス</th><th>章</th><th>成功したときの HTTP</th></tr></thead><tbody><tr><td>稼働の確認（認証不要）</td><td><code>GET /health</code></td><td>1</td><td>200（異常は 503）</td></tr><tr><td>投稿先の一覧</td><td><code>GET /v1/platforms</code></td><td>2</td><td>200</td></tr><tr><td>文体のプリセットの一覧</td><td><code>GET /v1/style-presets</code></td><td>2</td><td>200</td></tr><tr><td>生成（generate、from_bullets）と校正（proofread）</td><td><code>POST /v1/generation-jobs</code></td><td>3、4、5、6、8、12</td><td>200（処理中の Job への再送は 202）</td></tr><tr><td>再生成</td><td><code>POST /v1/generation-jobs/{job_id}/regenerations</code></td><td>7</td><td>200（202 の場合あり）</td></tr><tr><td>Job の取得</td><td><code>GET /v1/generation-jobs/{job_id}</code></td><td>7、9</td><td>200（状態が処理中や失敗でも 200）</td></tr><tr><td>履歴の検索</td><td><code>GET /v1/candidates</code></td><td>9</td><td>200</td></tr><tr><td>案の取得</td><td><code>GET /v1/candidates/{candidate_id}</code></td><td>9</td><td>200</td></tr><tr><td>利用者のデータの削除</td><td><code>DELETE /v1/owners/{owner_id}</code></td><td>11</td><td>202</td></tr></tbody></table></div>
+<p><code>/health</code> 以外は、トークンが必要です。操作ごとに許可の有無が決まっていて、許可されていない操作は 403 になります。すべてのパスは <code>/v1</code> から始まります（<code>/health</code> を除く）。同じ <code>/v1</code> の中では、項目や選べる値が増えることはあっても、既存の項目の名前や意味は変わりません。受け取る側は、知らない項目が増えても動くように書いておきます。</p><h3 id="appC">付録 C 用語集</h3><div class="tablewrap"><table class=""><thead><tr><th>用語</th><th>意味</th></tr></thead><tbody><tr><td>Owner_ID（<code>owner_id</code>）</td><td>自分のシステムの利用者を表す ID（1〜128 文字）。履歴の検索、データの削除、既出の案と重ならないようにする判定は、この単位で行う。</td></tr><tr><td>Event_Ref（<code>event_ref</code>）</td><td>自分のシステムでイベントを見分ける ID（100 文字まで）。同じ Event_Ref で続けて依頼すると、既出の案と同じ本文が返らない。履歴の絞り込みにも使う。</td></tr><tr><td>Idempotency_Key（<code>idempotency_key</code>）</td><td>依頼を見分けるキー（1〜255 文字、大文字と小文字は別）。同じ依頼の送り直しだけ、同じ値にする。24 時間記録される。</td></tr><tr><td>Correlation_ID（<code>correlation_id</code>）</td><td>処理を追跡するための任意の文字列（128 文字まで）。応答にそのまま返る。</td></tr><tr><td>Job（Generation_Job、<code>job_id</code>）</td><td>生成、校正、再生成の 1 回の依頼とその結果。状態は <code>queued</code>、<code>processing</code>、<code>succeeded</code>、<code>failed</code>。</td></tr><tr><td>Candidate（案、<code>candidate_id</code>）</td><td>投稿文の案 1 件。採用・不採用の状態は持たない。</td></tr><tr><td>Platform（<code>platform</code>）</td><td>投稿先。<code>x</code>、<code>instagram</code>、<code>facebook</code>。文字数やハッシュタグ数の上限が決まっている。</td></tr><tr><td>Style_Parameters</td><td>文体を決める 6 項目（<code>tone</code>、<code>writing_style</code>、<code>length</code>、<code>emoji_amount</code>、<code>hashtag_count</code>、<code>output_language</code>）。</td></tr><tr><td>Style_Preset（<code>style_preset_id</code>）</td><td>Style_Parameters のひな形。個別の指定で一部を上書きできる。</td></tr><tr><td>Result_Envelope</td><td>生成、校正、再生成、Job の取得が返す、共通の形の JSON（第 3 章）。</td></tr><tr><td>Reference_Message</td><td>参考にする過去の文面。Candidate_ID か本文の直接指定で渡す（第 8 章）。</td></tr><tr><td>Bullet_Points（<code>bullet_points</code>）</td><td>箇条書きの要点。<code>from_bullets</code> で渡す（第 5 章）。</td></tr><tr><td>Draft_Message（<code>draft_message</code>）</td><td>校正の対象にする下書き。<code>proofread</code> で渡す（第 6 章）。</td></tr><tr><td>Content_Instruction（<code>content_instruction</code>）</td><td>今回の投稿で案内したい内容・目的（1,000 文字以下）。<code>generate</code> と <code>from_bullets</code> で使う（第 12 章）。</td></tr><tr><td>Fixed_Hashtags（<code>fixed_hashtags</code>）</td><td>必ず本文に入れる公式のハッシュタグ。<code>allow_additional_hashtags</code> が <code>false</code> なら、ほかのハッシュタグは入れない（第 12 章）。</td></tr><tr><td>Project_Context（<code>project_context</code>）</td><td>イベントが属するプロジェクト（シリーズ、ブランド）の共通情報。<code>event_info</code> と分けて渡す（第 12 章）。</td></tr><tr><td>Proofread_Level（<code>proofread_level</code>）</td><td>校正の水準。<code>minimal</code>、<code>standard</code>、<code>rewrite</code>。</td></tr></tbody></table></div>
 <h3 id="appD">付録 D 今後追加される予定のもの</h3><p>結果の返し方（<code>delivery_mode</code>）には、<code>sync</code>、<code>callback</code>、<code>pubsub</code> の 3 つの値があります。初版が対応しているのは <code>sync</code>（結果が出るまで待って、応答で受け取る）だけです。<code>callback</code>（結果をコールバックで受け取る）と <code>pubsub</code>（結果を Pub/Sub で受け取る）は、のちの版のために予約された値で、今は指定できません。省略すると <code>sync</code> として扱われます。</p>
 <p>初版で <code>callback</code> を指定すると、400（<code>unsupported_delivery_mode</code>）で拒否されます。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>status, json, = create_job({ <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>, <span class="sy">delivery_mode:</span> <span class="st">"callback"</span> })
 puts <span class="st">"#{status} #{json["error_code"]}"</span>
