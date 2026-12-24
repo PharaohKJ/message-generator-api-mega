@@ -259,7 +259,7 @@ def generate_candidates(
     prior = tuple(prompt.previous_bodies if previous_bodies is None else previous_bodies)
 
     kept: list[str] = []
-    reflected_by_body: dict[str, tuple[int, ...]] = {}
+    reflected_by_body: dict[str, tuple[int, ...] | None] = {}
     # 日時が不一致の案。やり直しても置き換えられなかったときだけ、警告つきで返す
     fallback: list[str] = []
     total_over = 0
@@ -284,8 +284,8 @@ def generate_candidates(
         bodies = [apply_fixed_hashtags(body, prompt) for body in output.candidates]
         # モデルが答えた、盛り込み済みの要点の番号（from_bullets）。後処理後の本文に結び付ける
         for body, numbers in zip(bodies, output.reflected_bullets, strict=False):
-            if numbers is not None:
-                reflected_by_body.setdefault(body, numbers)
+            # 同じ本文が複数あるときは、先頭の案の答えだけを使う（答えがなければ None のまま）
+            reflected_by_body.setdefault(body, numbers)
         fresh, inconsistent, over, dup = _classify(
             bodies, prior + tuple(kept) + tuple(fallback), prompt, hashtag_limit
         )

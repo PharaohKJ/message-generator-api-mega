@@ -476,3 +476,13 @@ def test_reflection_hint_follows_the_body_after_fixed_hashtags_are_applied() -> 
     assert candidate.body == "言い換えた文\n#a"
     assert candidate.bullet_reflections is not None
     assert candidate.bullet_reflections[0].status is ReflectionStatus.REFLECTED
+
+
+def test_duplicate_body_uses_the_first_candidates_reflection_answer() -> None:
+    prompt = make_prompt(
+        generation_mode=GenerationMode.FROM_BULLETS, bullet_points=("言い換えた要点",)
+    )
+    model = _HintedModel(["同じ本文", "同じ本文"], [None, (1,)])
+    (candidate,) = generate_candidates(model, prompt, 1, new_id=counter()).candidates
+    assert candidate.bullet_reflections is not None
+    assert candidate.bullet_reflections[0].status is ReflectionStatus.NOT_REFLECTED
