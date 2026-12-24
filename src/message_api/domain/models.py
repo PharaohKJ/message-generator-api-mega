@@ -211,6 +211,7 @@ class EventInfo:
     organizer: str | None = None
     extra_items: tuple[tuple[str, str], ...] = ()
     related_urls: tuple[RelatedUrl, ...] = ()
+    schedule_tentative: bool = False
 
     def to_dict(self) -> Dict:
         return {
@@ -225,6 +226,7 @@ class EventInfo:
             "organizer": self.organizer,
             "extra_items": [{"key": k, "value": v} for k, v in self.extra_items],
             "related_urls": [r.to_dict() for r in self.related_urls],
+            "schedule_tentative": self.schedule_tentative,
         }
 
     @classmethod
@@ -241,6 +243,7 @@ class EventInfo:
             organizer=data.get("organizer"),
             extra_items=tuple((item["key"], item["value"]) for item in data.get("extra_items", [])),
             related_urls=tuple(RelatedUrl.from_dict(r) for r in data.get("related_urls") or ()),
+            schedule_tentative=bool(data.get("schedule_tentative", False)),
         )
 
 

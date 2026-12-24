@@ -632,6 +632,13 @@ components:
           type: string
           description: 主催者。
           maxLength: 200
+        schedule_tentative:
+          type: boolean
+          description: |
+            開催日時が仮決め（予定。変更の可能性あり）か。省略時は false。
+            true のとき、generate と from_bullets では、日時を断定せず仮であることが
+            伝わる表現にするよう生成の指示に加える。日時の照合には影響しない。
+          default: false
         related_urls:
           type: array
           description: |
