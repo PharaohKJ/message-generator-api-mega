@@ -471,3 +471,27 @@ def test_offset_after_seconds_with_space_separator_is_not_a_time() -> None:
 def test_time_range_with_seconds_keeps_its_end_time() -> None:
     assert [t.hour for t in extract_values("19:00:00-21:00").times] == [21]
     assert [t.hour for t in extract_values("2027-01-09 19:00:00-05:00").times] == []
+
+
+def test_context_texts_are_allowed_candidates_for_dates_and_urls() -> None:
+    event = EventInfo(event_name="x", start_at=START)
+    body = "申込は 3月1日 まで。詳細 https://example.com/extra"
+    assert find_consistency_warnings(body, event)  # 候補がなければ不一致
+    context = (("content_instruction", "締切は3月1日。補足 https://example.com/extra"),)
+    mismatches = [
+        w
+        for w in find_consistency_warnings(body, event, context_texts=context)
+        if w.kind is ConsistencyKind.MISMATCH
+    ]
+    assert mismatches == []
+
+
+def test_context_text_values_appear_in_mismatch_fields() -> None:
+    event = EventInfo(event_name="x", start_at=START)
+    context = (("content_instruction", "締切は3月1日"),)
+    (warning,) = [
+        w
+        for w in find_consistency_warnings("4月1日に開催", event, context_texts=context)
+        if w.kind is ConsistencyKind.MISMATCH
+    ]
+    assert "content_instruction" in warning.event_fields

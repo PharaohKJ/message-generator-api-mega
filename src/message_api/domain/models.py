@@ -542,6 +542,7 @@ class JobInput:
     candidate_count: int | None = None
     target_candidate_id: str | None = None
     include_event_url: str | None = None
+    content_instruction: str | None = None
 
     def to_dict(self) -> Dict:
         return {
@@ -554,6 +555,7 @@ class JobInput:
             "candidate_count": self.candidate_count,
             "target_candidate_id": self.target_candidate_id,
             "include_event_url": self.include_event_url,
+            "content_instruction": self.content_instruction,
         }
 
     @classmethod
@@ -570,6 +572,7 @@ class JobInput:
             candidate_count=data.get("candidate_count"),
             target_candidate_id=data.get("target_candidate_id"),
             include_event_url=data.get("include_event_url"),
+            content_instruction=data.get("content_instruction"),
         )
 
 

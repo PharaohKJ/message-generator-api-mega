@@ -87,12 +87,21 @@ _DATETIME_CORRECTION_NOTE = (
 )
 
 
+def _context_texts(prompt: Prompt) -> tuple[tuple[str, str], ...]:
+    """整合性の照合で、不一致にしない候補として使う入力の文章（今回の案内内容）。"""
+    if not prompt.content_instruction:
+        return ()
+    return (("content_instruction", prompt.content_instruction),)
+
+
 def _has_datetime_mismatch(body: str, prompt: Prompt) -> bool:
     """本文の日付・曜日・時刻が Event_Info と食い違うかを返す。URL の不一致は含めない。"""
     return any(
         w.kind is ConsistencyKind.MISMATCH
         and w.value_type in (ConsistencyValueType.DATE, ConsistencyValueType.TIME)
-        for w in find_consistency_warnings(body, prompt.event_info)
+        for w in find_consistency_warnings(
+            body, prompt.event_info, context_texts=_context_texts(prompt)
+        )
     )
 
 
@@ -273,7 +282,10 @@ def _build_candidate(
     warnings = tuple(
         _consistency_warning(w)
         for w in find_consistency_warnings(
-            body, prompt.event_info, url_policy=prompt.include_event_url
+            body,
+            prompt.event_info,
+            url_policy=prompt.include_event_url,
+            context_texts=_context_texts(prompt),
         )
     )
     return Candidate(
@@ -291,6 +303,7 @@ _FIELD_LABELS = {
     "ends_at": "終了日時",
     "url": "URL",
     "related_urls": "関連 URL",
+    "content_instruction": "今回の案内内容",
 }
 _DATETIME_FIELDS = frozenset({"starts_at", "ends_at"})
 _VALUE_TYPE_LABELS = {

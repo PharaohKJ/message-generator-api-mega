@@ -322,3 +322,18 @@ def test_missing_messages_show_the_expected_value() -> None:
         "開始日時（2027-01-09 (土) 19:00 (+09:00)）の日付も時刻も本文に記載されていません",
         "URL（https://example.com/e）が本文に記載されていません",
     ]
+
+
+def test_content_instruction_dates_do_not_trigger_mismatch_or_regeneration() -> None:
+    event = EventInfo(event_name="会", start_at=datetime(2027, 1, 9, 19, 0, tzinfo=_JST))
+    model = ScriptedModel(["1月9日(土) 開催。申込は 12月20日 まで"])
+    prompt = make_prompt(
+        event_info=event,
+        platform_profile=_WIDE,
+        content_instruction="申込締切は 12月20日 です",
+    )
+    result = generate_candidates(model, prompt, 1, new_id=counter())
+    assert len(model.calls) == 1
+    assert [
+        w for w in result.candidates[0].warnings if w.consistency and w.consistency.matched_text
+    ] == []

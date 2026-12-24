@@ -303,3 +303,11 @@ def test_event_info_schedule_tentative_round_trip_and_default_for_old_data() -> 
     event = EventInfo(event_name="x", schedule_tentative=True)
     assert EventInfo.from_dict(event.to_dict()) == event
     assert EventInfo.from_dict({"event_name": "x"}).schedule_tentative is False
+
+
+def test_job_input_content_instruction_round_trip_and_default_for_old_data() -> None:
+    from message_api.domain.models import JobInput
+
+    job_input = JobInput(content_instruction="案内")
+    assert JobInput.from_dict(job_input.to_dict()) == job_input
+    assert JobInput.from_dict({}).content_instruction is None

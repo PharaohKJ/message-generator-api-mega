@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import calendar
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 
@@ -332,8 +333,14 @@ def _datetime_values(field: str, value: datetime) -> list[_EventValue]:
     ]
 
 
-def _collect_event_values(event_info: EventInfo) -> list[_EventValue]:
-    """照合に使う Event_Info の値（開始日時、終了日時、URL、追加項目）を順に集める。"""
+def _collect_event_values(
+    event_info: EventInfo, context_texts: Sequence[tuple[str, str]] = ()
+) -> list[_EventValue]:
+    """照合に使う Event_Info の値（開始日時、終了日時、URL、追加項目）を順に集める。
+
+    ``context_texts`` は（項目名、本文）の組で、追加項目と同じく本文から日付・時刻・URL を
+    取り出して照合の候補に加える（今回の案内内容に書かれた締切日や補足 URL など）。
+    """
     values: list[_EventValue] = []
     if event_info.start_at is not None:
         values.extend(_datetime_values("starts_at", event_info.start_at))
@@ -344,7 +351,7 @@ def _collect_event_values(event_info: EventInfo) -> list[_EventValue]:
     values.extend(
         _EventValue(field="related_urls", text=r.url, url=r.url) for r in event_info.related_urls
     )
-    for key, raw in event_info.extra_items:
+    for key, raw in (*event_info.extra_items, *context_texts):
         found = extract_values(raw)
         values.extend(_EventValue(field=key, text=d.text, date=d) for d in found.dates)
         values.extend(_EventValue(field=key, text=t.text, time=t) for t in found.times)
@@ -414,6 +421,7 @@ def find_consistency_warnings(
     *,
     target: ConsistencyTarget = ConsistencyTarget.CANDIDATE,
     url_policy: UrlPolicy = UrlPolicy.REQUIRED,
+    context_texts: Sequence[tuple[str, str]] = (),
 ) -> list[ConsistencyWarning]:
     """要件 12: 本文の日付・時刻・URL を Event_Info と照合して警告の一覧を返す。
 
@@ -421,12 +429,14 @@ def find_consistency_warnings(
     不一致の警告は本文中の位置の順に並べ、記載漏れの警告（開始日時、URL の順）を続ける。
     ``url_policy`` が required 以外のときは、URL の記載漏れの警告を付けない（REQ-04）。
     URL の不一致（Event_Info にない URL が本文にある）は方針によらず警告する。
+    ``context_texts`` は（項目名、本文）の組。追加項目と同様に、書かれた日付・時刻・URL を
+    不一致にしない候補として使う（REQ-01）。
     """
     if event_info is None:
         return []
 
     extracted = extract_values(body)
-    event_values = _collect_event_values(event_info)
+    event_values = _collect_event_values(event_info, context_texts)
     event_dates = [v for v in event_values if v.date is not None]
     event_times = [v for v in event_values if v.time is not None]
     event_urls = [v for v in event_values if v.url is not None]

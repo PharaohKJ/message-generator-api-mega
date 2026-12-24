@@ -51,6 +51,7 @@ DRAFT_MESSAGE_MAX = 5000  # 要件 5.2
 REFERENCE_MESSAGES_MAX = 5  # 要件 9.3
 REFERENCE_BODY_MAX = 5000  # 要件 9.4
 STYLE_INSTRUCTION_MAX = 500  # 要件 6.8
+CONTENT_INSTRUCTION_MAX = 1000  # REQ-01
 ADDITIONAL_INSTRUCTION_MAX = 500  # 要件 10.5
 ID_FIELD_MAX = 128  # style_preset_id、candidate_id の長さ
 STYLE_VALUE_MAX = 64  # Style_Parameters の文字列項目の長さ（OpenAPI の maxLength）
@@ -163,6 +164,7 @@ class GenerationRequest:
     style_preset_id: str | None = None
     style_overrides: StyleOverrides = StyleOverrides()
     style_instruction: str | None = None
+    content_instruction: str | None = None
     candidate_count: int | None = None
     reference_messages: tuple[ReferenceInput, ...] = ()
     include_event_url: UrlPolicy = UrlPolicy.REQUIRED
@@ -746,6 +748,12 @@ def validate_generation_request(body: Any, ctx: ValidationContext) -> Generation
         c, obj, "style_instruction", "style_instruction", max_len=STYLE_INSTRUCTION_MAX
     )
 
+    content_instruction = _read_str(
+        c, obj, "content_instruction", "content_instruction", max_len=CONTENT_INSTRUCTION_MAX
+    )
+    if content_instruction is not None and mode is GenerationMode.PROOFREAD:
+        c.invalid("content_instruction", "proofread では指定できません")
+        content_instruction = None
     candidate_count: int | None = None
     if mode is not GenerationMode.PROOFREAD:
         candidate_count = _read_int(
@@ -782,6 +790,7 @@ def validate_generation_request(body: Any, ctx: ValidationContext) -> Generation
         style_preset_id=style_preset_id,
         style_overrides=style_overrides,
         style_instruction=style_instruction,
+        content_instruction=content_instruction,
         candidate_count=candidate_count,
         reference_messages=references,
         include_event_url=include_event_url,
