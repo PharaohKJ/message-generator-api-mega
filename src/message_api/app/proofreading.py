@@ -15,7 +15,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 
-from message_api.app.generation import MAX_RETRY_ROUNDS, _consistency_warning, extract_hashtags
+from message_api.app.generation import (
+    MAX_RETRY_ROUNDS,
+    _consistency_warning,
+    _context_texts,
+    extract_hashtags,
+)
 from message_api.app.model_ports import GenerationModel, Prompt
 from message_api.domain.consistency import find_consistency_warnings
 from message_api.domain.counting import count_text_length
@@ -181,7 +186,10 @@ def proofread_message(
     warnings.extend(
         _consistency_warning(w)
         for w in find_consistency_warnings(
-            body, prompt.event_info, url_policy=prompt.include_event_url
+            body,
+            prompt.event_info,
+            url_policy=prompt.include_event_url,
+            context_texts=_context_texts(prompt),
         )
     )
     draft_warnings = tuple(
@@ -191,6 +199,7 @@ def proofread_message(
             prompt.event_info,
             target=ConsistencyTarget.DRAFT_MESSAGE,
             url_policy=prompt.include_event_url,
+            context_texts=_context_texts(prompt),
         )
     )
 
