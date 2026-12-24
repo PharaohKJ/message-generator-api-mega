@@ -188,7 +188,9 @@ def _hashtag_lines(prompt: Prompt) -> list[str]:
             lines.append(f"- 次のハッシュタグは必ず残す: {fixed}")
             if not prompt.allow_additional_hashtags:
                 lines.append("- 上のハッシュタグ以外のハッシュタグは追加しない")
-        if prompt.hashtag_count_explicit:
+        if prompt.fixed_hashtags:
+            pass  # 固定ハッシュタグの指定を、個数の指定より優先する
+        elif prompt.hashtag_count_explicit:
             lines.append(f"- ハッシュタグの数: {count} 個")
         else:
             lines.append("- 下書きにあるハッシュタグは削除せず、新しいハッシュタグも追加しない")

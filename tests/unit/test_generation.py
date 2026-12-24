@@ -384,3 +384,14 @@ def test_generate_candidates_adds_fixed_tags_and_checks_length_with_them() -> No
     result = generate_candidates(model, prompt, 1, new_id=counter())
     assert [c.body for c in result.candidates] == ["短い本文\n#BuriKaigi"]
     assert result.candidates[0].hashtags == ("#BuriKaigi",)
+
+
+def test_apply_fixed_hashtags_keeps_url_fragments() -> None:
+    prompt = _tag_prompt(fixed_hashtags=("#a",))
+    body = apply_fixed_hashtags("詳細 https://example.com/?q=#details #x", prompt)
+    assert body == "詳細 https://example.com/?q=#details\n#a"
+    assert extract_hashtags("https://example.com/?q=#details #a") == ("#a",)
+
+
+def test_apply_fixed_hashtags_returns_only_tags_when_nothing_else_is_left() -> None:
+    assert apply_fixed_hashtags("#unwanted", _tag_prompt(fixed_hashtags=("#a", "#b"))) == "#a #b"

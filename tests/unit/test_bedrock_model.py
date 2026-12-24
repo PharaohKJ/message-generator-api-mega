@@ -441,3 +441,18 @@ def test_proofread_with_fixed_hashtags_keeps_them() -> None:
     system = _build_system(prompt)
     assert "次のハッシュタグは必ず残す: #a" in system
     assert "以外のハッシュタグは追加しない" in system
+
+
+def test_proofread_fixed_hashtags_take_priority_over_explicit_count() -> None:
+    from message_api.infra.bedrock_model import _build_system
+
+    prompt = make_prompt(
+        generation_mode=GenerationMode.PROOFREAD,
+        draft_message="下書き",
+        fixed_hashtags=("#a",),
+        hashtag_count_explicit=True,
+        style_parameters=StyleParameters("friendly", "polite", "short", "few", 0, "ja"),
+    )
+    system = _build_system(prompt)
+    assert "次のハッシュタグは必ず残す: #a" in system
+    assert "ハッシュタグの数" not in system

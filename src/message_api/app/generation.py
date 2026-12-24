@@ -66,9 +66,22 @@ class GenerationResult:
     output_tokens: int
 
 
+_URL_SPAN_RE = re.compile(r"https?://[\x21-\x7e]+", re.IGNORECASE)
+
+
+def _hashtag_matches(body: str) -> list[re.Match[str]]:
+    """本文中のハッシュタグの一致を現れる順に返す。URL の内側（``?q=#a`` など）は除く。"""
+    spans = [m.span() for m in _URL_SPAN_RE.finditer(body)]
+    return [
+        m
+        for m in _HASHTAG_RE.finditer(body)
+        if not any(start <= m.start() < end for start, end in spans)
+    ]
+
+
 def extract_hashtags(body: str) -> tuple[str, ...]:
-    """本文中のハッシュタグを、本文中の表記のまま、現れる順に取り出す。"""
-    return tuple(m.group(0) for m in _HASHTAG_RE.finditer(body))
+    """本文中のハッシュタグを、本文中の表記のまま、現れる順に取り出す。URL の内側は除く。"""
+    return tuple(m.group(0) for m in _hashtag_matches(body))
 
 
 def hashtag_limit_for(prompt: Prompt) -> int:
@@ -95,7 +108,14 @@ def apply_fixed_hashtags(body: str, prompt: Prompt) -> str:
         return body
     keys = {tag.casefold() for tag in fixed}
     if not prompt.allow_additional_hashtags:
-        body = _HASHTAG_RE.sub(lambda m: m.group(0) if m.group(0).casefold() in keys else "", body)
+        pieces: list[str] = []
+        position = 0
+        for match in _hashtag_matches(body):
+            if match.group(0).casefold() not in keys:
+                pieces.append(body[position : match.start()])
+                position = match.end()
+        pieces.append(body[position:])
+        body = "".join(pieces)
         body = re.sub(r"(?m)^[ \t　]+|[ \t　]+$", "", body)
         body = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", body)
         body = re.sub(r"\n{3,}", "\n\n", body).strip()
@@ -103,6 +123,8 @@ def apply_fixed_hashtags(body: str, prompt: Prompt) -> str:
     missing = [tag for tag in fixed if tag.casefold() not in present]
     if not missing:
         return body
+    if not body.strip():
+        return " ".join(missing)
     lines = body.rstrip().split("\n")
     tokens = lines[-1].split()
     if tokens and all(token.startswith("#") for token in tokens):
