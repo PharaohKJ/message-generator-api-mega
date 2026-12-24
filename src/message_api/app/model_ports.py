@@ -56,6 +56,12 @@ class Prompt:
     reference_bodies: tuple[str, ...] = ()
     previous_bodies: tuple[str, ...] = ()
     candidate_count: int = 1
+    # 固定ハッシュタグ（REQ-02）。指定があれば、これを必ず本文に含める
+    fixed_hashtags: tuple[str, ...] = ()
+    # 固定ハッシュタグ以外のハッシュタグを生成してよいか（既定は不可）
+    allow_additional_hashtags: bool = False
+    # ハッシュタグの数が依頼で明示されたか。校正で、明示がなければ下書きの数を保つ
+    hashtag_count_explicit: bool = False
     # 今回の投稿で案内したい内容・目的（REQ-01）。generate と from_bullets で使う
     content_instruction: str | None = None
     # event_info.url を本文に書くかどうかの方針（REQ-04）

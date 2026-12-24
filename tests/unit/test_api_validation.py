@@ -661,3 +661,38 @@ def test_content_instruction_is_rejected_for_proofread() -> None:
         "content_instruction": "案内",
     }
     assert "content_instruction" in fields_of(fail_gen(body))
+
+
+def test_fixed_hashtags_are_normalized_and_deduplicated() -> None:
+    req = validate_generation_request(
+        gen_body(fixed_hashtags=["BuriKaigi", "#buriKaigi", "＃懇親会", " #富山 "]), CTX
+    )
+    assert req.fixed_hashtags == ("#BuriKaigi", "#懇親会", "#富山")
+    assert validate_generation_request(gen_body(), CTX).fixed_hashtags == ()
+
+
+@pytest.mark.parametrize(
+    ("value", "field"),
+    [
+        ("x", "fixed_hashtags"),
+        ([1], "fixed_hashtags[0]"),
+        (["a b"], "fixed_hashtags[0]"),
+        (["#"], "fixed_hashtags[0]"),
+        ([""], "fixed_hashtags[0]"),
+        (["a" * 101], "fixed_hashtags[0]"),
+        ([f"t{i}" for i in range(11)], "fixed_hashtags"),
+    ],
+)
+def test_invalid_fixed_hashtags_are_rejected(value: Any, field: str) -> None:
+    assert field in fields_of(fail_gen(gen_body(fixed_hashtags=value)))
+
+
+def test_allow_additional_hashtags_and_reserved_length() -> None:
+    req = validate_generation_request(gen_body(), CTX)
+    assert (req.allow_additional_hashtags, req.reserved_length) == (False, 0)
+    req = validate_generation_request(
+        gen_body(allow_additional_hashtags=True, reserved_length=50), CTX
+    )
+    assert (req.allow_additional_hashtags, req.reserved_length) == (True, 50)
+    errors = fields_of(fail_gen(gen_body(allow_additional_hashtags="y", reserved_length=-1)))
+    assert {"allow_additional_hashtags", "reserved_length"} <= set(errors)

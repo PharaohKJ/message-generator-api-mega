@@ -253,3 +253,21 @@ def test_content_instruction_is_inherited() -> None:
     parent = _job()
     parent = replace(parent, input=replace(parent.input, content_instruction="締切の案内"))
     assert _build(parent, _request()).content_instruction == "締切の案内"
+
+
+def test_hashtag_settings_are_inherited() -> None:
+    parent = _job()
+    parent = replace(
+        parent,
+        input=replace(
+            parent.input,
+            fixed_hashtags=("#a",),
+            allow_additional_hashtags=True,
+            reserved_length=30,
+            hashtag_count_explicit=True,
+        ),
+    )
+    plan = _build(parent, _request())
+    assert plan.fixed_hashtags == ("#a",)
+    assert (plan.allow_additional_hashtags, plan.reserved_length) == (True, 30)
+    assert plan.hashtag_count_explicit is True

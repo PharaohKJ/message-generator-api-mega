@@ -311,3 +311,17 @@ def test_job_input_content_instruction_round_trip_and_default_for_old_data() -> 
     job_input = JobInput(content_instruction="案内")
     assert JobInput.from_dict(job_input.to_dict()) == job_input
     assert JobInput.from_dict({}).content_instruction is None
+
+
+def test_job_input_hashtag_settings_round_trip_and_default_for_old_data() -> None:
+    from message_api.domain.models import JobInput
+
+    job_input = JobInput(
+        fixed_hashtags=("#a", "#b"),
+        allow_additional_hashtags=True,
+        reserved_length=20,
+        hashtag_count_explicit=True,
+    )
+    assert JobInput.from_dict(job_input.to_dict()) == job_input
+    old = JobInput.from_dict({})
+    assert old.fixed_hashtags == () and old.reserved_length == 0

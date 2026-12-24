@@ -52,6 +52,9 @@ REFERENCE_MESSAGES_MAX = 5  # 要件 9.3
 REFERENCE_BODY_MAX = 5000  # 要件 9.4
 STYLE_INSTRUCTION_MAX = 500  # 要件 6.8
 CONTENT_INSTRUCTION_MAX = 1000  # REQ-01
+FIXED_HASHTAGS_MAX = 10  # REQ-02
+FIXED_HASHTAG_MAX = 100
+RESERVED_LENGTH_MAX = 10000
 ADDITIONAL_INSTRUCTION_MAX = 500  # 要件 10.5
 ID_FIELD_MAX = 128  # style_preset_id、candidate_id の長さ
 STYLE_VALUE_MAX = 64  # Style_Parameters の文字列項目の長さ（OpenAPI の maxLength）
@@ -165,6 +168,9 @@ class GenerationRequest:
     style_overrides: StyleOverrides = StyleOverrides()
     style_instruction: str | None = None
     content_instruction: str | None = None
+    fixed_hashtags: tuple[str, ...] = ()
+    allow_additional_hashtags: bool = False
+    reserved_length: int = 0
     candidate_count: int | None = None
     reference_messages: tuple[ReferenceInput, ...] = ()
     include_event_url: UrlPolicy = UrlPolicy.REQUIRED
@@ -291,6 +297,42 @@ def _read_str(
         c.invalid(field, f"{max_len} 文字以下でなければなりません（現在 {length} 文字）")
         return None
     return value
+
+
+_FIXED_HASHTAG_RE = re.compile(r"[#＃]?\w+")
+
+
+def _read_fixed_hashtags(c: _Collector, obj: Mapping[str, Any]) -> tuple[str, ...]:
+    """固定ハッシュタグの一覧を検証する（REQ-02）。
+
+    先頭の ``#``（全角の ``＃`` を含む）は省いてあってもよく、結果は ``#`` つきにそろえる。
+    大文字と小文字だけが違うものは同じものとして、先に書かれた方だけを残す。
+    """
+    items = _read_array(c, obj, "fixed_hashtags", "fixed_hashtags")
+    if items is None:
+        return ()
+    if len(items) > FIXED_HASHTAGS_MAX:
+        c.invalid(
+            "fixed_hashtags",
+            f"{FIXED_HASHTAGS_MAX} 件以下でなければなりません（現在 {len(items)} 件）",
+        )
+    tags: list[str] = []
+    for i, item in enumerate(items):
+        field = f"fixed_hashtags[{i}]"
+        if not isinstance(item, str):
+            c.invalid(field, "文字列でなければなりません")
+            continue
+        text = item.strip()
+        if count_code_points(text) > FIXED_HASHTAG_MAX:
+            c.invalid(field, f"{FIXED_HASHTAG_MAX} 文字以下でなければなりません")
+            continue
+        if not _FIXED_HASHTAG_RE.fullmatch(text):
+            c.invalid(field, "空白や記号を含まない、ハッシュタグの文字列でなければなりません")
+            continue
+        tag = "#" + text.lstrip("#＃")
+        if tag.casefold() not in {t.casefold() for t in tags}:
+            tags.append(tag)
+    return tuple(tags)
 
 
 def _read_bool(c: _Collector, obj: Mapping[str, Any], key: str, field: str) -> bool | None:
@@ -754,6 +796,11 @@ def validate_generation_request(body: Any, ctx: ValidationContext) -> Generation
     if content_instruction is not None and mode is GenerationMode.PROOFREAD:
         c.invalid("content_instruction", "proofread では指定できません")
         content_instruction = None
+    fixed_hashtags = _read_fixed_hashtags(c, obj)
+    allow_additional = _read_bool(c, obj, "allow_additional_hashtags", "allow_additional_hashtags")
+    reserved_length = _read_int(
+        c, obj, "reserved_length", "reserved_length", minimum=0, maximum=RESERVED_LENGTH_MAX
+    )
     candidate_count: int | None = None
     if mode is not GenerationMode.PROOFREAD:
         candidate_count = _read_int(
@@ -791,6 +838,9 @@ def validate_generation_request(body: Any, ctx: ValidationContext) -> Generation
         style_overrides=style_overrides,
         style_instruction=style_instruction,
         content_instruction=content_instruction,
+        fixed_hashtags=fixed_hashtags,
+        allow_additional_hashtags=bool(allow_additional),
+        reserved_length=reserved_length or 0,
         candidate_count=candidate_count,
         reference_messages=references,
         include_event_url=include_event_url,

@@ -177,6 +177,34 @@ class BedrockGenerationModel:
 # ---------------------------------------------------------------------------
 
 
+def _hashtag_lines(prompt: Prompt) -> list[str]:
+    """ハッシュタグに関する制約の行（REQ-02）。"""
+    style = prompt.style_parameters
+    fixed = " ".join(prompt.fixed_hashtags)
+    count = min(style.hashtag_count, prompt.platform_profile.max_hashtags)
+    if prompt.generation_mode is GenerationMode.PROOFREAD:
+        lines: list[str] = []
+        if prompt.fixed_hashtags:
+            lines.append(f"- 次のハッシュタグは必ず残す: {fixed}")
+            if not prompt.allow_additional_hashtags:
+                lines.append("- 上のハッシュタグ以外のハッシュタグは追加しない")
+        if prompt.hashtag_count_explicit:
+            lines.append(f"- ハッシュタグの数: {count} 個")
+        else:
+            lines.append("- 下書きにあるハッシュタグは削除せず、新しいハッシュタグも追加しない")
+        return lines
+    if not prompt.fixed_hashtags:
+        return [f"- ハッシュタグの数: {count} 個"]
+    lines = [
+        f"- ハッシュタグ: 次のハッシュタグを、そのままの表記で本文の末尾にまとめて入れる: {fixed}"
+    ]
+    if prompt.allow_additional_hashtags:
+        lines.append(f"- 上のほかに、ハッシュタグを {count} 個まで追加してよい")
+    else:
+        lines.append("- 上のハッシュタグ以外のハッシュタグは書かない（創作しない）")
+    return lines
+
+
 def _build_system(prompt: Prompt) -> str:
     profile = prompt.platform_profile
     style = prompt.style_parameters
@@ -189,7 +217,7 @@ def _build_system(prompt: Prompt) -> str:
         f"- 文体: {style.writing_style}",
         f"- 長さ: {style.length}",
         f"- 絵文字の量: {style.emoji_amount}",
-        f"- ハッシュタグの数: {min(style.hashtag_count, profile.max_hashtags)} 個",
+        *_hashtag_lines(prompt),
         f"- 出力言語: {style.output_language}",
     ]
     if prompt.style_instruction:

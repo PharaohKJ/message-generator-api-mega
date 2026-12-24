@@ -71,6 +71,46 @@ def extract_hashtags(body: str) -> tuple[str, ...]:
     return tuple(m.group(0) for m in _HASHTAG_RE.finditer(body))
 
 
+def hashtag_limit_for(prompt: Prompt) -> int:
+    """本文に許すハッシュタグ数の上限。固定ハッシュタグがあれば、その数も含める（REQ-02）。"""
+    max_hashtags = prompt.platform_profile.max_hashtags
+    count = prompt.style_parameters.hashtag_count
+    fixed = prompt.fixed_hashtags
+    if not fixed:
+        return min(count, max_hashtags)
+    extra = count if prompt.allow_additional_hashtags else 0
+    return min(len(fixed) + extra, max_hashtags)
+
+
+def apply_fixed_hashtags(body: str, prompt: Prompt) -> str:
+    """固定ハッシュタグを本文に反映する（REQ-02）。
+
+    固定ハッシュタグの指定がなければ本文をそのまま返す。指定があるときは、
+    ``allow_additional_hashtags`` が偽なら固定ハッシュタグ以外のハッシュタグを本文から除き、
+    本文にない固定ハッシュタグを末尾に足す（末尾の行がハッシュタグだけならその行に続ける）。
+    ハッシュタグの大文字と小文字は区別しない。
+    """
+    fixed = prompt.fixed_hashtags
+    if not fixed:
+        return body
+    keys = {tag.casefold() for tag in fixed}
+    if not prompt.allow_additional_hashtags:
+        body = _HASHTAG_RE.sub(lambda m: m.group(0) if m.group(0).casefold() in keys else "", body)
+        body = re.sub(r"(?m)^[ \t　]+|[ \t　]+$", "", body)
+        body = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", body)
+        body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    present = {tag.casefold() for tag in extract_hashtags(body)}
+    missing = [tag for tag in fixed if tag.casefold() not in present]
+    if not missing:
+        return body
+    lines = body.rstrip().split("\n")
+    tokens = lines[-1].split()
+    if tokens and all(token.startswith("#") for token in tokens):
+        lines[-1] = f"{lines[-1].rstrip()} {' '.join(missing)}"
+        return "\n".join(lines)
+    return f"{body.rstrip()}\n{' '.join(missing)}"
+
+
 def default_reflection_judge(body: str, bullet: str) -> bool:
     """既定の反映判定。本文が項目の内容を部分文字列として含めば反映とする。
 
@@ -175,7 +215,7 @@ def generate_candidates(
         raise ValueError(f"候補数は {MIN_CANDIDATE_COUNT} 以上 {MAX_CANDIDATE_COUNT} 以下です")
 
     profile = prompt.platform_profile
-    hashtag_limit = min(prompt.style_parameters.hashtag_count, profile.max_hashtags)
+    hashtag_limit = hashtag_limit_for(prompt)
     prior = tuple(prompt.previous_bodies if previous_bodies is None else previous_bodies)
 
     kept: list[str] = []
@@ -200,8 +240,9 @@ def generate_candidates(
         input_tokens += output.input_tokens
         output_tokens += output.output_tokens
 
+        bodies = [apply_fixed_hashtags(body, prompt) for body in output.candidates]
         fresh, inconsistent, over, dup = _classify(
-            output.candidates, prior + tuple(kept) + tuple(fallback), prompt, hashtag_limit
+            bodies, prior + tuple(kept) + tuple(fallback), prompt, hashtag_limit
         )
         total_over += over
         total_dup += dup

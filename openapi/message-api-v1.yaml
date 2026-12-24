@@ -823,6 +823,34 @@ components:
             Unicode コードポイント単位で 1,000 文字以下。proofread では指定できない（invalid_request）。
             書かれた日付・時刻・URL は、整合性の照合で不一致にしない候補として使う。
           maxLength: 1000
+        fixed_hashtags:
+          type: array
+          description: |
+            固定ハッシュタグ（最大 10 件）。先頭の # は省いてもよい（応答では # つきにそろえる）。
+            generate と from_bullets では、これを必ず本文に含める。本文になければ末尾に足す。
+            allow_additional_hashtags が false（既定）なら、これ以外のハッシュタグは生成させず、
+            生成されても本文から除く。proofread では、これを残し、追加しないよう指示する。
+            個数は Platform のハッシュタグ数の上限以下でなければならない（invalid_request）。
+          maxItems: 10
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
+        allow_additional_hashtags:
+          type: boolean
+          description: |
+            fixed_hashtags 以外のハッシュタグを生成してよいか。省略時は false。
+            true のときは、style_parameters.hashtag_count の個数まで追加できる。
+          default: false
+        reserved_length:
+          type: integer
+          description: |
+            呼び出し側が本文の後ろに足す分の文字数。Platform の文字数の上限から引いた値を、
+            この依頼の上限として生成と校正を行う。Platform の上限より小さくなければならない
+            （invalid_request）。省略時は 0。
+          minimum: 0
+          maximum: 10000
+          default: 0
         candidate_count:
           type: integer
           description: 候補数（generate と from_bullets）。省略時は 3。proofread では Candidate は 1 件。

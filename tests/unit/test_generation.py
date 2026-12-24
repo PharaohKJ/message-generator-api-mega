@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
 from message_api.app.generation import (
+    apply_fixed_hashtags,
     default_reflection_judge,
     extract_hashtags,
     generate_candidates,
+    hashtag_limit_for,
 )
 from message_api.app.model_ports import ModelOutput, ModelUnavailableError, Prompt
 from message_api.domain.enums import (
@@ -337,3 +340,47 @@ def test_content_instruction_dates_do_not_trigger_mismatch_or_regeneration() -> 
     assert [
         w for w in result.candidates[0].warnings if w.consistency and w.consistency.matched_text
     ] == []
+
+
+def _tag_prompt(**kw: object) -> Prompt:
+    return make_prompt(**{"platform_profile": _WIDE, **kw})
+
+
+def test_apply_fixed_hashtags_without_fixed_tags_keeps_body() -> None:
+    assert apply_fixed_hashtags("本文 #a", _tag_prompt()) == "本文 #a"
+
+
+def test_apply_fixed_hashtags_removes_other_tags_and_appends_missing() -> None:
+    prompt = _tag_prompt(fixed_hashtags=("#Buri", "#懇親会"))
+    body = apply_fixed_hashtags("#富山 で開催です #buri\n#宣伝  よろしく", prompt)
+    assert extract_hashtags(body) == ("#buri", "#懇親会")
+    assert "#富山" not in body and "#宣伝" not in body
+    assert "  " not in body
+    assert body.endswith("#懇親会")
+
+
+def test_apply_fixed_hashtags_joins_trailing_tag_line() -> None:
+    prompt = _tag_prompt(fixed_hashtags=("#a", "#b"))
+    assert apply_fixed_hashtags("本文\n#a", prompt) == "本文\n#a #b"
+    assert apply_fixed_hashtags("本文 #a #b", prompt) == "本文 #a #b"
+
+
+def test_apply_fixed_hashtags_keeps_other_tags_when_additional_allowed() -> None:
+    prompt = _tag_prompt(fixed_hashtags=("#a",), allow_additional_hashtags=True)
+    assert apply_fixed_hashtags("本文 #x", prompt) == "本文 #x\n#a"
+
+
+def test_hashtag_limit_counts_fixed_tags() -> None:
+    assert hashtag_limit_for(_tag_prompt()) == 2  # min(style 5, platform 2)
+    fixed = _tag_prompt(fixed_hashtags=("#a",))
+    assert hashtag_limit_for(fixed) == 1
+    assert hashtag_limit_for(replace(fixed, allow_additional_hashtags=True)) == 2
+
+
+def test_generate_candidates_adds_fixed_tags_and_checks_length_with_them() -> None:
+    prompt = _tag_prompt(fixed_hashtags=("#BuriKaigi",), platform_profile=PROFILE)
+    # PROFILE の上限は 20 文字。固定タグ（10 文字）を足すと超える本文は除かれる
+    model = ScriptedModel(["あいうえおかきくけこさ", "短い本文 #余計"])
+    result = generate_candidates(model, prompt, 1, new_id=counter())
+    assert [c.body for c in result.candidates] == ["短い本文\n#BuriKaigi"]
+    assert result.candidates[0].hashtags == ("#BuriKaigi",)

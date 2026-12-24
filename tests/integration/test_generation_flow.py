@@ -627,3 +627,35 @@ def test_再生成も_1_日の作成上限に数える(table: Any) -> None:  # n
     with pytest.raises(Exception) as raised:
         service.regenerate(caller, parent.body["job_id"], request)
     assert raised.value.error.error_code is ErrorCode.DAILY_QUOTA_EXCEEDED  # type: ignore[attr-defined]
+
+
+def test_固定ハッシュタグは全ての案の本文に入り_それ以外は増えない(app: Any) -> None:
+    status, body = post(
+        app, generate_body("k-fixed", fixed_hashtags=["BuriKaigi", "#懇親会"], candidate_count=2)
+    )
+    assert status == 200
+    for candidate in body["candidates"]:
+        assert set(candidate["hashtags"]) == {"#BuriKaigi", "#懇親会"}
+
+
+def test_固定ハッシュタグが_platform_の上限を超えると_400(app: Any) -> None:
+    tags = [f"tag{i}" for i in range(6)]  # X の上限は 5 個
+    status, body = post(app, generate_body("k-fixed-many", fixed_hashtags=tags))
+    assert status == 400
+    assert body["error_code"] == "invalid_request"
+    assert [e["field"] for e in body["errors"]] == ["fixed_hashtags"]
+
+
+def test_reserved_length_は_platform_の上限より小さくなければ_400(app: Any) -> None:
+    status, body = post(app, generate_body("k-reserved-big", reserved_length=280))
+    assert status == 400
+    assert [e["field"] for e in body["errors"]] == ["reserved_length"]
+
+
+def test_reserved_length_の分だけ上限が下がる(app: Any) -> None:
+    _, plain = post(app, generate_body("k-no-reserved", candidate_count=1))
+    assert plain["candidates"][0]["length"] > 10
+    # 上限は 280 - 270 = 10 文字。モックは上限に収まる短い本文を返す
+    status, body = post(app, generate_body("k-reserved", candidate_count=1, reserved_length=270))
+    assert status == 200
+    assert body["candidates"][0]["length"] <= 10
