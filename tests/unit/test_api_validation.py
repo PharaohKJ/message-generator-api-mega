@@ -696,3 +696,41 @@ def test_allow_additional_hashtags_and_reserved_length() -> None:
     assert (req.allow_additional_hashtags, req.reserved_length) == (True, 50)
     errors = fields_of(fail_gen(gen_body(allow_additional_hashtags="y", reserved_length=-1)))
     assert {"allow_additional_hashtags", "reserved_length"} <= set(errors)
+
+
+def test_project_context_is_converted() -> None:
+    body = gen_body(
+        project_context={
+            "name": "BuriKaigi",
+            "description": "富山のカンファレンス",
+            "related_urls": [{"label": "公式", "url": "https://example.com/"}],
+            "hashtags": ["BuriKaigi", "#富山"],
+        }
+    )
+    project = validate_generation_request(body, CTX).project_context
+    assert project is not None
+    assert (project.name, project.description) == ("BuriKaigi", "富山のカンファレンス")
+    assert [(r.label, r.url) for r in project.related_urls] == [("公式", "https://example.com/")]
+    assert project.hashtags == ("#BuriKaigi", "#富山")
+
+
+def test_project_context_is_optional_and_may_be_empty() -> None:
+    assert validate_generation_request(gen_body(), CTX).project_context is None
+    empty = validate_generation_request(gen_body(project_context={}), CTX).project_context
+    assert empty is not None and empty.name is None and empty.related_urls == ()
+
+
+@pytest.mark.parametrize(
+    ("value", "field"),
+    [
+        ("x", "project_context"),
+        ({"name": 1}, "project_context.name"),
+        ({"name": "あ" * 201}, "project_context.name"),
+        ({"description": "あ" * 5001}, "project_context.description"),
+        ({"related_urls": [{"label": "a"}]}, "project_context.related_urls[0].url"),
+        ({"hashtags": ["a b"]}, "project_context.hashtags[0]"),
+        ({"hashtags": "x"}, "project_context.hashtags"),
+    ],
+)
+def test_invalid_project_context_is_rejected(value: Any, field: str) -> None:
+    assert field in fields_of(fail_gen(gen_body(project_context=value)))

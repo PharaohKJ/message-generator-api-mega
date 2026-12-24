@@ -680,6 +680,51 @@ components:
               value:
                 type: string
                 maxLength: 500
+    ProjectContext:
+      type: object
+      description: |
+        イベントが属するプロジェクト（シリーズ・ブランド・公式アカウント）の共通情報。
+        event_info（個別のイベントの詳細）とは分けて渡す。項目はすべて省略できる。
+        generate と from_bullets では、生成の指示に「プロジェクト情報」として加える。
+        related_urls は、本文にあっても不一致の警告にならない URL として扱う（記載は必須にしない）。
+        hashtags は公式ハッシュタグとして参考にするだけで、本文には自動では入らない
+        （入れるには fixed_hashtags を指定する）。
+      properties:
+        name:
+          type: string
+          description: プロジェクト名。
+          maxLength: 200
+        description:
+          type: string
+          description: プロジェクトの説明。
+          maxLength: 5000
+        related_urls:
+          type: array
+          description: プロジェクトの関連 URL（最大 20 件）。primary は使わない。
+          maxItems: 20
+          items:
+            type: object
+            required: [label, url]
+            properties:
+              label:
+                type: string
+                minLength: 1
+                maxLength: 100
+              url:
+                type: string
+                format: uri
+                maxLength: 2048
+              primary:
+                type: boolean
+                default: false
+        hashtags:
+          type: array
+          description: プロジェクトの公式ハッシュタグ（最大 10 件）。先頭の # は省いてもよい。
+          maxItems: 10
+          items:
+            type: string
+            minLength: 1
+            maxLength: 100
     StyleParameters:
       type: object
       description: |
@@ -823,6 +868,8 @@ components:
             Unicode コードポイント単位で 1,000 文字以下。proofread では指定できない（invalid_request）。
             書かれた日付・時刻・URL は、整合性の照合で不一致にしない候補として使う。
           maxLength: 1000
+        project_context:
+          $ref: "#/components/schemas/ProjectContext"
         fixed_hashtags:
           type: array
           description: |

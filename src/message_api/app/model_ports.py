@@ -11,7 +11,13 @@ from typing import Protocol
 
 from message_api.domain.enums import ErrorCode, GenerationMode, ProofreadLevel, UrlPolicy
 from message_api.domain.errors import ApiError, build_error
-from message_api.domain.models import Change, EventInfo, PlatformProfile, StyleParameters
+from message_api.domain.models import (
+    Change,
+    EventInfo,
+    PlatformProfile,
+    ProjectContext,
+    StyleParameters,
+)
 
 
 class ModelUnavailableError(ApiError):
@@ -62,6 +68,8 @@ class Prompt:
     allow_additional_hashtags: bool = False
     # ハッシュタグの数が依頼で明示されたか。校正で、明示がなければ下書きの数を保つ
     hashtag_count_explicit: bool = False
+    # イベントが属するプロジェクトの共通情報（REQ-09）
+    project_context: ProjectContext | None = None
     # 今回の投稿で案内したい内容・目的（REQ-01）。generate と from_bullets で使う
     content_instruction: str | None = None
     # event_info.url を本文に書くかどうかの方針（REQ-04）

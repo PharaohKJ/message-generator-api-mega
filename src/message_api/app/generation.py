@@ -150,10 +150,16 @@ _DATETIME_CORRECTION_NOTE = (
 
 
 def _context_texts(prompt: Prompt) -> tuple[tuple[str, str], ...]:
-    """整合性の照合で、不一致にしない候補として使う入力の文章（今回の案内内容）。"""
-    if not prompt.content_instruction:
-        return ()
-    return (("content_instruction", prompt.content_instruction),)
+    """整合性の照合で、不一致にしない候補として使う入力の文章。
+
+    今回の案内内容（REQ-01）と、プロジェクトの関連 URL（REQ-09）。
+    """
+    texts: list[tuple[str, str]] = []
+    if prompt.content_instruction:
+        texts.append(("content_instruction", prompt.content_instruction))
+    if prompt.project_context:
+        texts.extend(("project_context", r.url) for r in prompt.project_context.related_urls)
+    return tuple(texts)
 
 
 def _has_datetime_mismatch(body: str, prompt: Prompt) -> bool:
@@ -367,6 +373,7 @@ _FIELD_LABELS = {
     "url": "URL",
     "related_urls": "関連 URL",
     "content_instruction": "今回の案内内容",
+    "project_context": "プロジェクトの関連 URL",
 }
 _DATETIME_FIELDS = frozenset({"starts_at", "ends_at"})
 _VALUE_TYPE_LABELS = {

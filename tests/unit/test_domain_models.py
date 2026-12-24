@@ -325,3 +325,17 @@ def test_job_input_hashtag_settings_round_trip_and_default_for_old_data() -> Non
     assert JobInput.from_dict(job_input.to_dict()) == job_input
     old = JobInput.from_dict({})
     assert old.fixed_hashtags == () and old.reserved_length == 0
+
+
+def test_project_context_round_trip_and_default_for_old_data() -> None:
+    from message_api.domain.models import JobInput, ProjectContext, RelatedUrl
+
+    project = ProjectContext(
+        name="n",
+        description="d",
+        related_urls=(RelatedUrl("公式", "https://e.com"),),
+        hashtags=("#a",),
+    )
+    job_input = JobInput(project_context=project)
+    assert JobInput.from_dict(job_input.to_dict()) == job_input
+    assert JobInput.from_dict({}).project_context is None

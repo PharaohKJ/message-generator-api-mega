@@ -25,7 +25,7 @@ from message_api.domain.enums import (
     UrlPolicy,
 )
 from message_api.domain.errors import ApiError, build_error
-from message_api.domain.models import Change, EventInfo
+from message_api.domain.models import Change, EventInfo, ProjectContext
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +259,19 @@ def _format_optional_datetime(value: datetime | None, language: str) -> str | No
     return None if value is None else format_datetime_with_weekday(value, language)
 
 
+def _format_project(project: ProjectContext) -> list[str]:
+    """プロジェクトの共通情報の行（REQ-09）。個別のイベント情報とは分けて渡す。"""
+    lines: list[str] = []
+    if project.name:
+        lines.append(f"- プロジェクト名: {project.name}")
+    if project.description:
+        lines.append(f"- 説明: {project.description}")
+    lines.extend(f"- 関連 URL（{r.label}）: {r.url}" for r in project.related_urls)
+    if project.hashtags:
+        lines.append(f"- 公式ハッシュタグ: {' '.join(project.hashtags)}")
+    return lines
+
+
 def _format_event(event: EventInfo, language: str = "ja") -> list[str]:
     items: list[tuple[str, str | None]] = [
         ("イベント名", event.event_name),
@@ -314,6 +327,8 @@ def _section(title: str, body: list[str]) -> list[str]:
 
 def _build_user(prompt: Prompt, n: int) -> str:
     parts: list[str] = []
+    if prompt.project_context and prompt.generation_mode is not GenerationMode.PROOFREAD:
+        parts += _section("プロジェクト情報", _format_project(prompt.project_context))
     if prompt.event_info:
         parts += _section(
             "イベント情報",

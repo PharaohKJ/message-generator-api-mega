@@ -24,6 +24,7 @@ from message_api.domain.models import (
     Candidate,
     EventInfo,
     GenerationJob,
+    ProjectContext,
     ReferenceMessage,
     StyleParameters,
 )
@@ -62,6 +63,7 @@ class RegenerationPlan:
     rewrite_target_body: str | None = None
     include_event_url: UrlPolicy = UrlPolicy.REQUIRED
     content_instruction: str | None = None
+    project_context: ProjectContext | None = None
     fixed_hashtags: tuple[str, ...] = ()
     allow_additional_hashtags: bool = False
     reserved_length: int = 0
@@ -171,6 +173,7 @@ def build_regeneration_input(
         rewrite_target_body=rewrite_target_body,
         include_event_url=UrlPolicy(parent.input.include_event_url or UrlPolicy.REQUIRED),
         content_instruction=parent.input.content_instruction,
+        project_context=parent.input.project_context,
         fixed_hashtags=parent.input.fixed_hashtags,
         allow_additional_hashtags=parent.input.allow_additional_hashtags,
         reserved_length=parent.input.reserved_length,

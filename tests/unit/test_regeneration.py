@@ -271,3 +271,12 @@ def test_hashtag_settings_are_inherited() -> None:
     assert plan.fixed_hashtags == ("#a",)
     assert (plan.allow_additional_hashtags, plan.reserved_length) == (True, 30)
     assert plan.hashtag_count_explicit is True
+
+
+def test_project_context_is_inherited() -> None:
+    from message_api.domain.models import ProjectContext
+
+    project = ProjectContext(name="BuriKaigi", hashtags=("#a",))
+    parent = _job()
+    parent = replace(parent, input=replace(parent.input, project_context=project))
+    assert _build(parent, _request()).project_context == project
