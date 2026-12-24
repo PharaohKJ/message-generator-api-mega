@@ -403,3 +403,66 @@ def test_offsets_without_seconds_or_with_spaces_are_not_times() -> None:
 )
 def test_offsets_with_extra_spaces_or_lowercase_t_are_not_times(text: str) -> None:
     assert [t.hour for t in extract_values(text).times] == [19]
+
+
+_URL_A = "https://example.com/a"
+_URL_B = "https://example.com/b"
+_URL_C = "https://example.com/c"
+
+
+def _related_event(**kw: object) -> EventInfo:
+    from message_api.domain.models import RelatedUrl
+
+    related = tuple(kw.pop("related"))  # type: ignore[arg-type]
+    assert all(isinstance(r, RelatedUrl) for r in related)
+    return EventInfo(event_name="x", related_urls=related, **kw)  # type: ignore[arg-type]
+
+
+def test_related_url_in_body_is_not_a_mismatch_and_satisfies_missing_url() -> None:
+    from message_api.domain.models import RelatedUrl
+
+    event = _related_event(url=_URL_A, related=[RelatedUrl("申込", _URL_B)])
+    assert find_consistency_warnings(f"申込はこちら {_URL_B}", event) == []
+    assert find_consistency_warnings(f"詳細 {_URL_A}", event) == []
+
+
+def test_missing_url_lists_every_candidate_when_none_is_written() -> None:
+    from message_api.domain.models import RelatedUrl
+
+    event = _related_event(url=_URL_A, related=[RelatedUrl("申込", _URL_B)])
+    (warning,) = find_consistency_warnings("URL なし", event)
+    assert warning.kind is ConsistencyKind.MISSING
+    assert warning.event_fields == ("url", "related_urls")
+    assert warning.event_values == (_URL_A, _URL_B)
+
+
+def test_unlisted_url_is_still_a_mismatch_with_related_urls() -> None:
+    from message_api.domain.models import RelatedUrl
+
+    event = _related_event(related=[RelatedUrl("申込", _URL_B)])
+    warnings = find_consistency_warnings(f"{_URL_B} {_URL_C}", event)
+    assert [(w.kind, w.matched_text) for w in warnings] == [(ConsistencyKind.MISMATCH, _URL_C)]
+
+
+def test_primary_related_urls_are_the_only_required_ones() -> None:
+    from message_api.domain.models import RelatedUrl
+
+    event = _related_event(
+        url=_URL_A,
+        related=[RelatedUrl("申込", _URL_B, primary=True), RelatedUrl("公式", _URL_C)],
+    )
+    assert find_consistency_warnings(_URL_B, event) == []
+    (warning,) = find_consistency_warnings(f"{_URL_A} {_URL_C}", event)
+    assert (warning.event_field, warning.event_values) == ("related_urls", (_URL_B,))
+
+
+def test_related_urls_follow_url_policy() -> None:
+    from message_api.domain.models import RelatedUrl
+
+    event = _related_event(related=[RelatedUrl("申込", _URL_B, primary=True)])
+    assert find_consistency_warnings("なし", event, url_policy=UrlPolicy.OPTIONAL) == []
+
+
+def test_offset_after_seconds_with_space_separator_is_not_a_time() -> None:
+    assert [t.hour for t in extract_values("2027-01-09 19:00:00-05:00").times] == []
+    assert [t.hour for t in extract_values("19:00 (－０５：００)").times] == [19]

@@ -568,3 +568,45 @@ def test_include_event_url_rejects_unknown_value_and_wrong_type() -> None:
     assert unknown.supported_values == ("required", "optional", "omit")
     wrong_type = fields_of(fail_gen(gen_body(include_event_url=1)))["include_event_url"]
     assert wrong_type.error_code is None
+
+
+def test_related_urls_are_converted() -> None:
+    body = gen_body(
+        event_info={
+            "event_name": "勉強会",
+            "related_urls": [
+                {"label": "公式", "url": "https://example.com/"},
+                {"label": "申込", "url": "https://example.com/e", "primary": True},
+            ],
+        }
+    )
+    info = validate_generation_request(body, CTX).event_info
+    assert info is not None
+    assert [(r.label, r.url, r.primary) for r in info.related_urls] == [
+        ("公式", "https://example.com/", False),
+        ("申込", "https://example.com/e", True),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("related", "field"),
+    [
+        ("x", "event_info.related_urls"),
+        ([1], "event_info.related_urls[0]"),
+        ([{"url": "https://e.com"}], "event_info.related_urls[0].label"),
+        ([{"label": "", "url": "https://e.com"}], "event_info.related_urls[0].label"),
+        ([{"label": "a"}], "event_info.related_urls[0].url"),
+        ([{"label": "a", "url": "ftp://e.com"}], "event_info.related_urls[0].url"),
+        (
+            [{"label": "a", "url": "https://e.com", "primary": "yes"}],
+            "event_info.related_urls[0].primary",
+        ),
+        (
+            [{"label": "a", "url": "https://e.com"}] * 21,
+            "event_info.related_urls",
+        ),
+    ],
+)
+def test_invalid_related_urls_are_rejected(related: Any, field: str) -> None:
+    body = gen_body(event_info={"event_name": "勉強会", "related_urls": related})
+    assert field in fields_of(fail_gen(body))

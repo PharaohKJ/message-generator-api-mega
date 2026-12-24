@@ -178,6 +178,22 @@ class Platform:
 
 
 @dataclass(frozen=True)
+class RelatedUrl:
+    """ラベルつきの関連 URL（REQ-05）。``primary`` が真の URL は本文に必須として照合する。"""
+
+    label: str
+    url: str
+    primary: bool = False
+
+    def to_dict(self) -> Dict:
+        return {"label": self.label, "url": self.url, "primary": self.primary}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> RelatedUrl:
+        return cls(label=data["label"], url=data["url"], primary=bool(data.get("primary", False)))
+
+
+@dataclass(frozen=True)
 class EventInfo:
     """イベントに関する情報（要件 3.2）。
 
@@ -194,6 +210,7 @@ class EventInfo:
     audience: str | None = None
     organizer: str | None = None
     extra_items: tuple[tuple[str, str], ...] = ()
+    related_urls: tuple[RelatedUrl, ...] = ()
 
     def to_dict(self) -> Dict:
         return {
@@ -207,6 +224,7 @@ class EventInfo:
             "audience": self.audience,
             "organizer": self.organizer,
             "extra_items": [{"key": k, "value": v} for k, v in self.extra_items],
+            "related_urls": [r.to_dict() for r in self.related_urls],
         }
 
     @classmethod
@@ -222,6 +240,7 @@ class EventInfo:
             audience=data.get("audience"),
             organizer=data.get("organizer"),
             extra_items=tuple((item["key"], item["value"]) for item in data.get("extra_items", [])),
+            related_urls=tuple(RelatedUrl.from_dict(r) for r in data.get("related_urls") or ()),
         )
 
 

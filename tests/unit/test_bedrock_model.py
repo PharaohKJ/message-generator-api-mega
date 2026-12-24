@@ -301,3 +301,30 @@ def test_url_instruction_follows_include_event_url() -> None:
         1,
     )
     assert "URL の扱い" not in proofread
+
+
+def test_related_urls_are_listed_and_instructed() -> None:
+    from message_api.domain.models import RelatedUrl
+    from message_api.infra.bedrock_model import _build_user
+
+    event = EventInfo(
+        event_name="祭り",
+        url="https://example.com/e",
+        related_urls=(
+            RelatedUrl("公式", "https://example.com/"),
+            RelatedUrl("申込", "https://example.com/apply", primary=True),
+        ),
+    )
+    text = _build_user(make_prompt(event_info=event), 1)
+    assert "- 関連 URL（公式）: https://example.com/" in text
+    assert "- 関連 URL（申込）（本文に必ず含める）: https://example.com/apply" in text
+    assert "関連 URL「申込」（https://example.com/apply）を、そのままの形で" in text
+    assert "「公式」（" not in text.split("## URL の扱い")[1]
+    no_primary = EventInfo(
+        event_name="祭り",
+        url="https://example.com/e",
+        related_urls=(RelatedUrl("公式", "https://example.com/"),),
+    )
+    text = _build_user(make_prompt(event_info=no_primary), 1)
+    assert "少なくとも 1 つ" in text
+    assert "https://example.com/e https://example.com/" in text

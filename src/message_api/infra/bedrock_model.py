@@ -238,19 +238,36 @@ def _format_event(event: EventInfo, language: str = "ja") -> list[str]:
         ("主催", event.organizer),
     ]
     items.extend(event.extra_items)
-    return [f"- {key}: {value}" for key, value in items if value]
+    lines = [f"- {key}: {value}" for key, value in items if value]
+    for related in event.related_urls:
+        mark = "（本文に必ず含める）" if related.primary else ""
+        lines.append(f"- 関連 URL（{related.label}）{mark}: {related.url}")
+    return lines
 
 
 def _url_instructions(prompt: Prompt) -> list[str]:
-    """event_info.url を本文に書くかどうかの指示（REQ-04）。URL がなければ指示は要らない。"""
+    """イベント URL と関連 URL を本文に書くかどうかの指示（REQ-04、REQ-05）。"""
     event = prompt.event_info
-    if event is None or not event.url:
+    if event is None or not (event.url or event.related_urls):
         return []
-    if prompt.include_event_url is UrlPolicy.REQUIRED:
-        return [f"- イベント情報の URL（{event.url}）を、そのままの形で本文に 1 回含めてください。"]
     if prompt.include_event_url is UrlPolicy.OMIT:
         return ["- 本文には URL を書かないでください（URL は別の場所で案内します）。"]
-    return []
+    if prompt.include_event_url is not UrlPolicy.REQUIRED:
+        return []
+    primaries = [r for r in event.related_urls if r.primary]
+    if primaries:
+        return [
+            f"- 関連 URL「{r.label}」（{r.url}）を、そのままの形で本文に 1 回含めてください。"
+            for r in primaries
+        ]
+    if event.related_urls:
+        candidates = [event.url] if event.url else []
+        candidates += [r.url for r in event.related_urls]
+        return [
+            "- 次の URL のうち、内容に合うものを少なくとも 1 つ、"
+            "そのままの形で本文に含めてください: " + " ".join(candidates)
+        ]
+    return [f"- イベント情報の URL（{event.url}）を、そのままの形で本文に 1 回含めてください。"]
 
 
 def _section(title: str, body: list[str]) -> list[str]:
