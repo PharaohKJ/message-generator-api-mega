@@ -17,6 +17,7 @@ from message_api.domain.enums import (
     JobStatus,
     MessageType,
     ProofreadLevel,
+    UrlPolicy,
 )
 from message_api.domain.errors import ApiError, build_error
 from message_api.domain.models import (
@@ -59,6 +60,7 @@ class RegenerationPlan:
     additional_instructions: tuple[str, ...]
     target_candidate_id: str | None = None
     rewrite_target_body: str | None = None
+    include_event_url: UrlPolicy = UrlPolicy.REQUIRED
 
 
 def _not_found() -> ApiError:
@@ -162,6 +164,7 @@ def build_regeneration_input(
         additional_instructions=instructions,
         target_candidate_id=request.candidate_id,
         rewrite_target_body=rewrite_target_body,
+        include_event_url=UrlPolicy(parent.input.include_event_url or UrlPolicy.REQUIRED),
     )
 
 

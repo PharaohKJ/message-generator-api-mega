@@ -32,6 +32,7 @@ from message_api.domain.enums import (
     GenerationMode,
     MessageType,
     ProofreadLevel,
+    UrlPolicy,
 )
 from message_api.domain.errors import ApiError, build_error
 from message_api.domain.models import ErrorItem, EventInfo
@@ -162,6 +163,7 @@ class GenerationRequest:
     style_instruction: str | None = None
     candidate_count: int | None = None
     reference_messages: tuple[ReferenceInput, ...] = ()
+    include_event_url: UrlPolicy = UrlPolicy.REQUIRED
     # 検証前の本文。Idempotency_Key の指紋（要件 15.7）を、省略値の補完前の本文で計算する。
     raw_body: Mapping[str, Any] | None = field(default=None, compare=False, repr=False)
 
@@ -709,6 +711,8 @@ def validate_generation_request(body: Any, ctx: ValidationContext) -> Generation
             candidate_count = DEFAULT_CANDIDATE_COUNT
 
     references = _read_reference_messages(c, obj) or ()
+    url_policy_text = _read_enum(c, obj, "include_event_url", [p.value for p in UrlPolicy])
+    include_event_url = UrlPolicy(url_policy_text) if url_policy_text else UrlPolicy.REQUIRED
     delivery_mode = _read_delivery_mode(c, obj)
 
     c.raise_if_any()
@@ -731,6 +735,7 @@ def validate_generation_request(body: Any, ctx: ValidationContext) -> Generation
         style_instruction=style_instruction,
         candidate_count=candidate_count,
         reference_messages=references,
+        include_event_url=include_event_url,
         raw_body=obj,
     )
 

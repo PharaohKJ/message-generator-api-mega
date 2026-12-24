@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Protocol
 
-from message_api.domain.enums import ErrorCode, GenerationMode, ProofreadLevel
+from message_api.domain.enums import ErrorCode, GenerationMode, ProofreadLevel, UrlPolicy
 from message_api.domain.errors import ApiError, build_error
 from message_api.domain.models import Change, EventInfo, PlatformProfile, StyleParameters
 
@@ -56,6 +56,8 @@ class Prompt:
     reference_bodies: tuple[str, ...] = ()
     previous_bodies: tuple[str, ...] = ()
     candidate_count: int = 1
+    # event_info.url を本文に書くかどうかの方針（REQ-04）
+    include_event_url: UrlPolicy = UrlPolicy.REQUIRED
     # 前回の案の誤りを直させる指示（日時の不一致で再生成するときに付ける）
     correction_notes: tuple[str, ...] = ()
 

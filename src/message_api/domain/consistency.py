@@ -28,6 +28,7 @@ from message_api.domain.enums import (
     ConsistencyKind,
     ConsistencyTarget,
     ConsistencyValueType,
+    UrlPolicy,
 )
 from message_api.domain.models import ConsistencyWarning, EventInfo
 
@@ -65,9 +66,7 @@ _DATE_RE = re.compile(
 _TIME_RE = re.compile(
     rf"""
     (?<!{_D})(?<![:：])
-    (?<![+＋])(?<![(（][-−－])(?<![uU][tT][cC][-−－])(?<![gG][mM][tT][-−－])
-    (?<![uU][tT][cC][ 　][-−－])(?<![gG][mM][tT][ 　][-−－])
-    (?<!:{_D}{_D}:{_D}{_D}[-−－])
+    (?<![+＋])
     (?P<ap>午前|午後)?[ 　]?
     (?:
         (?P<h1>{_D}{{1,2}})[:：](?P<mi1>{_D}{{2}})(?![:：])
@@ -76,6 +75,21 @@ _TIME_RE = re.compile(
     (?!{_D})
     """,
     re.VERBOSE,
+)
+
+
+_SIGN = "[+＋\\-−－]"
+# UTC オフセット（時刻として拾わないよう、時刻を探す前に空白へ置き換える）:
+# 括弧内のオフセット、UTC/GMT つきのオフセット、秒の有無や T の大小を問わない ISO 日時の末尾
+_OFFSET_RE = re.compile(
+    rf"""
+    (?<=[(（])[ 　]*(?:(?:utc|gmt)[ 　]*)?{_SIGN}[ 　]*{_D}{{1,2}}(?::{_D}{{2}})?[ 　]*(?=[)）])
+  | (?:utc|gmt)[ 　]*{_SIGN}[ 　]*{_D}{{1,2}}(?::{_D}{{2}})?
+  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}){_SIGN}{_D}{{2}}:?{_D}{{2}}
+  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}:{_D}{{2}}){_SIGN}{_D}{{2}}:?{_D}{{2}}
+  | (?<=[Tt]{_D}{{2}}:{_D}{{2}}:{_D}{{2}}\.{_D}{{1}}){_SIGN}{_D}{{2}}:?{_D}{{2}}
+    """,
+    re.VERBOSE | re.IGNORECASE,
 )
 
 
@@ -149,6 +163,7 @@ def extract_values(text: str) -> ExtractedValues:
     masked = text
     for u in urls:
         masked = masked[: u.start] + " " * (u.end - u.start) + masked[u.end :]
+    masked = _OFFSET_RE.sub(lambda m: " " * len(m.group(0)), masked)
 
     dates: list[ExtractedDate] = []
     for m in _DATE_RE.finditer(masked):
@@ -358,11 +373,14 @@ def find_consistency_warnings(
     event_info: EventInfo | None,
     *,
     target: ConsistencyTarget = ConsistencyTarget.CANDIDATE,
+    url_policy: UrlPolicy = UrlPolicy.REQUIRED,
 ) -> list[ConsistencyWarning]:
     """要件 12: 本文の日付・時刻・URL を Event_Info と照合して警告の一覧を返す。
 
     ``event_info`` が None のときは照合せず空の一覧を返す（要件 12.10）。
     不一致の警告は本文中の位置の順に並べ、記載漏れの警告（開始日時、URL の順）を続ける。
+    ``url_policy`` が required 以外のときは、URL の記載漏れの警告を付けない（REQ-04）。
+    URL の不一致（Event_Info にない URL が本文にある）は方針によらず警告する。
     """
     if event_info is None:
         return []
@@ -417,7 +435,7 @@ def find_consistency_warnings(
                     event_values=(start_at.isoformat(),),
                 )
             )
-    if event_info.url is not None:
+    if event_info.url is not None and url_policy is UrlPolicy.REQUIRED:
         event_url = event_info.url
         if not any(urls_match(u.url, event_url) for u in extracted.urls):
             warnings.append(

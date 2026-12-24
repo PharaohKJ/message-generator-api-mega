@@ -452,6 +452,7 @@ class GenerationJobService:
             additional_instruction=request.additional_instruction,
             candidate_count=regeneration.candidate_count,
             target_candidate_id=regeneration.target_candidate_id,
+            include_event_url=regeneration.include_event_url.value,
         )
         prompt = Prompt(
             generation_mode=regeneration.generation_mode,
@@ -469,6 +470,7 @@ class GenerationJobService:
             reference_bodies=reference_bodies(regeneration.reference_messages),
             previous_bodies=tuple(s.candidate.body for s in compared),
             candidate_count=regeneration.candidate_count or DEFAULT_CANDIDATE_COUNT,
+            include_event_url=regeneration.include_event_url,
         )
         plan = _Plan(
             prompt=prompt,
@@ -717,6 +719,7 @@ class GenerationJobService:
             style_preset_id=request.style_preset_id,
             style_instruction=request.style_instruction,
             candidate_count=request.candidate_count,
+            include_event_url=request.include_event_url.value,
         )
         count = request.candidate_count or DEFAULT_CANDIDATE_COUNT
         prompt = Prompt(
@@ -733,6 +736,7 @@ class GenerationJobService:
             reference_bodies=reference_bodies(references),
             previous_bodies=tuple(s.candidate.body for s in compared),
             candidate_count=count,
+            include_event_url=request.include_event_url,
         )
         return _Plan(
             prompt=prompt,

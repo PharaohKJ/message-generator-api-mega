@@ -277,3 +277,27 @@ def test_correction_notes_are_added_to_prompt() -> None:
 
     text = _build_user(make_prompt(correction_notes=("日時を直す",)), 1)
     assert "## 前回の案の修正点（必ず直す）\n- 日時を直す" in text
+
+
+def test_url_instruction_follows_include_event_url() -> None:
+    from message_api.domain.enums import UrlPolicy
+    from message_api.infra.bedrock_model import _build_user
+
+    event = EventInfo(event_name="祭り", url="https://example.com/e")
+    required = _build_user(make_prompt(event_info=event), 1)
+    assert "## URL の扱い\n- イベント情報の URL（https://example.com/e）を" in required
+    omit = _build_user(make_prompt(event_info=event, include_event_url=UrlPolicy.OMIT), 1)
+    assert "本文には URL を書かないでください" in omit
+    optional = _build_user(make_prompt(event_info=event, include_event_url=UrlPolicy.OPTIONAL), 1)
+    assert "URL の扱い" not in optional
+    no_url = _build_user(make_prompt(event_info=EventInfo(event_name="祭り")), 1)
+    assert "URL の扱い" not in no_url
+    proofread = _build_user(
+        make_prompt(
+            event_info=event,
+            generation_mode=GenerationMode.PROOFREAD,
+            draft_message="下書き",
+        ),
+        1,
+    )
+    assert "URL の扱い" not in proofread

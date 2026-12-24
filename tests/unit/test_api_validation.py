@@ -551,3 +551,20 @@ def test_regeneration_delivery_mode_and_style() -> None:
     assert req.candidate_id == "c1"
     assert req.candidate_count == 2
     assert req.style_overrides.tone == "formal"
+
+
+def test_include_event_url_defaults_to_required_and_accepts_each_value() -> None:
+    from message_api.domain.enums import UrlPolicy
+
+    assert validate_generation_request(gen_body(), CTX).include_event_url is UrlPolicy.REQUIRED
+    for value in ("required", "optional", "omit"):
+        req = validate_generation_request(gen_body(include_event_url=value), CTX)
+        assert req.include_event_url is UrlPolicy(value)
+
+
+def test_include_event_url_rejects_unknown_value_and_wrong_type() -> None:
+    unknown = fields_of(fail_gen(gen_body(include_event_url="always")))["include_event_url"]
+    assert unknown.error_code is ErrorCode.UNSUPPORTED_VALUE
+    assert unknown.supported_values == ("required", "optional", "omit")
+    wrong_type = fields_of(fail_gen(gen_body(include_event_url=1)))["include_event_url"]
+    assert wrong_type.error_code is None
