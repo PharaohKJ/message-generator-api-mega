@@ -273,11 +273,17 @@ class BulletReflection:
         return cls(index=data["index"], status=ReflectionStatus(data["status"]))
 
 
+# 旧版が保存した照合項目名（内部のフィールド名）と、OpenAPI の入力項目名の対応
+_LEGACY_EVENT_FIELDS = {"start_at": "starts_at", "end_at": "ends_at"}
+
+
 @dataclass(frozen=True)
 class ConsistencyWarning:
     """日付・時刻・URL が Event_Info と食い違う、または記載がないことを示す警告（要件 12.5）。
 
     ``event_values`` は不一致のとき同じ種類の値をすべて含み、記載漏れのとき該当する 1 件を含む。
+    ``event_fields`` は ``event_values`` と同じ順の項目名の配列で、``event_field`` はそれを
+    カンマでつないだ文字列（項目名は OpenAPI の入力項目名にそろえる）。
     ``value_type`` から ``end`` までは種別が不一致のときだけ値を持つ。
     """
 
@@ -289,12 +295,25 @@ class ConsistencyWarning:
     matched_text: str | None = None
     start: int | None = None
     end: int | None = None
+    event_fields: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        # event_fields を省いて作ったとき（保存済みの旧データを含む）は event_field から補う。
+        # 旧データの内部名（start_at、end_at）は OpenAPI の入力項目名にそろえる。
+        fields = self.event_fields or (
+            tuple(self.event_field.split(",")) if self.event_field else ()
+        )
+        fields = tuple(_LEGACY_EVENT_FIELDS.get(f, f) for f in fields)
+        object.__setattr__(self, "event_fields", fields)
+        if fields and self.event_field != ",".join(fields):
+            object.__setattr__(self, "event_field", ",".join(fields))
 
     def to_dict(self) -> Dict:
         return {
             "kind": self.kind.value,
             "target": self.target.value,
             "event_field": self.event_field,
+            "event_fields": list(self.event_fields),
             "event_values": list(self.event_values),
             "value_type": None if self.value_type is None else self.value_type.value,
             "matched_text": self.matched_text,
@@ -309,6 +328,7 @@ class ConsistencyWarning:
             kind=ConsistencyKind(data["kind"]),
             target=ConsistencyTarget(data["target"]),
             event_field=data["event_field"],
+            event_fields=tuple(data.get("event_fields") or ()),
             event_values=tuple(data["event_values"]),
             value_type=None if value_type is None else ConsistencyValueType(value_type),
             matched_text=data.get("matched_text"),

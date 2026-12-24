@@ -16,6 +16,7 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError, ConnectionError, ReadTimeoutError
 
 from message_api.app.model_ports import ModelOutput, ModelUnavailableError, Prompt
+from message_api.domain.datetime_format import format_datetime_with_weekday
 from message_api.domain.enums import ChangeKind, ErrorCode, GenerationMode, ProofreadLevel
 from message_api.domain.errors import ApiError, build_error
 from message_api.domain.models import Change, EventInfo
@@ -210,23 +211,6 @@ def _build_system(prompt: Prompt) -> str:
             "candidates の各要素が 1 件の独立した案で、互いに内容が重ならないようにする。",
         ]
     return "\n".join(lines)
-
-
-_WEEKDAYS_JA = "月火水木金土日"
-_WEEKDAYS_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-
-
-def format_datetime_with_weekday(value: datetime, language: str = "ja") -> str:
-    """日時を曜日つきの文字列にする（例: ``2027-01-09 (土) 19:00 (+09:00)``）。
-
-    曜日は日時が持つタイムゾーンの暦で決める。出力言語が en のときは英語の曜日にする。
-    """
-    names = _WEEKDAYS_EN if language.lower().startswith("en") else tuple(_WEEKDAYS_JA)
-    offset = value.strftime("%z")
-    offset_text = f"{offset[:3]}:{offset[3:]}" if offset else ""
-    return f"{value:%Y-%m-%d} ({names[value.weekday()]}) {value:%H:%M}" + (
-        f" ({offset_text})" if offset_text else ""
-    )
 
 
 def _format_optional_datetime(value: datetime | None, language: str) -> str | None:
