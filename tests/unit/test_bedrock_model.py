@@ -361,3 +361,21 @@ def test_primary_related_url_gets_no_mandatory_text_outside_required_generation(
     )
     assert ("そのままの形で本文に 1 回含めてください" in text) is has_instruction
     assert "必ず含める" not in text
+
+
+def test_tentative_schedule_is_stated_in_prompt_for_generation_only() -> None:
+    from message_api.infra.bedrock_model import _build_user
+
+    event = EventInfo(event_name="祭り", schedule_tentative=True)
+    text = _build_user(make_prompt(event_info=event), 1)
+    assert "- 日時の確定状況: 仮決め（予定。変更の可能性あり）" in text
+    assert "## 日時の扱い\n- 日時は仮決めです。" in text
+    proofread = _build_user(
+        make_prompt(
+            event_info=event, generation_mode=GenerationMode.PROOFREAD, draft_message="下書き"
+        ),
+        1,
+    )
+    assert "日時の扱い" not in proofread
+    fixed = _build_user(make_prompt(event_info=EventInfo(event_name="祭り")), 1)
+    assert "仮決め" not in fixed

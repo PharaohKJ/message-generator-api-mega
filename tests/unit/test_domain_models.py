@@ -297,3 +297,9 @@ def test_event_info_related_urls_round_trip_and_default_for_old_data() -> None:
     event = EventInfo(event_name="x", related_urls=(RelatedUrl("申込", "https://e.com", True),))
     assert EventInfo.from_dict(event.to_dict()) == event
     assert EventInfo.from_dict({"event_name": "x"}).related_urls == ()
+
+
+def test_event_info_schedule_tentative_round_trip_and_default_for_old_data() -> None:
+    event = EventInfo(event_name="x", schedule_tentative=True)
+    assert EventInfo.from_dict(event.to_dict()) == event
+    assert EventInfo.from_dict({"event_name": "x"}).schedule_tentative is False

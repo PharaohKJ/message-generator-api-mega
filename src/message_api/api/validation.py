@@ -435,6 +435,7 @@ def _read_event_info(
     organizer = _read_str(c, raw, "organizer", "event_info.organizer", max_len=ORGANIZER_MAX)
     extra_items = _read_extra_fields(c, raw)
     related_urls = _read_related_urls(c, raw, "event_info.related_urls")
+    schedule_tentative = _read_bool(c, raw, "schedule_tentative", "event_info.schedule_tentative")
 
     return EventInfo(
         event_ref=event_ref,
@@ -448,6 +449,7 @@ def _read_event_info(
         organizer=organizer,
         extra_items=extra_items,
         related_urls=related_urls,
+        schedule_tentative=bool(schedule_tentative),
     )
 
 

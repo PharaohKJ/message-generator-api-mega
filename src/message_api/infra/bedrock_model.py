@@ -237,6 +237,8 @@ def _format_event(event: EventInfo, language: str = "ja") -> list[str]:
         ("対象", event.audience),
         ("主催", event.organizer),
     ]
+    if event.schedule_tentative:
+        items.append(("日時の確定状況", "仮決め（予定。変更の可能性あり）"))
     items.extend(event.extra_items)
     lines = [f"- {key}: {value}" for key, value in items if value]
     for related in event.related_urls:
@@ -281,6 +283,15 @@ def _build_user(prompt: Prompt, n: int) -> str:
             "イベント情報",
             _format_event(prompt.event_info, prompt.style_parameters.output_language),
         )
+    if prompt.event_info and prompt.event_info.schedule_tentative:
+        if prompt.generation_mode is not GenerationMode.PROOFREAD:
+            parts += _section(
+                "日時の扱い",
+                [
+                    "- 日時は仮決めです。確定したように断定せず、"
+                    "「予定」「変更の可能性あり」など、仮であることが伝わる表現にしてください。"
+                ],
+            )
     if prompt.generation_mode is not GenerationMode.PROOFREAD:
         parts += _section("URL の扱い", _url_instructions(prompt))
     if prompt.bullet_points:

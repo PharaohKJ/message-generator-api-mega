@@ -610,3 +610,21 @@ def test_related_urls_are_converted() -> None:
 def test_invalid_related_urls_are_rejected(related: Any, field: str) -> None:
     body = gen_body(event_info={"event_name": "勉強会", "related_urls": related})
     assert field in fields_of(fail_gen(body))
+
+
+def test_schedule_tentative_defaults_to_false_and_is_read() -> None:
+    def tentative(**extra: Any) -> bool:
+        info = validate_generation_request(
+            gen_body(event_info={"event_name": "勉強会", **extra}), CTX
+        ).event_info
+        assert info is not None
+        return info.schedule_tentative
+
+    assert tentative() is False
+    assert tentative(schedule_tentative=True) is True
+    assert tentative(schedule_tentative=None) is False
+
+
+def test_schedule_tentative_must_be_boolean() -> None:
+    body = gen_body(event_info={"event_name": "勉強会", "schedule_tentative": "true"})
+    assert "event_info.schedule_tentative" in fields_of(fail_gen(body))
