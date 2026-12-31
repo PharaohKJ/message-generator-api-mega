@@ -235,7 +235,7 @@ erDiagram
 
 | 項目 | 上限 |
 |---|---|
-| `owner_id` | 1〜128 文字 |
+| `owner_id` | 1〜128 文字。制御文字と `#` を含まない |
 | Project の `name`、Event の `name` | 1〜200 文字 |
 | Tag | 1 件 1〜50 文字（`#` を含まない）、対象ごとに 20 個まで。検索で指定する Tag は 5 個まで |
 | Info の `key` | 1〜100 文字。`/`、`%`、制御文字を含まない。前後に空白を置かない |
@@ -263,7 +263,7 @@ erDiagram
 
 1.1 トークンなし、または無効なトークンで `/health` 以外を呼ぶと、401 `unauthorized` になる。
 1.2 許可されていない操作を呼ぶと、403 `forbidden` になる。新規登録の API_Client は、どの操作も許可されない。
-1.3 `/v1` 配下の操作で `owner_id` がないと、400 `invalid_request` になる。
+1.3 `/v1` 配下の操作で `owner_id` がない、129 文字以上、または `#` か制御文字を含むと、400 `invalid_request` になる。
 1.4 API_Client A の Owner `o1` が作った Project は、同じ API_Client の Owner `o2`、または別の API_Client の Owner `o1` からは、取得・更新・削除・生成のどれでも 404 `not_found` になる。
 1.5 一覧と検索の結果に、別の (API_Client, Owner_ID) の組のデータは現れない。
 
