@@ -97,6 +97,7 @@ def test_retryable_は規則どおり(code: ErrorCode) -> None:
         ErrorCode.CONTENT_CHECK_UNAVAILABLE,
         ErrorCode.TIMEOUT,
         ErrorCode.SERVICE_UNAVAILABLE,
+        ErrorCode.CONCURRENT_UPDATE,
     }
     assert is_retryable(code) is expected
 

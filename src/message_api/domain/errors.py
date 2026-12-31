@@ -53,8 +53,8 @@ HTTP_STATUS_BY_ERROR_CODE = MappingProxyType(
         ErrorCode.SERVICE_UNAVAILABLE: 503,
         # Info・Document の件数が上限に達している。再送しても変わらないので retryable=false。
         ErrorCode.RESOURCE_LIMIT_EXCEEDED: 422,
-        # version の競合が 3 回続いた。再度の読み込みからやり直せば成功しうるが、
-        # 自動の再送は求めない（retryable=false。4xx は retryable にしない規則に合わせる）。
+        # version の競合が 3 回続いた。読み込みからやり直せば成功しうるので retryable=true
+        # （要件 16.2、16.6）。
         ErrorCode.CONCURRENT_UPDATE: 409,
     }
 )
@@ -72,13 +72,15 @@ def is_retryable(code: ErrorCode, *, parent_state: JobStatus | None = None) -> b
     """エラーが retryable かを返す（要件 14.8）。
 
     true になるのは、HTTP ステータスが 429（daily_quota_exceeded を除く）・503・504 のとき、
-    および元の Generation_Job が queued または processing のときの
+    concurrent_update（409）のとき、および元の Generation_Job が queued または processing のときの
     parent_job_not_succeeded だけ。それ以外は false。
     """
     if code is ErrorCode.PARENT_JOB_NOT_SUCCEEDED:
         return parent_state in _PARENT_IN_PROGRESS
     if code is ErrorCode.DAILY_QUOTA_EXCEEDED:
         return False
+    if code is ErrorCode.CONCURRENT_UPDATE:
+        return True
     return http_status_for(code) in (429, 503, 504)
 
 
