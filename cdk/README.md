@@ -3,7 +3,9 @@ AWS CDK（Python）の定義を置くディレクトリ。依存は `requirement
 
 - `app.py`: エントリポイント。環境名はコンテキストで渡す（既定は dev）。
 - `config.py`: dev / stg / prod ごとの設定値。環境差はここだけに置く。
-- `stacks/data_stack.py`: DynamoDB 単一テーブルと KMS キー。後続タスクのスタックは `app.py` に足す。
+- `stacks/data_stack.py`: DynamoDB 単一テーブルと KMS キー。Project、Event、Info、Document、Tag の索引、Job、Candidate を、同じテーブルに置く（キーの設計は `.kiro/specs/message-generator-api/design.md`）。
+- `stacks/compute_stack.py`: Lambda と API Gateway。`OPERATIONS`（メソッドとパスの 38 組。`/health` と `/v1` の 37 経路）から、API Gateway のリソースとメソッドを作る。OpenAPI の `paths` と、`message_api.domain.api_client.ROUTES` と一致することを、テストで確かめている。
+- `scripts/`: 運用のコマンド（`manage_clients.py`、`verify_model_access.py`、`purge_legacy_items.py`）。
 - `tests/`: CDK のアサーションテスト。ルートの pytest は拾わないため、`cd cdk && ../.venv/bin/python -m pytest tests` で実行する。
 
 ## 使い方
@@ -18,6 +20,11 @@ AWS CDK（Python）の定義を置くディレクトリ。依存は `requirement
   - Lambda のエントリーポイント: `message_api.api.handler.lambda_handler`、`message_api.api.authorizer.lambda_handler`、`message_api.workers.deletion_worker.lambda_handler`、`message_api.workers.stale_job_reaper.lambda_handler`
   - aws-lambda-powertools は AWS 公開の Lambda 層（SSM パラメータ `/aws/service/powertools/python/x86_64/python3.12/latest`）を使う。boto3 は Lambda に同梱されている。
 
+## オーソライザーのキャッシュ
+オーソライザーは、リクエストごとの許可を、呼ばれた経路 1 つだけについて判定して返す（部分的な権限の API_Client が、許可した操作を拒否されないようにするため）。キャッシュ（60 秒）のキーは、トークンに加えて `context.httpMethod` と `context.resourcePath` にしている（`compute_stack.py` の `IdentitySource`）。同じトークンでも、経路ごとにオーソライザーが呼ばれるので、呼び出しは増える。
+`context.resourcePath` を `IdentitySource` に使えることは、AWS 上で確かめていない【要確認】。dev に初めてデプロイしたときに確かめる。通らないときは `context.path` に変える。
+## 旧いデータの削除
+2.0.0 の前に作った Job と Candidate は、キーの形が違うので読めない。新しいコードを dev にデプロイする前に、`scripts/purge_legacy_items.py --env dev --dry-run` で件数を見て、`--dry-run` を外して削除する。`dev` だけを受け付ける。手順は [OPERATION.md](../OPERATION.md) の「旧い構造のデータを dev から消す」。
 ## デプロイ前の手順
 提供者向けの通しの手順（クォータ、ブートストラップ、デプロイ、利用者の登録、運用）は、リポジトリ直下の [OPERATION.md](../OPERATION.md) にある。ここには、CDK の構成に関わる補足だけを残す。
 1. **統合タイムアウトのクォータ引き上げ**: API Gateway の統合タイムアウトは既定で 29 秒が上限。このスタックは 60 秒を設定するため、デプロイ前に東京リージョンで引き上げの承認を得る。承認前にデプロイすると、メソッドの作成が失敗する。申請の手順は [OPERATION.md](../OPERATION.md) の「クォータを引き上げる」。
