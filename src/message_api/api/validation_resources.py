@@ -45,6 +45,18 @@ CURSOR_MAX = 4_096
 
 _DIGITS = re.compile(r"[0-9]+")
 
+# Info の key に使える半角の記号。このほかに、文字（漢字、かな、英字など。全角を含む）、数字、
+# ``_``（正規表現の ``\w``）を使える。Powertools のルートのパラメータが一致する文字から ``/`` と
+# ``%`` を除いたもの。API Gateway が復号したパスを渡しても、key がルートに一致するようにする
+# （design「{key} のパスの扱い」）。
+INFO_KEY_SYMBOLS = " -.~()'!*:@,;=+&$<>[]{}|^"
+_INFO_KEY_CHAR = re.compile(r"[\w" + re.escape(INFO_KEY_SYMBOLS) + "]")
+_INFO_KEY_RULE = (
+    "使えるのは、文字（漢字、かな、英字など。全角を含む）、数字、_、半角の空白と半角の記号 "
+    + " ".join(INFO_KEY_SYMBOLS.strip())
+    + " です"
+)
+
 
 @dataclass(frozen=True)
 class ListQuery:
@@ -128,6 +140,11 @@ def validate_owner_id(value: str | None) -> str:
     return value
 
 
+def is_info_key_char(ch: str) -> bool:
+    """1 文字が Info の key に使える文字か。"""
+    return _INFO_KEY_CHAR.fullmatch(ch) is not None
+
+
 def info_key_problem(key: str) -> str | None:
     """Info の key が規則に合わないときの理由を返す（合うなら None）。"""
     length = count_code_points(key)
@@ -141,6 +158,10 @@ def info_key_problem(key: str) -> str | None:
         return "制御文字は使えません"
     if key != key.strip():
         return "前後に空白を置けません"
+    unusable = [ch for ch in dict.fromkeys(key) if not is_info_key_char(ch)]
+    if unusable:
+        shown = "".join(f"「{ch}」" for ch in unusable)
+        return f"使えない文字 {shown} を含みます。{_INFO_KEY_RULE}"
     return None
 
 

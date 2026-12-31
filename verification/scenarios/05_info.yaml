@@ -114,6 +114,17 @@ steps:
       $.errors[*].field: {contains: key}
 - request:
     method: PUT
+    path: /v1/projects/{project_id}/info/会場・アクセス?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
     path: /v1/projects/{project_id}/info/会場
     headers: {Authorization: 'Bearer ${TOKEN}'}
     body: {value: x}

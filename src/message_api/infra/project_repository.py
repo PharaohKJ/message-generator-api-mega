@@ -6,6 +6,9 @@
 - Project と Event の根は ``version`` による楽観ロック（3 回までやり直し）。根と Tag の索引は
   1 つのトランザクションで更新し、索引と根の ``tags`` を一致させる。
 - 削除は根に ``deleted_at`` を立てる論理削除。配下は、根が削除済みなら到達しない。
+- 読み取り（GetItem、Query、BatchGetItem）は、すべて強い整合性（``ConsistentRead=True``）で
+  行う。登録・更新・削除の直後の読み出しにも、その結果が反映される。GSI は強い整合性で
+  読めないので、GSI1 による Candidate の取得（``mark_candidates_hidden``）だけは結果整合。
 - Tag の検索は、最初の Tag の索引を Query し、残りを ``contains`` で AND にして、根を
   BatchGetItem で読み、削除済みを除く。
 - 同時の書き込みとの競合（TransactionConflict）で取り消されたトランザクションは、短く待って
@@ -263,11 +266,12 @@ class DynamoProjectRepository:
         raise ConcurrentUpdateError("同時の書き込みとの競合が続いたため、書き込めませんでした")
 
     def _count(self, scope: Scope, prefix: str) -> int:
-        """接頭辞に合う項目の数を数える。"""
+        """接頭辞に合う項目の数を、強い整合性で数える。"""
         total = 0
         kwargs: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(self._pk(scope)) & Key("SK").begins_with(prefix),
             "Select": "COUNT",
+            "ConsistentRead": True,
         }
         while True:
             response = self._table.query(**kwargs)
@@ -280,11 +284,15 @@ class DynamoProjectRepository:
     def _query_all(
         self, scope: Scope, prefix: str, *, forward: bool = True
     ) -> list[dict[str, Any]]:
-        """接頭辞に合う項目を、最後のページまで集める。"""
+        """接頭辞に合う項目を、強い整合性で最後のページまで集める。
+
+        直前に登録した Info と Document も、一覧と生成の背景資料に入る（要件 8.4）。
+        """
         items: list[dict[str, Any]] = []
         kwargs: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(self._pk(scope)) & Key("SK").begins_with(prefix),
             "ScanIndexForward": forward,
+            "ConsistentRead": True,
         }
         while True:
             response = self._table.query(**kwargs)
@@ -295,7 +303,11 @@ class DynamoProjectRepository:
             kwargs["ExclusiveStartKey"] = last_key
 
     def _batch_get(self, scope: Scope, sks: Sequence[str]) -> dict[str, dict[str, Any]]:
-        """根を BatchGetItem で読み、SK をキーにした辞書で返す（存在しないものは含めない）。"""
+        """根を BatchGetItem で強い整合性で読み、SK をキーにした辞書で返す。
+
+        存在しないものは含めない。直前に削除した Project と Event は、削除済みとして読める
+        （要件 6.5）。
+        """
         found: dict[str, dict[str, Any]] = {}
         unique = list(dict.fromkeys(sks))
         for start in range(0, len(unique), _BATCH_GET_MAX):
@@ -304,7 +316,8 @@ class DynamoProjectRepository:
                     "Keys": [
                         {"PK": self._pk(scope), "SK": sk}
                         for sk in unique[start : start + _BATCH_GET_MAX]
-                    ]
+                    ],
+                    "ConsistentRead": True,
                 }
             }
             while request:
@@ -327,8 +340,9 @@ class DynamoProjectRepository:
         cursor: str | None,
         resolve: Callable[[list[dict[str, Any]]], list[Any]],
     ) -> Page[Any]:
-        """新しい順の Query をページングする。
+        """新しい順の Query を、強い整合性でページングする。
 
+        直前の作成、Tag の変更、削除も、一覧と Tag 検索に反映される（要件 6.4、6.5、7.1）。
         ``resolve`` は、Query で得た項目を、返す対象（削除済みを除く）に変える。順序は保つ。
         ``limit + 1`` 件が揃うか、読み切るか、``_MAX_QUERIES`` 回読むまで続ける。
         カーソルは、最後に返した項目（または読み終えた位置）の SK を署名したもの。
@@ -340,6 +354,7 @@ class DynamoProjectRepository:
             "KeyConditionExpression": key_condition,
             "ScanIndexForward": False,
             "Limit": max(limit + 1, _MIN_READ_SIZE),
+            "ConsistentRead": True,
         }
         if filter_expression is not None:
             kwargs["FilterExpression"] = filter_expression
@@ -1012,12 +1027,16 @@ class DynamoProjectRepository:
         return marked
 
     def _owner_deletion_targets(self, scope: Scope, deleted_at: datetime) -> list[str]:
-        """印のない、``deleted_at`` までに作られた Project の根の SK を集める。"""
+        """印のない、``deleted_at`` までに作られた Project の根の SK を集める。
+
+        受付の直前に作った Project も対象に入るよう、強い整合性で読む（要件 7.4）。
+        """
         targets: list[str] = []
         kwargs: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(self._pk(scope))
             & Key("SK").begins_with(keys.PROJECT_SK_PREFIX),
             "ProjectionExpression": "PK, SK, deleted_at, created_at",
+            "ConsistentRead": True,
         }
         while True:
             response = self._table.query(**kwargs)

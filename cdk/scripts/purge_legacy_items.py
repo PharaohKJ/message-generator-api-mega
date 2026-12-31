@@ -5,7 +5,8 @@
 
 対象は ``SK`` が ``JOB#`` または ``CAND#`` で始まる項目だけ。
 ``PROFILE``、``QUOTA#``、``IDEM`` など、それ以外の項目（API_Client、日次カウンタ、冪等性）は残す。
-新しい構造の項目は ``PD#`` や ``PRJ#`` で始まるので対象にならない。
+新しい構造の項目は、Project の根が ``PROJECT#``、配下（Event、Info、Document、Job、Candidate）が
+``PD#``、Tag の索引が ``TAGP#`` と ``TAGE#`` で始まるので対象にならない。
 
 使い方（AWS の認証情報と、テーブルの読み書き権限がある環境で実行する）:
     python scripts/purge_legacy_items.py --env dev --dry-run   # 件数だけを表示する

@@ -121,7 +121,7 @@ flowchart TD
 
 この方式は、オーソライザーのキャッシュ（60 秒）が経路のテンプレートごとに分かれることを前提にする。CDK の `IdentitySource` を、Authorization ヘッダ、`context.httpMethod`、`context.resourcePath` にする。キャッシュのキーが Authorization ヘッダだけになると、上位の経路の Allow（例 `GET /v1/projects/*`）が配下の経路にも一致し、許可していない操作が通る。そのため API 層も、オーソライザーが context に入れた `allowed_operations` にルートの操作がないときは 403 `forbidden` にする（`route_support.observed`）。`context.resourcePath` を `IdentitySource` に使えることは、dev へのデプロイで確かめる。テストで、部分的な権限の組み合わせについて、許可した操作が通り、許可していない操作が拒否されることを、IAM の一致の規則を模して確かめる。
 
-`{key}` のパスの扱い。API Gateway は、パスの一部をパーセントエンコードのまま渡すことも、復号して渡すこともある。ハンドラは、パスから取り出した key を `urllib.parse.unquote` で 1 回復号する。key は `%` を含められない規則なので、復号済みの値にもう一度かけても結果は変わらない。テストで、エンコードあり・なしの両方の形を、日本語の key で確かめる。
+`{key}` のパスの扱い。API Gateway は、パスの一部をパーセントエンコードのまま渡すことも、復号して渡すこともある。ハンドラは、パスから取り出した key を `urllib.parse.unquote` で 1 回復号する。key は `%` を含められない規則なので、復号済みの値にもう一度かけても結果は変わらない。Powertools のルートのパラメータは、`\w`（漢字、かな、英数字、`_` など）と一部の ASCII 記号（`-._~()'!*:@,;=+&$%<> []{}|^`）にしか一致しない。そこで、key に使える文字を、この集合から `/` と `%` を除いたものに限る（`validation_resources.info_key_problem`）。復号したパスで、key に使えない文字（`・`、`（`、全角の空白など）が届くとルートに一致しないので、リゾルバーは振り分けの前に、Info のパスの key の部分のうち、`%` と key に使える文字以外をパーセントエンコードし直す（`route_support.encode_info_key_path`）。こうして、どちらの形で届いても、未知のパスの 404 ではなく、key の検証の 400 `invalid_request` になる。テストで、エンコードあり・なしの両方の形を、日本語の key と、使えない文字を含む key で確かめる。API Gateway が実際にどちらの形で渡すかは、dev へのデプロイで確かめる。
 
 ### 主な入出力
 
@@ -217,7 +217,7 @@ flowchart TD
 
 - Tag は `#` を含められない。索引の SK の区切りと衝突させないため。
 - ID は ULID の文字（英数字）と接頭辞の `_` だけ。`#` を含まない。
-- Info の key は SK の末尾に置くので、`#` を含んでよい。ただし `/`、`%`、制御文字は禁止（パスで使うため）。
+- Info の key は SK の末尾に置く。使える文字は、パスでルートに一致する文字に限る（「`{key}` のパスの扱い」）。`#`、`/`、`%`、制御文字は使えない。
 
 SK の接頭辞の使い分け（`PROJECT#`、`PD#<pid>#EV#`、`PD#<pid>#EVD#` は、互いに前方一致しない）。
 
@@ -244,7 +244,7 @@ SK の接頭辞の使い分け（`PROJECT#`、`PD#<pid>#EV#`、`PD#<pid>#EVD#` �
 
 ### 操作ごとの DynamoDB の処理
 
-`alive(root)` は、`attribute_exists(PK) AND attribute_not_exists(deleted_at)`。根の読み取りは、すべて強い整合性（`ConsistentRead=True`）で行う。
+`alive(root)` は、`attribute_exists(PK) AND attribute_not_exists(deleted_at)`。ベーステーブルの読み取り（GetItem、Query、BatchGetItem）は、根も配下の項目もすべて強い整合性（`ConsistentRead=True`）で行う。登録・更新・削除の直後の一覧、Tag 検索、生成の背景資料、Owner の削除の対象集めにも、その結果が反映される（要件 6.4、6.5、7.1、7.4、8.4）。読み取りの容量は結果整合の 2 倍になるが、Info は対象ごとに 100 件、Document は 20 件が上限なので小さい。GSI は強い整合性で読めないので、GSI1 と GSI2 の読み取りだけは結果整合（「実装上の注意（エッジケース）」の「GSI の整合性」）。
 
 | 操作 | 処理 |
 |---|---|
@@ -273,7 +273,7 @@ Project の Tag 検索（`GET /v1/projects?tag=a&tag=b`）の手順。
 
 1. `tag` を正規化し、重複を除いて昇順に並べる。0 個なら、通常の一覧。6 個以上なら 400。
 2. 最初の Tag `t1` で Query: `SK begins_with "TAGP#<t1>#"`、新しい順（SK の末尾が `<pid>`で、ULID の順）。残りの Tag ごとに `FilterExpression` に `contains(tags, :t2) AND contains(tags, :t3) ...` を付ける。
-3. ヒットした索引の `project_id` で、根を `BatchGetItem`（100 件まで。強い整合性は不要）し、`deleted_at` のあるものと、存在しないものを除く。
+3. ヒットした索引の `project_id` で、根を `BatchGetItem`（100 件まで。強い整合性）で読み、`deleted_at` のあるものと、存在しないものを除く。直前に削除した Project も、削除済みとして除かれる（要件 6.5）。
 4. 索引は、Tag の変更と同じトランザクションで更新するので、根の `tags` と一致する。削除済み Project の索引は、削除ワーカーが消すまで残るが、手順 3 で除かれる。
 5. `limit` 件に達するまで、または Query が尽きるまで、続けて読む（最大 5 回）。カーソルは、最後に返した索引の `LastEvaluatedKey` に署名したもの。
 
@@ -498,7 +498,7 @@ def find_consistency_warnings(
 | `name` | Project と Event の作成で必須 | 文字列、1〜200 文字。前後の空白は除く。空白だけは不可 | 400 |
 | `tags` | 任意 | 文字列の配列、20 個まで。正規化後に重複を除く | 400 |
 | `info`（作成時） | 任意 | オブジェクト、50 件まで。key と value は Info の規則 | 400 |
-| Info の key | 必須（パス） | 1〜100 文字、`/`、`%`、制御文字なし、前後に空白なし | 400 |
+| Info の key | 必須（パス） | 1〜100 文字。文字（`\w`）、半角の空白、半角の記号 `-.~()'!*:@,;=+&$<>[]{}\|^` だけ。前後に空白なし | 400 |
 | Info の `value` | 必須 | 文字列、1〜2,000 文字 | 400 |
 | `starts_at`、`ends_at` | 任意 | タイムゾーンつきの ISO 8601。`ends_at >= starts_at` | 400 |
 | Document の `title`、`body` | 作成で必須 | 1〜200 文字、1〜10,000 文字 | 400 |

@@ -25,6 +25,7 @@ from message_api.api.validation import (
     RegenerationRequest,
     ValidationContext,
 )
+from message_api.api.validation_resources import INFO_KEY_SYMBOLS
 from message_api.app.ports import ConcurrentUpdateError, StorageUnavailableError
 from message_api.domain.api_client import ALL_OPERATIONS, ROUTES
 from message_api.domain.enums import ErrorCode, GenerationMode
@@ -674,6 +675,57 @@ def test_info_の_key_の不正は_400(app: Any, dispatcher: FakeDispatcher) -> 
             "invalid_request",
             "key",
         )
+    assert dispatcher.calls == []
+
+
+@pytest.mark.parametrize("base", [PROJECT, EVENT])
+@pytest.mark.parametrize(
+    ("method", "body"), [("GET", None), ("PUT", {"value": "v"}), ("DELETE", None)]
+)
+@pytest.mark.parametrize(
+    "path_key",
+    [
+        "会場・アクセス",
+        "参加費（税込）",
+        "日時、場所",
+        "10〜12時",
+        "全角\u3000空白",
+        "%E4%BC%9A%E5%A0%B4%E3%83%BB%E3%82%A2%E3%82%AF%E3%82%BB%E3%82%B9",
+    ],
+)
+def test_info_の_key_に使えない文字はパスが復号済みでも_400(
+    app: Any,
+    dispatcher: FakeDispatcher,
+    base: str,
+    method: str,
+    body: Any,
+    path_key: str,
+) -> None:
+    """API Gateway が復号したパスを渡しても、ルートの 404 ではなく key の検証の 400 になる。"""
+    event = make_event(method, base + "/info/" + path_key, body=body, query=OWNER)
+    status, payload, _ = call(app, event)
+    assert (status, payload["error_code"], payload["errors"][0]["field"]) == (
+        400,
+        "invalid_request",
+        "key",
+    )
+    assert "使えない文字" in payload["errors"][0]["reason"]
+    assert dispatcher.calls == []
+
+
+def test_info_の_key_に使える記号は復号済みのパスでもルートに一致する(
+    app: Any, dispatcher: FakeDispatcher
+) -> None:
+    key = "会場_ＡＢ１ー" + INFO_KEY_SYMBOLS + "a"
+    for base in (PROJECT, EVENT):
+        status, _, _ = call(app, make_event("GET", base + "/info/" + key, query=OWNER))
+        assert status == 200
+        assert dispatcher.calls[-1][1][-1] == key
+
+
+def test_info_以外のパスは書き換えない(app: Any, dispatcher: FakeDispatcher) -> None:
+    status, body, _ = call(app, make_event("GET", "/v1/projects/a・b", query=OWNER))
+    assert (status, body["message"]) == (404, "指定されたパスは存在しません")
     assert dispatcher.calls == []
 
 

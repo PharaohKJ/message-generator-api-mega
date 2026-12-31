@@ -15,16 +15,18 @@ import base64
 import binascii
 import functools
 import json
+import re
 from collections.abc import Callable, Mapping
 from contextvars import ContextVar
 from typing import Any, TypeVar
-from urllib.parse import unquote
+from urllib.parse import quote, unquote
 
 from aws_lambda_powertools.event_handler import APIGatewayRestResolver, Response, content_types
 
 from message_api.api.dispatcher import ApiResponse, CallerContext, NotConnectedError
 from message_api.api.validation import ID_FIELD_MAX, IDEMPOTENCY_KEY_MAX
 from message_api.api.validation_resources import (
+    is_info_key_char,
     is_valid_path_id,
     validate_info_key,
     validate_owner_id,
@@ -39,6 +41,8 @@ from message_api.observability import RequestObservation, request_observability
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 # リクエスト本文の上限（要件 14.7）
 MAX_BODY_BYTES = 262_144
+# Info の key を指定するパス（Project と Event）。key の部分を取り出す
+_INFO_KEY_PATH = re.compile(r"^(?P<head>/v1/projects/[^/]+/(?:events/[^/]+/)?info/)(?P<key>[^/]+)$")
 
 # 観測結果。``respond`` と本文の読み取りが Job_ID と Correlation_ID を記録する。
 _CURRENT_OBSERVATION: ContextVar[RequestObservation | None] = ContextVar(
@@ -277,6 +281,28 @@ def read_info_key(raw: str) -> str:
     結果は変わらない。
     """
     return validate_info_key(unquote(raw))
+
+
+def encode_info_key_path(event: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Info のパスの key のうち、key に使えない文字をパーセントエンコードしたイベントを返す。
+
+    Powertools のルートのパラメータは、``\\w`` と一部の ASCII 記号にしか一致しない。API Gateway が
+    復号したパスを渡すと、「・」「（」や全角の空白などを含む key はルートに一致せず、未知のパスの
+    404 になる。そうした文字をエンコードし直してルートに一致させ、``read_info_key`` の検証で
+    400 ``invalid_request`` にする。``%`` と key に使える文字はそのままにするので、エンコード
+    したままのパスは変わらない。Info のパスでなければ、イベントをそのまま返す。
+    """
+    path = event.get("path")
+    if not isinstance(path, str):
+        return event
+    match = _INFO_KEY_PATH.match(path)
+    if match is None:
+        return event
+    key = match["key"]
+    encoded = "".join(ch if ch == "%" or is_info_key_char(ch) else quote(ch, safe="") for ch in key)
+    if encoded == key:
+        return event
+    return {**event, "path": match["head"] + encoded}
 
 
 def observed(app: APIGatewayRestResolver, operation: str) -> Callable[[_F], _F]:

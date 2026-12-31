@@ -4,6 +4,9 @@
 - ルートは ``routes/*.py`` に分け、``create_app`` が各モジュールの ``register`` を呼んで登録する。
 - 例外ハンドラ（``ApiError``、未接続、予期しない例外、未知のパス）を登録し、共通のエラー形式で
   応答する。
+- Info のパスの key に、ルートに一致しない文字（key に使えない文字）があれば、振り分けの前に
+  エンコードし直して、未知のパスの 404 ではなく key の検証の 400 にする
+  （``route_support.encode_info_key_path``）。
 - ユースケース層は ``Dispatcher`` を介して呼ぶ。認証と権限の判定は API Gateway とオーソライザーの
   担当で、ここでは ``requestContext.authorizer`` の context を読むだけにする
   （``route_support.py``）。
@@ -12,12 +15,15 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
+from typing import Any
 
 from aws_lambda_powertools.event_handler import APIGatewayRestResolver, Response
 
 from message_api.api.dispatcher import Dispatcher, NotConnectedError
 from message_api.api.route_support import (
     MAX_BODY_BYTES,
+    encode_info_key_path,
     error_response_body,
     error_to_response,
     json_response,
@@ -38,13 +44,20 @@ __all__ = [
 ]
 
 
+class _Resolver(APIGatewayRestResolver):
+    """Info のパスの key を、ルートに一致する形に直してから振り分けるリゾルバー。"""
+
+    def resolve(self, event: Mapping[str, Any], context: Any) -> dict[str, Any]:
+        return super().resolve(encode_info_key_path(event), context)
+
+
 def create_app(dispatcher: Dispatcher) -> APIGatewayRestResolver:
     """全操作のルートを持つ APIGatewayRestResolver を作る。
 
     Args:
         dispatcher: ユースケース層への呼び出し口。依存性の注入で受け取る。
     """
-    app = APIGatewayRestResolver()
+    app = _Resolver()
 
     @app.exception_handler(ApiError)
     def _handle_api_error(exc: ApiError) -> Response:

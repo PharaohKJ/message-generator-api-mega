@@ -1449,8 +1449,12 @@ components:
       in: path
       required: true
       description: |
-        Info の key。URL エンコードして渡す（日本語も可）。1〜100 文字。`/` と `%` と制御文字は使えず、
-        前後に空白を置けない。
+        Info の key。URL エンコードして渡す（日本語も可）。1〜100 文字で、前後に空白を置けない。
+        使える文字は、文字（漢字、かな、英字など。全角を含む）、数字、`_`、半角の空白と、半角の記号
+        `- . ~ ( ) ' ! * : @ , ; = + & $ < > [ ] { } | ^` だけ。全角の記号（`・`、`（`、`）`、`、`、
+        `〜`、`！` など）、全角の空白、`/`、`%`、`#`、`?`、制御文字などは使えない。使えない文字を
+        含む key は、パスが復号されて届いても、404 ではなく 400 invalid_request（`errors` の
+        `field` は `key`）になる。
       schema:
         type: string
         minLength: 1
@@ -1804,7 +1808,10 @@ components:
         maxLength: 50
     InfoMap:
       type: object
-      description: 作成と同時に登録する Info（key と value のオブジェクト）。50 件まで。key は 1〜100 文字、value は 1〜2,000 文字。
+      description: |
+        作成と同時に登録する Info（key と value のオブジェクト）。50 件まで。key は 1〜100 文字で、
+        使える文字はパラメータ InfoKey と同じ（使えない文字を含むと 400 invalid_request、`errors` の
+        `field` は `info.<key>`）。value は 1〜2,000 文字。
       maxProperties: 50
       additionalProperties:
         type: string

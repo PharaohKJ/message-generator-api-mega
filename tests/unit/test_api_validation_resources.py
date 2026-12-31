@@ -8,6 +8,8 @@ from typing import Any
 import pytest
 
 from message_api.api.validation_resources import (
+    INFO_KEY_SYMBOLS,
+    info_key_problem,
     validate_document_create,
     validate_document_update,
     validate_event_create,
@@ -49,7 +51,21 @@ def test_owner_id_の不正な値は_400(value: str | None) -> None:
 # ---- Info の key ----
 
 
-@pytest.mark.parametrize("key", ["会場", "a", "x" * 100, "参加 費", "a.b-c_d"])
+@pytest.mark.parametrize(
+    "key",
+    [
+        "会場",
+        "a",
+        "x" * 100,
+        "参加 費",
+        "a.b-c_d",
+        "参加費(税込)",
+        "ハッシュタグ",
+        "ＡＢＣ１２３",
+        "々ー",
+        "a" + INFO_KEY_SYMBOLS + "z",
+    ],
+)
 def test_info_key_の正常な値(key: str) -> None:
     assert validate_info_key(key) == key
 
@@ -57,6 +73,30 @@ def test_info_key_の正常な値(key: str) -> None:
 @pytest.mark.parametrize("key", ["", "x" * 101, "a/b", "a%b", "a\tb", " a", "a ", "\u0085a"])
 def test_info_key_の不正な値は_400(key: str) -> None:
     assert fields(invalid(validate_info_key, key)) == {"key"}
+
+
+@pytest.mark.parametrize(
+    ("key", "char"),
+    [
+        ("会場・アクセス", "・"),
+        ("参加費（税込）", "（"),
+        ("日時、場所", "、"),
+        ("10〜12時", "〜"),
+        ("注意！", "！"),
+        ("全角\u3000空白", "\u3000"),
+        ("a#b", "#"),
+        ("a?b", "?"),
+        ('a"b', '"'),
+        ("a\\b", "\\"),
+        ("a`b", "`"),
+    ],
+)
+def test_info_key_に使えない文字は_400_で理由に文字を示す(key: str, char: str) -> None:
+    error = invalid(validate_info_key, key)
+    (item,) = error.error.errors
+    assert item.field == "key"
+    assert f"「{char}」" in item.reason
+    assert info_key_problem(key) == item.reason
 
 
 # ---- 一覧のクエリ ----
@@ -140,6 +180,8 @@ def test_info_の件数と値の検証() -> None:
     assert fields(invalid(validate_project_create, {"name": "p", "info": info})) == {"info"}
     error = invalid(validate_project_create, {"name": "p", "info": {"a/b": "v", "k": "", "j": 1}})
     assert fields(error) == {"info.a/b", "info.k", "info.j"}
+    error = invalid(validate_event_create, {"name": "e", "info": {"会場・アクセス": "v"}})
+    assert fields(error) == {"info.会場・アクセス"}
 
 
 def test_project_更新は渡した項目だけを持つ() -> None:

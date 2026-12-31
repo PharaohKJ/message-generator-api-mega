@@ -130,6 +130,19 @@ steps:
     json: {$.error_code: invalid_request, $.retryable: false}
 - request:
     method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: x
+      info: {参加費（税込）: v}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: info.参加費（税込）}
+- request:
+    method: POST
     path: /v1/projects
     headers: {Authorization: 'Bearer ${TOKEN}'}
     body: {name: x}
