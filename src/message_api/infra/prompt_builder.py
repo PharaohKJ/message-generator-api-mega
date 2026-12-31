@@ -137,7 +137,9 @@ def build_system_prompt(prompt: Prompt) -> str:
     profile = prompt.platform_profile
     style = prompt.style_parameters
     language = style.output_language
-    today = "" if prompt.today is None else format_date_with_weekday(prompt.today, language)
+    today = (
+        "" if prompt.today is None else format_date_with_weekday(prompt.today, language=language)
+    )
     lines = [
         "あなたは SNS やお知らせ向けの短い文章を書く、日本語の編集者です。",
         "次の制約を必ず守ってください。",

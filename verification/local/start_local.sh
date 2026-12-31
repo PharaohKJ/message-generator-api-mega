@@ -13,7 +13,7 @@
 #   PYTHON          moto 用の venv を作る Python（既定 python3）
 #   MOTO_PORT       moto サーバのポート（既定 5555（macOS は 5000 を AirPlay が使う））
 #   API_PORT        API のポート（既定 3000）
-#   TOKEN / TOKEN_NO_PERMISSION / TOKEN_OTHER   登録するトークン（既定はローカル専用のダミー）
+#   TOKEN / TOKEN_OTHER   登録するトークン（既定はローカル専用のダミー）
 #   SAM_DOCKER_HOST_ADDR  Lambda のコンテナから見たホスト名（既定 host.docker.internal）
 set -euo pipefail
 
@@ -28,7 +28,6 @@ USE_SAM=1
 [[ "${1:-}" == "--no-sam" ]] && USE_SAM=0
 
 export TOKEN="${TOKEN:-local-token-main}"
-export TOKEN_NO_PERMISSION="${TOKEN_NO_PERMISSION:-local-token-noperm}"
 export TOKEN_OTHER="${TOKEN_OTHER:-local-token-other}"
 
 # 実環境の認証情報を使わせない
@@ -103,7 +102,7 @@ cat <<EOF
 別の端末で次を実行する:
   export MESSAGE_API_BASE_URL=http://127.0.0.1:$API_PORT
   export MESSAGE_API_TOKEN=$TOKEN
-  export TOKEN=$TOKEN TOKEN_NO_PERMISSION=$TOKEN_NO_PERMISSION TOKEN_OTHER=$TOKEN_OTHER
+  export TOKEN=$TOKEN TOKEN_OTHER=$TOKEN_OTHER
   ruby verification/run_scenarios.rb${SKIP_GATEWAY_OPT}
 EOF
 if [[ "$USE_SAM" == 1 ]]; then

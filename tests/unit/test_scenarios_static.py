@@ -37,7 +37,7 @@ OPERATORS = {
     "lte",
 }
 JSON_TYPES = {"string", "integer", "number", "boolean", "array", "object", "null"}
-ENV_NAMES = {"TOKEN", "TOKEN_NO_PERMISSION", "TOKEN_OTHER", "RANDOM_ID"}
+ENV_NAMES = {"TOKEN", "TOKEN_OTHER", "RANDOM_ID"}
 SCENARIO_KEYS = {"name", "description", "operation", "category", "requirements", "steps"}
 OPTIONAL_SCENARIO_KEYS = {"real_model"}
 STEP_KEYS = {"request", "expect", "capture", "reuse_idempotency_key", "gateway"}
@@ -335,30 +335,47 @@ def test_authorization_header_uses_known_tokens(file: str, doc: dict[str, Any]) 
         if auth is None:
             continue
         assert re.fullmatch(
-            r"Bearer (\$\{(TOKEN|TOKEN_NO_PERMISSION|TOKEN_OTHER)\}|invalid-token-\$\{RANDOM_ID\})",
+            r"Bearer (\$\{(TOKEN|TOKEN_OTHER)\}|invalid-token-\$\{RANDOM_ID\})",
             auth,
         ), f"Authorization の書き方が正しくありません: {auth}"
 
 
+# Owner と API_Client ごとのデータを持たない操作（一覧は設定の内容）
+NO_CLIENT_DATA_OPERATIONS = {"listPlatforms", "listStylePresets"}
+
+
 @pytest.mark.parametrize(("file", "doc"), SCENARIOS, ids=SCENARIO_IDS)
 def test_auth_failure_scenarios_check_auth_errors(file: str, doc: dict[str, Any]) -> None:
+    """auth_failure は 401 と、データを持つ操作では別の API_Client から届かないことを確かめる。
+
+    操作ごとの許可はない（要件 1.2）。認可の失敗は、別の API_Client（``TOKEN_OTHER``）が、
+    ``TOKEN`` の API_Client のデータを読めない・書けない・消せないこととして確かめる。
+    """
     if doc["category"] != "auth_failure":
         return
-    statuses = {step["expect"]["status"] for step in doc["steps"]}
     if doc["steps"][0]["request"]["path"] == "/health":
         return
-    assert {401, 403} <= statuses, "認証失敗の区分は 401 と 403 の両方を確かめる"
+    statuses = {step["expect"]["status"] for step in doc["steps"]}
+    assert 401 in statuses, "認証失敗の区分は 401 を確かめる"
+    if doc["operation"] in NO_CLIENT_DATA_OPERATIONS:
+        return
+    others = [
+        step
+        for step in doc["steps"]
+        if (step["request"].get("headers") or {}).get("Authorization") == "Bearer ${TOKEN_OTHER}"
+        and _match_operation(step["request"]["method"], step["request"]["path"])[0]
+        == doc["operation"]
+    ]
+    assert others, "別の API_Client（TOKEN_OTHER）からその操作を呼ぶステップがない"
 
 
 @pytest.mark.parametrize(("file", "doc"), SCENARIOS, ids=SCENARIO_IDS)
-def test_gateway_mark_is_on_every_401_403_step_of_auth_failure(
-    file: str, doc: dict[str, Any]
-) -> None:
-    """gateway: true は、認証失敗の区分で 401・403 を期待するステップだけに付く。"""
+def test_gateway_mark_is_on_every_401_step_of_auth_failure(file: str, doc: dict[str, Any]) -> None:
+    """gateway: true は、認証失敗の区分で 401 を期待するステップだけに付く。"""
     for step in doc["steps"]:
         marked = step.get("gateway", False)
         assert isinstance(marked, bool)
-        expected = doc["category"] == "auth_failure" and step["expect"]["status"] in (401, 403)
+        expected = doc["category"] == "auth_failure" and step["expect"]["status"] == 401
         assert marked == expected, f"gateway の印が合いません: {step['request']['path']}"
 
 

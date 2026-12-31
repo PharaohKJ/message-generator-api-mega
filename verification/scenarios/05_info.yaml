@@ -114,6 +114,39 @@ steps:
       $.errors[*].field: {contains: key}
 - request:
     method: PUT
+    path: /v1/projects/{project_id}/info/a.b?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/参加費(税込)?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/a%2Bb?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
     path: /v1/projects/{project_id}/info/会場・アクセス?owner_id=owner-${RANDOM_ID}
     headers: {Authorization: 'Bearer ${TOKEN}'}
     body: {value: x}
@@ -221,15 +254,15 @@ steps:
     json: {$.key: 会場}
 - request:
     method: PUT
-    path: /v1/projects/{project_id}/info/%E5%8F%82%E5%8A%A0%20%E8%B2%BB?owner_id=owner-${RANDOM_ID}
+    path: /v1/projects/{project_id}/info/%E5%8F%82%E5%8A%A0_%E8%B2%BB?owner_id=owner-${RANDOM_ID}
     headers: {Authorization: 'Bearer ${TOKEN}'}
     body: {value: 無料}
   expect:
     status: 201
-    json: {$.key: 参加 費}
+    json: {$.key: 参加_費}
 - request:
     method: GET
-    path: /v1/projects/{project_id}/info/参加%20費?owner_id=owner-${RANDOM_ID}
+    path: /v1/projects/{project_id}/info/参加_費?owner_id=owner-${RANDOM_ID}
     headers: {Authorization: 'Bearer ${TOKEN}'}
   expect:
     status: 200
@@ -639,6 +672,39 @@ steps:
       $.errors[*].field: {contains: key}
 - request:
     method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/a.b?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/参加費(税込)?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/a%2Bb?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
     path: /v1/projects/{project_id}/events/{event_id}/info/会場
     headers: {Authorization: 'Bearer ${TOKEN}'}
     body: {value: x}
@@ -756,15 +822,15 @@ steps:
     json: {$.key: 会場}
 - request:
     method: PUT
-    path: /v1/projects/{project_id}/events/{event_id}/info/%E5%8F%82%E5%8A%A0%20%E8%B2%BB?owner_id=owner-${RANDOM_ID}
+    path: /v1/projects/{project_id}/events/{event_id}/info/%E5%8F%82%E5%8A%A0_%E8%B2%BB?owner_id=owner-${RANDOM_ID}
     headers: {Authorization: 'Bearer ${TOKEN}'}
     body: {value: 無料}
   expect:
     status: 201
-    json: {$.key: 参加 費}
+    json: {$.key: 参加_費}
 - request:
     method: GET
-    path: /v1/projects/{project_id}/events/{event_id}/info/参加%20費?owner_id=owner-${RANDOM_ID}
+    path: /v1/projects/{project_id}/events/{event_id}/info/参加_費?owner_id=owner-${RANDOM_ID}
     headers: {Authorization: 'Bearer ${TOKEN}'}
   expect:
     status: 200

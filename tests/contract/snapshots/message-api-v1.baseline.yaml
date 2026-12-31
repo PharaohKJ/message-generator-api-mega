@@ -12,6 +12,9 @@ info:
       既存の入出力を壊す変更をしてメジャーバージョンを上げるときに、旧版と併存させるなら `/v2` を使う。
     - 以後、インタフェースを変えるときは `info.version` を同じ変更の中で更新する。
       項目や値の選択肢の追加は minor、既存の入出力を壊す変更は major を上げる。
+    - 認証できた API_Client は、すべての操作を呼べる（操作ごとの許可はない）。データは API_Client と
+      `owner_id` の組で分ける。別の API_Client が作ったデータは、同じ `owner_id` を指定しても読めず、
+      書き換えられず、削除できない（存在しないものと同じ 404 になり、一覧と検索にも現れない）。
     - すべての `/v1` の操作で、クエリパラメータ `owner_id`（1〜128 文字）が必須。ただし
       `DELETE /v1/owners/{owner_id}` はパスで受け、`GET /v1/platforms` と `GET /v1/style-presets` は不要。
     - 入力の文字数の上限と下限は、Unicode コードポイントの数で判定する。
@@ -74,7 +77,7 @@ paths:
       operationId: listPlatforms
       tags: [catalog]
       summary: Platform の一覧の取得
-      description: 必要な権限は platforms:read。
+      description: 投稿先（Platform）と、その文字数とハッシュタグ数の上限の一覧。設定の内容で、`owner_id` は不要。
       responses:
         "200":
           description: 提供しているすべての Platform。
@@ -98,7 +101,7 @@ paths:
       operationId: listStylePresets
       tags: [catalog]
       summary: Style_Preset の一覧の取得
-      description: 必要な権限は style_presets:read。
+      description: Style_Preset の一覧。設定の内容で、`owner_id` は不要。
       responses:
         "200":
           description: 提供しているすべての Style_Preset。
@@ -123,7 +126,7 @@ paths:
       tags: [projects]
       summary: Project の作成
       description: |
-        Project を作る。`tags` と、最初の `info`（key: value のオブジェクト）も同時に登録できる。必要な権限は projects:write。
+        Project を作る。`tags` と、最初の `info`（key: value のオブジェクト）も同時に登録できる。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
       requestBody:
@@ -164,7 +167,7 @@ paths:
       tags: [projects]
       summary: Project の一覧・Tag 検索
       description: |
-        Owner の Project を新しい順に返す。`tag` を指定すると、すべての Tag を持つ Project だけに絞る（AND）。必要な権限は projects:read。
+        Owner の Project を新しい順に返す。`tag` を指定すると、すべての Tag を持つ Project だけに絞る（AND）。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/TagQuery"
@@ -197,7 +200,7 @@ paths:
       tags: [projects]
       summary: Project の取得
       description: |
-        必要な権限は projects:read。
+        Project を返す。削除済みの Project と、別の Owner または別の API_Client の Project は 404。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -227,7 +230,7 @@ paths:
       tags: [projects]
       summary: Project の更新
       description: |
-        部分更新。渡さない項目は変えない。`tags` を渡すと置き換える。必要な権限は projects:write。
+        部分更新。渡さない項目は変えない。`tags` を渡すと置き換える。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -269,7 +272,7 @@ paths:
       tags: [projects]
       summary: Project の削除
       description: |
-        Project を削除の対象にする。配下の Event、Info、Document、Tag は取得できなくなり、物理削除は後で行う。必要な権限は projects:write。
+        Project を削除の対象にする。配下の Event、Info、Document、Tag は取得できなくなり、物理削除は後で行う。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -298,7 +301,7 @@ paths:
       tags: [events]
       summary: Event の Tag 検索（Owner 全体）
       description: |
-        Owner のすべての Project をまたいで、`tag` をすべて持つ Event を探す（AND、1 個以上必須）。必要な権限は events:read。
+        Owner のすべての Project をまたいで、`tag` をすべて持つ Event を探す（AND、1 個以上必須）。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/TagQuery"
@@ -331,7 +334,7 @@ paths:
       tags: [events]
       summary: Event の作成
       description: |
-        Project の配下に Event を作る。`ends_at` は `starts_at` 以降でなければならない。必要な権限は events:write。
+        Project の配下に Event を作る。`ends_at` は `starts_at` 以降でなければならない。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -373,7 +376,7 @@ paths:
       tags: [events]
       summary: Event の一覧・Tag 検索
       description: |
-        Project の Event を新しい順に返す。`tag` で絞り込める（AND）。必要な権限は events:read。
+        Project の Event を新しい順に返す。`tag` で絞り込める（AND）。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -407,7 +410,7 @@ paths:
       tags: [events]
       summary: Event の取得
       description: |
-        必要な権限は events:read。
+        Event を返す。`project_id` が Event の Project と一致しないときと、削除済みの Event は 404。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -438,7 +441,7 @@ paths:
       tags: [events]
       summary: Event の更新
       description: |
-        部分更新。`null` を渡せるのは `starts_at` と `ends_at` だけ（日時を消す）。変更後の組み合わせで `ends_at` が `starts_at` より前なら 400。必要な権限は events:write。
+        部分更新。`null` を渡せるのは `starts_at` と `ends_at` だけ（日時を消す）。変更後の組み合わせで `ends_at` が `starts_at` より前なら 400。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -481,7 +484,7 @@ paths:
       tags: [events]
       summary: Event の削除
       description: |
-        Event と、その Info、Document、Tag を削除の対象にする。生成の履歴は残る。必要な権限は events:write。
+        Event と、その Info、Document、Tag を削除の対象にする。生成の履歴は残る。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -511,7 +514,7 @@ paths:
       tags: [info]
       summary: Project の Info の一覧
       description: |
-        Project の Info を key の昇順で返す。必要な権限は info:read。
+        Project の Info を key の昇順で返す。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -542,7 +545,7 @@ paths:
       tags: [info]
       summary: Project の Info の取得
       description: |
-        `key` は URL エンコードして渡す。必要な権限は info:read。
+        `key` は URL エンコードして渡す。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -573,7 +576,7 @@ paths:
       tags: [info]
       summary: Project の Info の登録
       description: |
-        同じ `key` があれば上書きする（新規は 201、上書きは 200）。件数の上限を超えると 422 resource_limit_exceeded。必要な権限は info:write。
+        同じ `key` があれば上書きする（新規は 201、上書きは 200）。件数の上限を超えると 422 resource_limit_exceeded。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -622,7 +625,7 @@ paths:
       tags: [info]
       summary: Project の Info の削除
       description: |
-        必要な権限は info:write。
+        Info を削除する（その場で物理削除）。存在しなければ 404。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -652,7 +655,7 @@ paths:
       tags: [info]
       summary: Event の Info の一覧
       description: |
-        Event の Info を key の昇順で返す。必要な権限は info:read。
+        Event の Info を key の昇順で返す。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -684,7 +687,7 @@ paths:
       tags: [info]
       summary: Event の Info の取得
       description: |
-        `key` は URL エンコードして渡す。必要な権限は info:read。
+        `key` は URL エンコードして渡す。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -716,7 +719,7 @@ paths:
       tags: [info]
       summary: Event の Info の登録
       description: |
-        同じ `key` があれば上書きする（新規は 201、上書きは 200）。件数の上限を超えると 422 resource_limit_exceeded。必要な権限は info:write。
+        同じ `key` があれば上書きする（新規は 201、上書きは 200）。件数の上限を超えると 422 resource_limit_exceeded。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -766,7 +769,7 @@ paths:
       tags: [info]
       summary: Event の Info の削除
       description: |
-        必要な権限は info:write。
+        Info を削除する（その場で物理削除）。存在しなければ 404。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -797,7 +800,7 @@ paths:
       tags: [documents]
       summary: Project の Document の作成
       description: |
-        説明文などの文章を登録する。1 件 10,000 文字まで、20 件まで。必要な権限は documents:write。
+        説明文などの文章を登録する。1 件 10,000 文字まで、20 件まで。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -839,7 +842,7 @@ paths:
       tags: [documents]
       summary: Project の Document の一覧
       description: |
-        古い順に返す。各件は本文の代わりに `body_length` を持つ。必要な権限は documents:read。
+        古い順に返す。各件は本文の代わりに `body_length` を持つ。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -870,7 +873,7 @@ paths:
       tags: [documents]
       summary: Project の Document の取得
       description: |
-        必要な権限は documents:read。
+        Document を `body` つきで返す。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -901,7 +904,7 @@ paths:
       tags: [documents]
       summary: Project の Document の更新
       description: |
-        部分更新。必要な権限は documents:write。
+        部分更新。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -944,7 +947,7 @@ paths:
       tags: [documents]
       summary: Project の Document の削除
       description: |
-        必要な権限は documents:write。
+        Document を削除する（その場で物理削除）。存在しなければ 404。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -972,7 +975,7 @@ paths:
       tags: [documents]
       summary: Event の Document の作成
       description: |
-        説明文などの文章を登録する。1 件 10,000 文字まで、20 件まで。必要な権限は documents:write。
+        説明文などの文章を登録する。1 件 10,000 文字まで、20 件まで。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -1015,7 +1018,7 @@ paths:
       tags: [documents]
       summary: Event の Document の一覧
       description: |
-        古い順に返す。各件は本文の代わりに `body_length` を持つ。必要な権限は documents:read。
+        古い順に返す。各件は本文の代わりに `body_length` を持つ。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -1047,7 +1050,7 @@ paths:
       tags: [documents]
       summary: Event の Document の取得
       description: |
-        必要な権限は documents:read。
+        Document を `body` つきで返す。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -1079,7 +1082,7 @@ paths:
       tags: [documents]
       summary: Event の Document の更新
       description: |
-        部分更新。必要な権限は documents:write。
+        部分更新。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -1123,7 +1126,7 @@ paths:
       tags: [documents]
       summary: Event の Document の削除
       description: |
-        必要な権限は documents:write。
+        Document を削除する（その場で物理削除）。存在しなければ 404。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -1152,7 +1155,7 @@ paths:
       tags: [generation-jobs]
       summary: 生成・校正の依頼
       description: |
-        Project の情報（Info、Document）と、呼び出し側の `instruction` をもとに投稿文を作る。必要な権限は jobs:create。
+        Project の情報（Info、Document）と、呼び出し側の `instruction` をもとに投稿文を作る。
         `event_id` を渡すと、その Event の情報も使う。
         処理の種類は本文で決まる。
         - `bullet_points` も `draft_message` もない: generate（`instruction` が必須）
@@ -1205,7 +1208,7 @@ paths:
       summary: Generation_Job の取得
       description: |
         取得した時点の状態を持つ Result_Envelope を返す。状態が queued / processing / failed のときも
-        HTTP ステータスは 200 で、状態とエラーは本文で示す。必要な権限は jobs:read。
+        HTTP ステータスは 200 で、状態とエラーは本文で示す。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -1234,7 +1237,7 @@ paths:
       summary: 再生成の依頼
       description: |
         元の Generation_Job（状態が succeeded のもの）を親にして、新しい Generation_Job を作る。
-        本文の項目はすべて任意（`{}` でよい）。`instruction` は追加の指示になる。必要な権限は jobs:regenerate。
+        本文の項目はすべて任意（`{}` でよい）。`instruction` は追加の指示になる。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -1279,7 +1282,7 @@ paths:
       tags: [candidates]
       summary: 生成履歴（Candidate の一覧）の検索
       description: |
-        Project の Candidate を作成日時の新しい順に返す。該当がなければ空の一覧を返す。必要な権限は candidates:read。
+        Project の Candidate を作成日時の新しい順に返す。該当がなければ空の一覧を返す。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -1317,7 +1320,7 @@ paths:
       tags: [candidates]
       summary: Candidate の取得
       description: |
-        必要な権限は candidates:read。
+        その Project の Candidate を返す。ほかの Project の Candidate は 404。
       parameters:
         - $ref: "#/components/parameters/OwnerId"
         - $ref: "#/components/parameters/ProjectId"
@@ -1354,7 +1357,6 @@ paths:
         受付の処理を最後まで終えられなかったとき（処理の時間切れ、同時の書き込みとの競合が続いたとき）は
         503 service_unavailable（retryable=true）を返す。それまでに受け付けた分は取り消さないので、
         同じ要求を送り直すと残りを受け付ける。
-        必要な権限は owners:delete。
       parameters:
         - name: owner_id
           in: path
@@ -1388,7 +1390,7 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: "API_Client ごとに発行した秘密トークンを Authorization ヘッダの bearer トークンで渡す。/health を除くすべての操作で必須。"
+      description: "API_Client ごとに発行した秘密トークンを Authorization ヘッダの bearer トークンで渡す。/health を除くすべての操作で必須。操作ごとの許可はなく、認証できればすべての操作を呼べる。"
   parameters:
     OwnerId:
       name: owner_id
@@ -1449,10 +1451,13 @@ components:
       in: path
       required: true
       description: |
-        Info の key。URL エンコードして渡す（日本語も可）。1〜100 文字で、前後に空白を置けない。
-        使える文字は、文字（漢字、かな、英字など。全角を含む）、数字、`_`、半角の空白と、半角の記号
-        `- . ~ ( ) ' ! * : @ , ; = + & $ < > [ ] { } | ^` だけ。全角の記号（`・`、`（`、`）`、`、`、
-        `〜`、`！` など）、全角の空白、`/`、`%`、`#`、`?`、制御文字などは使えない。使えない文字を
+        Info の key。URL エンコードして渡す（日本語も可）。1〜100 文字。
+        使える文字は、文字（漢字、かな、英字など。全角を含む）、数字、`_`、半角の `-` と `~` だけ。
+        key はパスの 1 セグメントに入るので、パスの正規化やルーティングで別の意味に解釈されうる文字は
+        使えない。半角の `.`（`.` と `..` の key はパスの正規化で取り除かれ、親の Project や Event の
+        操作として届く）、半角の空白（`%20` と `+` のどちらで送るかがクライアントで分かれる）、ほかの
+        半角の記号（`( ) ! * ' : @ , ; = + & $ < > [ ] { } | ^` など）、全角の記号（`・`、`（`、`）`、
+        `、`、`〜`、`！` など）、全角の空白、`/`、`%`、`#`、`?`、制御文字などは使えない。使えない文字を
         含む key は、パスが復号されて届いても、404 ではなく 400 invalid_request（`errors` の
         `field` は `key`）になる。
       schema:
@@ -1585,7 +1590,10 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Forbidden:
-      description: この操作の権限がない（error_code は forbidden）。
+      description: |
+        API Gateway が呼び出しを拒否した（error_code は forbidden）。API_Client の API キー（流量キー）が
+        無効なときなど、運用の設定の誤りで起きる。操作ごとの許可はないので、認証できた API_Client が
+        操作の種類によって拒否されることはない。
       content:
         application/json:
           schema:
@@ -1810,7 +1818,8 @@ components:
       type: object
       description: |
         作成と同時に登録する Info（key と value のオブジェクト）。50 件まで。key は 1〜100 文字で、
-        使える文字はパラメータ InfoKey と同じ（使えない文字を含むと 400 invalid_request、`errors` の
+        使える文字はパラメータ InfoKey と同じ（文字、数字、`_`、半角の `-` と `~`。`.` と `..` の key、
+        半角の空白や `.` を含む key も使えない）。使えない文字を含むと 400 invalid_request（`errors` の
         `field` は `info.<key>`）。value は 1〜2,000 文字。
       maxProperties: 50
       additionalProperties:

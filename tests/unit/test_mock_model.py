@@ -139,7 +139,9 @@ def _context_prompt(**kwargs):
     infos = [InfoItem("会場", "公園", now, now)]
     documents = [Document("doc_1", "説明", "あ" * 10, now, now)]
     budget = kwargs.pop("budget", 12_000)
-    context = assemble_context(project, event, infos, infos, documents, [], budget_chars=budget)
+    context = assemble_context(
+        project, event, infos, infos, documents, [], budget_chars=budget, output_language="ja"
+    )
     base = {
         "generation_mode": GenerationMode.GENERATE,
         "platform_id": "x",

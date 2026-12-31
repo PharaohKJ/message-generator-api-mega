@@ -59,7 +59,9 @@ def _expected_order(pi, ei, pd, ed, with_event):  # type: ignore[no-untyped-def]
 def test_context_は予算と優先順を守る(inputs, budget):  # type: ignore[no-untyped-def]
     pi, ei, pd, ed, with_event = inputs
     event = EVENT if with_event else None
-    ctx = assemble_context(PROJECT, event, pi, ei, pd, ed, budget_chars=budget)
+    ctx = assemble_context(
+        PROJECT, event, pi, ei, pd, ed, budget_chars=budget, output_language="ja"
+    )
     expected = _expected_order(pi, ei, pd, ed, with_event)
     included = [(i.kind, i.name) for i in ctx.items]
     omitted = [(o.kind, o.name) for o in ctx.omitted]
@@ -69,7 +71,9 @@ def test_context_は予算と優先順を守る(inputs, budget):  # type: ignore
     assert included == expected[: len(included)]
     assert included + omitted == expected
     # (d) 決定的
-    assert ctx == assemble_context(PROJECT, event, pi, ei, pd, ed, budget_chars=budget)
+    assert ctx == assemble_context(
+        PROJECT, event, pi, ei, pd, ed, budget_chars=budget, output_language="ja"
+    )
 
 
 @given(_inputs)
@@ -84,6 +88,7 @@ def test_十分な予算ならすべて入り_省略も切り詰めもない(inp
         ed,
         budget_chars=10**9,
         document_cap_chars=10**9,
+        output_language="ja",
     )
     assert ctx.omitted == ()
     assert not any(i.truncated for i in ctx.items)

@@ -156,7 +156,12 @@ def check_consistency(
     """
     texts = reference_texts(prompt, include_draft=target is not ConsistencyTarget.DRAFT_MESSAGE)
     return find_consistency_warnings(
-        body, prompt.event_range, texts, target=target, today=prompt.today
+        body,
+        prompt.event_range,
+        texts,
+        target=target,
+        today=prompt.today,
+        language=prompt.style_parameters.output_language,
     )
 
 

@@ -17,9 +17,14 @@ _NOT_FOUND_MESSAGE = "指定された Project または Event は見つかりま
 
 
 def load_context(
-    repo: ProjectRepository, scope: Scope, project_id: str, event_id: str | None
+    repo: ProjectRepository,
+    scope: Scope,
+    project_id: str,
+    event_id: str | None,
+    *,
+    output_language: str,
 ) -> tuple[ContextSources, AssembledContext]:
-    """Context の材料を読んで組み立てる。
+    """Context の材料を読んで組み立てる。曜日の表記は ``output_language`` に合わせる。
 
     Raises:
         ApiError: Project または Event が存在しない・削除済み（not_found）、保存先を読めない
@@ -40,5 +45,6 @@ def load_context(
         sources.event_info,
         sources.project_documents,
         sources.event_documents,
+        output_language=output_language,
     )
     return sources, context

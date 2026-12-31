@@ -37,7 +37,8 @@ erDiagram
 ### 前提としたこと（要確認の場合は理由を design-decisions に記録した）
 
 - Owner_ID は Rails_App の利用者（アカウント）を表す。プロジェクトは (API_Client, Owner_ID) の組に属する。
-- 認証・認可、1 日の作成数の制限、1 秒あたりの流量制限は旧版と同じ仕組みを使う。操作名だけ新しい API に合わせて増やす。
+- 認証（トークン）、1 日の作成数の制限、1 秒あたりの流量制限は旧版と同じ仕組みを使う。
+- 認可は作り直す（利用者の判断で、当初の「認証・認可はこれまでどおり」を置き換えた）。操作ごとの許可はやめ、「API_Client A が作成したリソースを、別の API_Client B は読めない、書けない、削除できない」ことだけを満たす。API_Client の登録と認証情報は、作り直して再発行してよく、旧版との互換は考えない。
 - 結果は同期レスポンスで返す。コールバックと Pub/Sub は作らない。
 - 生成の入力は、生成の指示文と Owner_ID だけを必須にする。
 
@@ -46,7 +47,7 @@ erDiagram
 | 用語 | 意味 |
 |---|---|
 | Message_API | 本 API |
-| API_Client | Message_API を呼ぶシステム。認証情報（トークン）と許可する操作を持つ |
+| API_Client | Message_API を呼ぶシステム。認証情報（トークン）と、保持期間・流量の上限を持つ。操作ごとの許可は持たない |
 | Owner_ID | API_Client が利用者を区別するための ID。データは (API_Client, Owner_ID) の組に結び付く |
 | Project | 告知の対象となるまとまり（シリーズや団体など）。Owner に属する |
 | Event | Project に属する個別の催し。名前と任意の開始・終了日時を持つ |
@@ -68,7 +69,7 @@ erDiagram
 
 | ID | 要件 |
 |---|---|
-| FR-1 | API_Client の認証と、操作ごとの認可を行う。データは API_Client と Owner_ID の組で区分する |
+| FR-1 | API_Client を認証する。データは API_Client と Owner_ID の組で区分し、別の API_Client が作ったデータには、読み取りも書き込みも削除も届かない |
 | FR-2 | Project を作成・取得・一覧・更新・削除できる |
 | FR-3 | Project に属する Event を作成・取得・一覧・更新・削除できる |
 | FR-4 | Project と Event のそれぞれに、Info をキーとバリューで登録・取得・一覧・削除できる |
@@ -95,8 +96,9 @@ erDiagram
 #### FR-1 認証・認可と Owner
 
 - API_Client ごとの秘密トークンを `Authorization: Bearer` で受け取り、Lambda オーソライザーで検証する。`/health` だけが認証不要。
-- 許可する操作は API_Client ごとに設定する。新規登録の API_Client は、操作を 1 つも許可されていない。
-- 操作名は次のとおり。
+- 操作ごとの許可は持たない。認証できた API_Client は、すべての `/v1` の操作を呼べる（新規登録の直後も同じ）。
+- 認可は、データの区分で行う。API_Client A が作ったリソース（Project、Event、Info、Document、Tag、Generation_Job、Candidate）を、別の API_Client B は、同じ `owner_id` を指定しても、読めない、書けない、削除できない。B からは存在しないものとして扱い（404）、一覧と検索の結果にも現れない。B の Owner 単位の削除は、B のデータだけに及ぶ。
+- 操作名は、ログとメトリクスで操作を区別する名前として、次のとおりにする（許可の単位ではない）。
 
 | 操作名 | 対象 |
 |---|---|
@@ -238,7 +240,7 @@ erDiagram
 | `owner_id` | 1〜128 文字。制御文字と `#` を含まない |
 | Project の `name`、Event の `name` | 1〜200 文字 |
 | Tag | 1 件 1〜50 文字（`#` を含まない）、対象ごとに 20 個まで。検索で指定する Tag は 5 個まで |
-| Info の `key` | 1〜100 文字。使える文字は、文字（漢字、かな、英字など。全角を含む）、数字、`_`、半角の空白、半角の記号 `-` `.` `~` `(` `)` `'` `!` `*` `:` `@` `,` `;` `=` `+` `&` `$` `<` `>` `[` `]` `{` `}` `\|` `^`。全角の記号（`・`、`（`、`）`、`、`、`〜`、`！` など）、全角の空白、`/`、`%`、`#`、`?`、制御文字などは使えない。前後に空白を置かない |
+| Info の `key` | 1〜100 文字。使える文字は、文字（漢字、かな、英字など。全角を含む）、数字、`_`、半角の `-` と `~` だけ。key はパスにも入るので、パスの正規化やルーティングで別の意味に解釈されうる文字は使えない。半角の `.`（`.` と `..` の key を含む）、半角の空白、ほかの半角の記号（`(` `)` `!` `*` `'` `:` `@` `,` `;` `=` `+` `&` `$` `<` `>` `[` `]` `{` `}` `\|` `^` など）、全角の記号（`・`、`（`、`）`、`、`、`〜`、`！` など）、全角の空白、`/`、`%`、`#`、`?`、制御文字などは使えない |
 | Info の `value` | 1〜2,000 文字 |
 | Info の個数 | 対象（Project または Event）ごとに 100 件まで。作成時の `info` は 50 件まで |
 | Document の `title` | 1〜200 文字 |
@@ -262,7 +264,7 @@ erDiagram
 ### 1 認証・認可と Owner
 
 1.1 トークンなし、または無効なトークンで `/health` 以外を呼ぶと、401 `unauthorized` になる。
-1.2 許可されていない操作を呼ぶと、403 `forbidden` になる。新規登録の API_Client は、どの操作も許可されない。
+1.2 認証できた API_Client は、新規登録の直後から、すべての `/v1` の操作を呼べる（操作の種類による 403 はない）。API_Client A が作ったリソースに対して、別の API_Client B が同じ `owner_id` でどの操作（取得、一覧、検索、作成、更新、削除、生成、再生成、履歴、Owner の削除）を呼んでも、A のデータは読めず、変わらない。B の取得・更新・削除・配下への作成・生成は 404 `not_found` になり、一覧と検索の結果に A のデータは現れず、B の Owner の削除は A のデータを削除しない。
 1.3 `/v1` 配下の操作（`GET /v1/platforms`、`GET /v1/style-presets`、`DELETE /v1/owners/{owner_id}` を除く）で `owner_id` がない、129 文字以上、または `#` か制御文字を含むと、400 `invalid_request` になる。`DELETE /v1/owners/{owner_id}` のパスの `owner_id` も、129 文字以上なら 400 になる。
 1.4 API_Client A の Owner `o1` が作った Project は、同じ API_Client の Owner `o2`、または別の API_Client の Owner `o1` からは、取得・更新・削除・生成のどれでも 404 `not_found` になる。
 1.5 一覧と検索の結果に、別の (API_Client, Owner_ID) の組のデータは現れない。
@@ -291,7 +293,7 @@ erDiagram
 
 4.1 `PUT /v1/projects/{project_id}/info/{key}` に `{"value": "..."}` を渡すと、新規なら 201、上書きなら 200 を返す。`created_at` は最初の登録時のまま、`updated_at` が進む。
 4.2 日本語の key（例: `会場`）を、パーセントエンコードしたパスでも、しないパスでも、同じ key として扱える。
-4.3 key に使えない文字（「入力の上限」の表。例: `/`、`%`、`・`、`（`、全角の空白、制御文字）を含む、または 101 文字以上のとき、400 `invalid_request` になる。パスの `{key}` に使えない文字があるときも、パスが復号されて届くかどうかによらず、404 ではなく 400 になる。作成時の `info` の key も同じ規則で、`errors` の `field` は `info.<key>` になる。value が空、または 2,001 文字以上のとき、400 になる。
+4.3 key に使えない文字（「入力の上限」の表。例: `.`、半角の空白、`(`、`+`、`/`、`%`、`・`、`（`、全角の空白、制御文字）を含む、または 101 文字以上のとき、400 `invalid_request` になる。`.` と `..` だけの key も同じ。パスの `{key}` に使えない文字があるときも、パスが復号されて届くかどうかによらず、404 ではなく 400 になる。作成時の `info` の key も同じ規則で、`errors` の `field` は `info.<key>` になる。value が空、または 2,001 文字以上のとき、400 になる。
 4.4 101 件目の Info の登録は、422 `resource_limit_exceeded` になる。既存の key の上書きは、件数が上限でも成功する。
 4.5 `GET .../info` は、key の昇順ですべての Info を返す。`GET .../info/{key}` は、存在しなければ 404 を返す。`DELETE .../info/{key}` は、204 を返し、再度の取得は 404 になる。
 4.6 Event の Info も、`/v1/projects/{project_id}/events/{event_id}/info...` で、同じ規則で動く。
@@ -329,7 +331,7 @@ erDiagram
 8.2 `instruction` がないとき（proofread を除く）、400 `invalid_request` になる。
 8.3 存在しない Project は 404。存在しない、または別の Project の `event_id` は、400 `reference_not_found` になる。
 8.4 Project の Info と Document が、system プロンプトに入る。Event を指定したときは、その Event の名前、日時、Info、Document も入る。指定しなかったときは、Event の内容は入らない（Mock_Model を使うテストで、組み立てた Prompt を確かめる）。
-8.5 日時は曜日つきで入る。Event の `starts_at` と、値が ISO 8601 の日付または日時だけの Info の value が対象になる。今日の日付も曜日つきで入る。
+8.5 日時は曜日つきで入る。Event の `starts_at` と、値が ISO 8601 の日付または日時だけの Info の value が対象になる。今日の日付も曜日つきで入る。曜日の表記は出力言語（`output_language`）に合わせる（`ja` は `(土)`、`en` は `(Sat)`）。今日の日付、Event の日時、Info の注記、整合性の警告に載せる根拠の値のすべてで、同じ表記になる。
 8.6 Context が Context_Budget（12,000 文字）以下のときは、すべて入り、省略も切り詰めもない。
 8.7 Context が Context_Budget を超えるとき、入れる順は次のとおり。(1) Project 名と Event 名・日時、(2) Event の Info、(3) Project の Info、(4) Event の Document、(5) Project の Document。同じ区分の中は、Info は key の昇順、Document は作成の古い順。入る項目は、この順の先頭から連続した部分になる（上位の項目を省いて下位の項目を入れることはない）。
 8.8 Document は、1 件が 4,000 文字を超えるときは 4,000 文字までにして、末尾に省略の印を付ける。残りの文字数が 300 以上のとき、収まらない Document を、残りの文字数まで切り詰めて入れる。その後の項目は入れない。Info の value は切り詰めず、収まらなければ入れない。
@@ -421,12 +423,12 @@ erDiagram
 ### 19 構成
 
 19.1 CDK で、DynamoDB（KMS 暗号化、TTL、GSI）、Lambda（API、オーソライザー、削除ワーカー、古い Job の回収）、API Gateway（リージョン REST API、Usage Plan、ゲートウェイレスポンス）、監視を定義する。
-19.2 API Gateway のすべての `/v1` 操作（本書の操作名のとおり）に、オーソライザーを必須にする。オーソライザーが返すポリシーの大きさは、8 KB の上限に収まる。
-19.3 dev 環境（アカウント 646675259617、東京、スタック `message-api-dev-*`）に、`cdk deploy --all -c env=dev` でデプロイできる。旧データは破棄する（API_Client の登録は残す）。
+19.2 API Gateway のすべての `/v1` 操作（本書の操作のとおり）に、オーソライザーを必須にする。オーソライザーは、認証できた API_Client にステージのすべての経路を許可するポリシーを返し、その大きさは 8 KB の上限に収まる。
+19.3 dev 環境（アカウント 646675259617、東京、スタック `message-api-dev-*`）に、`cdk deploy --all -c env=dev` でデプロイできる。旧データは破棄する。API_Client の登録は残してよい（旧版が保存した操作の許可は読まない）。作り直して認証情報を再発行してもよい。
 
 ### 20 Verification_Toolkit
 
-20.1 Mock_Model で起動した API に対して、Test_Scenario が、Project、Event、Info、Document、Tag、生成（3 つの方法）、再生成、履歴、削除の各操作で、正常・入力の検証失敗・認証失敗・認可失敗を 1 件以上確かめる。生成の再送（Idempotency-Key）も確かめる。
+20.1 Mock_Model で起動した API に対して、Test_Scenario が、Project、Event、Info、Document、Tag、生成（3 つの方法）、再生成、履歴、削除の各操作で、正常・入力の検証失敗・認証失敗・認可失敗を 1 件以上確かめる。認可失敗は、別の API_Client が、同じ `owner_id` で、ほかの API_Client のデータに届かないこと（1.2）として確かめる。生成の再送（Idempotency-Key）も確かめる。
 20.2 Sample_Client（Ruby、標準ライブラリだけ）は、全操作の関数を持つ。`Idempotency-Key` と `correlation_id` の採番、認証、retryable による再試行を含む。
 20.3 Mock_Model は、組み立てた Context の件数と切り詰めの有無を本文に含める。Test_Scenario は、それで system プロンプトの組み立てを確かめられる。
 

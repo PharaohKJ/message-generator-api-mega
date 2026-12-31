@@ -2,21 +2,14 @@
 
 - ``Authorization: Bearer <token>`` のトークンを SHA-256 のハッシュで照合する。
   欠落・登録なし・失効のときは ``Exception("Unauthorized")`` を送出し、API Gateway が 401 にする。
-- 認証できたら、呼ばれた経路（メソッドとパス）の操作を ``ROUTES`` から求め、その操作を API_Client が
-  許可していれば Allow、していなければ Deny の IAM ポリシーを返す（403 の共通エラー形式は
-  ゲートウェイレスポンスの担当）。
-- ポリシーは、呼ばれた経路 1 つだけを対象にする。IAM の Resource の ``*`` は ``/`` もまたぐので、
-  全経路をまとめた Allow と Deny を返すと、``GET /v1/projects/*`` の Deny が
-  ``GET /v1/projects/{id}/info/{key}`` にも一致し、info を許可された Client が拒否されてしまう。
-  1 経路ずつ判定すれば、許可した操作は通り、許可していない操作は拒否される。
+- 認証できたら、その API_Client に、ステージのすべての経路（``<api>/<stage>/*``）を許可する IAM
+  ポリシーを返す。操作ごとの許可は持たない（要件 1.2）。API_Client の間の分離は、オーソライザーでは
+  なく、データのキー（``CLIENT#<client_id>#...``）で行う。API 層は context の ``api_client_id``
+  から呼び出し元を決め、別の API_Client のデータには到達しない（design の「認可」）。
 - キャッシュは API Gateway のオーソライザーのキャッシュ（TTL 60 秒）で行う。IdentitySource は
-  Authorization ヘッダ、``context.httpMethod``、``context.resourcePath``（CDK で設定）で、経路の
-  テンプレートごとに別のキャッシュになる。ポリシーが正しく働くのは、この前提が成り立つときだけ。
-  キャッシュのキーが Authorization ヘッダだけになると、上位の経路の Allow が配下の経路にも一致する
-  （例: ``GET /v1/projects/*`` の Allow は ``GET /v1/projects/{id}/info/{key}`` にも一致し、
-  許可していない操作が通る）。そのため IdentitySource を変えてはならない。API 層も、context の
-  ``allowed_operations`` にない操作を 403 にして、同じ判定を重ねる（``route_support.observed``）。
-  失効・権限変更の反映は最大 60 秒遅れる（要件 1.9）。
+  Authorization ヘッダだけ（CDK で設定）。ポリシーはステージのすべての経路を対象にし、context は
+  経路によらないので、トークンごとのキャッシュを経路をまたいで使ってよい。
+  失効の反映は最大 60 秒遅れる（要件 1.9）。
 """
 
 from __future__ import annotations
@@ -25,17 +18,11 @@ import os
 import re
 from typing import Any, Protocol
 
-from message_api.domain.api_client import (
-    ROUTES,
-    ApiClientConfig,
-    authenticate,
-    hash_token,
-    is_allowed,
-)
+from message_api.domain.api_client import ApiClientConfig, authenticate, hash_token
 
 UNAUTHORIZED_MESSAGE = "Unauthorized"
+
 _BEARER = re.compile(r"^Bearer\s+(\S+)$", re.IGNORECASE)
-_PATH_PARAMETER = re.compile(r"\{[^/}]+\}")
 
 
 class ApiClientLookup(Protocol):
@@ -79,60 +66,35 @@ def resolve_usage_identifier_key(client: ApiClientConfig, event: dict[str, Any])
     return client.usage_identifier_key
 
 
-def _resource_arn(base_arn: str, method: str, pattern: str) -> str:
-    """経路のパターンから IAM の Resource を作る。パスパラメータは * にする。"""
-    return f"{base_arn}/{method}{_PATH_PARAMETER.sub('*', pattern)}"
+def _stage_arn(method_arn: str) -> str:
+    """``methodArn`` から、ステージまでの ARN を取り出す。
 
-
-def _called_route(method_arn: str) -> tuple[str, str | None, str]:
-    """``methodArn`` から、(基底の ARN、メソッド、パス) を取り出す。
-
-    ``arn:aws:execute-api:<region>:<account>:<api>/<stage>/<METHOD>/<path>`` の形。
+    ``arn:aws:execute-api:<region>:<account>:<api>/<stage>/<METHOD>/<path>`` の形で、
+    ``arn:aws:execute-api:<region>:<account>:<api>/<stage>`` を返す。
     """
-    parts = method_arn.split("/", 3)
-    base_arn = "/".join(parts[:2])
-    if len(parts) < 3:
-        return base_arn, None, ""
-    return base_arn, parts[2], "/" + parts[3] if len(parts) > 3 else "/"
+    return "/".join(method_arn.split("/", 2)[:2])
 
 
-def _matching_pattern(method: str, path: str) -> tuple[str, str] | None:
-    """呼ばれた経路に一致する ``ROUTES`` の (パターン、操作名)。なければ None。"""
-    for route_method, pattern, operation in ROUTES:
-        if route_method == method.upper() and _same_shape(pattern, path):
-            return pattern, operation
-    return None
+def build_policy(method_arn: str) -> dict[str, Any]:
+    """認証できた API_Client に、ステージのすべての経路を許可する IAM ポリシーを作る。
 
-
-def _same_shape(pattern: str, path: str) -> bool:
-    expected = pattern.strip("/").split("/")
-    actual = path.strip("/").split("/")
-    return len(expected) == len(actual) and all(
-        e.startswith("{") or e == a for e, a in zip(expected, actual, strict=True)
-    )
-
-
-def build_policy(client: ApiClientConfig, method_arn: str) -> dict[str, Any]:
-    """呼ばれた経路 1 つについて、許可した操作なら Allow、それ以外は Deny の IAM ポリシーを作る。
-
-    経路が ``ROUTES`` にないときは、呼ばれた ``methodArn`` そのものを Deny にする。
+    IAM の Resource の ``*`` は ``/`` もまたぐので、``<stage>/*`` は、すべてのメソッドとパスに
+    一致する。
     """
-    base_arn, method, path = _called_route(method_arn)
-    matched = None if method is None else _matching_pattern(method, path)
-    if matched is None or method is None:
-        effect, resource = "Deny", method_arn
-    else:
-        pattern, operation = matched
-        effect = "Allow" if is_allowed(client, operation) else "Deny"
-        resource = _resource_arn(base_arn, method.upper(), pattern)
     return {
         "Version": "2012-10-17",
-        "Statement": [{"Action": "execute-api:Invoke", "Effect": effect, "Resource": [resource]}],
+        "Statement": [
+            {
+                "Action": "execute-api:Invoke",
+                "Effect": "Allow",
+                "Resource": [f"{_stage_arn(method_arn)}/*"],
+            }
+        ],
     }
 
 
 def authorize(event: dict[str, Any], store: ApiClientLookup) -> dict[str, Any]:
-    """認証と権限の判定を行い、応答を返す。
+    """認証を行い、応答を返す。
 
     認証に失敗したら、API Gateway が 401 にする例外を送出する。
     """
@@ -143,13 +105,11 @@ def authorize(event: dict[str, Any], store: ApiClientLookup) -> dict[str, Any]:
     client = authenticate(token, [candidate] if candidate else [])
     if client is None:
         raise Exception(UNAUTHORIZED_MESSAGE)
-
     return {
         "principalId": client.client_id,
-        "policyDocument": build_policy(client, event.get("methodArn", "")),
+        "policyDocument": build_policy(event.get("methodArn", "")),
         "context": {
             "api_client_id": client.client_id,
-            "allowed_operations": ",".join(sorted(client.allowed_operations)),
             "retention_days": client.retention_days,
             "daily_job_limit": client.daily_job_limit,
         },

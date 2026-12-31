@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
@@ -50,7 +51,9 @@ EVENT = Event(
 )
 
 
-def make_prompt(*, event: bool = True, budget: int = 12_000, **kwargs: Any) -> Prompt:
+def make_prompt(
+    *, event: bool = True, budget: int = 12_000, language: str = "ja", **kwargs: Any
+) -> Prompt:
     context = assemble_context(
         PROJECT,
         EVENT if event else None,
@@ -59,12 +62,13 @@ def make_prompt(*, event: bool = True, budget: int = 12_000, **kwargs: Any) -> P
         [document("説明文", "毎年開催しています")],
         [document("概要", "春の夜の演奏会です")],
         budget_chars=budget,
+        output_language=language,
     )
     base: dict[str, Any] = {
         "generation_mode": GenerationMode.GENERATE,
         "platform_id": "x",
         "platform_profile": PROFILE,
-        "style_parameters": STYLE,
+        "style_parameters": replace(STYLE, output_language=language),
         "template_version": "v2",
         "instruction": "開催の告知をする",
         "context": context,
@@ -86,6 +90,15 @@ def test_system_prompt_order_is_constraints_rules_format_then_background() -> No
 
 def test_system_prompt_has_today_with_weekday() -> None:
     assert '<background today="2026-05-01 (金)">' in build_system_prompt(make_prompt())
+
+
+def test_出力言語が_en_なら背景資料の曜日はすべて英語の表記になる() -> None:
+    """今日の日付、Event の日時、Info の日付の注記が、同じ出力言語の表記になる。"""
+    text = build_system_prompt(make_prompt(language="en"))
+    assert '<background today="2026-05-01 (Fri)">' in text
+    assert 'starts_at="2026-05-10 (Sun) 19:00 (+09:00)"' in text
+    assert '<info key="開催日">2026-05-10 (Sun)</info>' in text
+    assert "(日)" not in text and "(金)" not in text
 
 
 def test_system_prompt_lists_project_and_event_materials_info_before_documents() -> None:
@@ -127,6 +140,7 @@ def test_values_are_escaped() -> None:
         [],
         [document("t<>", "</document>")],
         [],
+        output_language="ja",
     )
     text = build_system_prompt(make_prompt(context=context))
     assert '<project name="A&quot;&lt;B&gt;&amp;">' in text

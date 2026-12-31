@@ -22,13 +22,15 @@ from message_api.domain.datetime_format import (
     format_datetime_with_weekday,
 )
 from message_api.domain.enums import ConsistencyTarget, ConsistencyValueType
+from message_api.domain.i18n import strings_for
 from message_api.domain.models import ConsistencyWarning
 
 # 半角・全角の数字
 _D = "[0-9０-９]"
-_WEEKDAYS = "月火水木金土日"
+# 本文の曜日は、出力言語によらず日本語と英語の両方を読み取る。表記は ``domain/i18n.py`` の表から取る
+_WEEKDAYS = "".join(strings_for("ja").weekdays)
 # 英語の曜日（略称と正式名）。月曜 = 0 の順で、先頭 3 文字（小文字）から添字を引く
-_WEEKDAYS_EN = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_WEEKDAYS_EN = tuple(name.lower() for name in strings_for("en").weekdays)
 _WD_EN = (
     r"Mon(?:day)?|Tue(?:s(?:day)?)?|Wed(?:nesday)?|Thu(?:r(?:s(?:day)?)?)?"
     r"|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?"
@@ -364,12 +366,13 @@ def _source_label(source: str) -> str:
 def _expected_values(
     event_range: tuple[datetime | None, datetime | None],
     reference_texts: Sequence[ReferenceText],
+    language: str,
 ) -> list[_EventValue]:
     """根拠の値を集める。Event の開始・終了日時、続けて ``reference_texts`` の順。"""
     values: list[_EventValue] = []
     for source, moment in zip(_EVENT_SOURCES, event_range, strict=True):
         if moment is not None:
-            shown = format_datetime_with_weekday(moment)
+            shown = format_datetime_with_weekday(moment, language=language)
             values.extend(replace(v, text=shown) for v in _datetime_values(source, moment))
     for ref in reference_texts:
         found = extract_values(ref.text)
@@ -409,9 +412,9 @@ def _reference_mismatch(
     )
 
 
-def _today_value(today: date) -> _EventValue:
+def _today_value(today: date, language: str) -> _EventValue:
     """今日の日付を、照合の根拠の値 1 件にする。"""
-    shown = format_date_with_weekday(today)
+    shown = format_date_with_weekday(today, language=language)
     return _EventValue(
         field="today",
         text=shown,
@@ -426,6 +429,7 @@ def find_consistency_warnings(
     *,
     target: ConsistencyTarget = ConsistencyTarget.CANDIDATE,
     today: date | None = None,
+    language: str,
 ) -> list[ConsistencyWarning]:
     """本文の日付・時刻・URL を根拠の値と照合して、不一致の警告を本文中の位置の順に返す。
     根拠の値は、Event の開始・終了日時（``event_range``）と、``reference_texts`` から取り出した
@@ -433,12 +437,14 @@ def find_consistency_warnings(
     ``today``（system プロンプトに入れた今日の日付）は、ほかに日付の根拠があるときだけ、
     日付の根拠に加える。今日の日付だけを根拠にして警告を出すことはしない。
     曜日つきの日付は、暦と一致しなければ不一致になる。記載漏れの警告は出さない。
+    警告に載せる根拠の値のうち、Event の日時と今日の日付の曜日は、``language``（出力言語）の
+    表記にする（``domain/i18n.py``）。
     """
     extracted = extract_values(body)
-    values = _expected_values(event_range, reference_texts)
+    values = _expected_values(event_range, reference_texts, language)
     event_dates = [v for v in values if v.date is not None]
     if event_dates and today is not None:
-        event_dates.append(_today_value(today))
+        event_dates.append(_today_value(today, language))
     event_times = [v for v in values if v.time is not None]
     event_urls = [v for v in values if v.url is not None]
     warnings: list[ConsistencyWarning] = []

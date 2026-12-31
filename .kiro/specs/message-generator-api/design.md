@@ -6,7 +6,7 @@
 
 中心の考え方は、「呼び出し側が毎回送っていた背景情報を、API 側に保存しておく」ことにある。Project と Event に、Info（キーとバリュー）、Document（title と body）、Tag を保存する。生成の依頼は、Project の ID と Instruction（指示文）だけで足りる。API が、保存済みの Info と Document から system プロンプトを組み立てる。長すぎるときは、優先順位の高い順に入れ、収まらない分を切り詰める。
 
-実行環境、認証・認可、1 日の作成数の制限、流量制限、Bedrock（Nova Lite）、Mock_Model、監視、CDK の構成は、旧版の仕組みを維持する。変えるのは、リソースの構造、DynamoDB のキー設計、生成の入力とプロンプトの組み立て、整合性の照合の根拠、OpenAPI の定義、検証ツールである。
+実行環境、認証（トークン）、1 日の作成数の制限、流量制限、Bedrock（Nova Lite）、Mock_Model、監視、CDK の構成は、旧版の仕組みを維持する。変えるのは、リソースの構造、DynamoDB のキー設計、認可（操作ごとの許可をやめ、データの区分だけにする）、生成の入力とプロンプトの組み立て、出力言語ごとの文字列の管理、整合性の照合の根拠、OpenAPI の定義、検証ツールである。
 
 ### 技術スタック（承認後は変更しない）
 
@@ -32,10 +32,12 @@
 | 長い入力の切り詰め | Context_Budget は 12,000 文字。優先順位の高い順に入れ、入った項目は優先順の先頭から連続した部分になる。Document は 1 件 4,000 文字まで。収まらない Document は、残りが 300 文字以上のときだけ切り詰めて入れる。Info は切り詰めない。省略と切り詰めは応答の `context` と警告で知らせる |
 | Tag 検索の保存設計 | 所有者のパーティションの中に、Tag ごとの索引項目（`TAGP#<tag>#<project_id>`、`TAGE#<tag>#<project_id>#<event_id>`）を置く。索引項目は、その対象の全 Tag を文字列集合で持つ。検索は、最初の Tag の索引を Query し、残りの Tag を `contains` のフィルタで AND にする。新しい GSI は作らない |
 | Project 削除時の配下の扱い | 論理削除（`deleted_at`）を Project の根の項目だけに立てる。配下はすべて、根の存在確認を経由しないと到達できないので、受付の時点で見えなくなる。物理削除は削除ワーカーが 24 時間以内に行う。Event の削除も同じ方式。Generation_Job と Candidate は、Project の削除では消え、Event の削除では残す |
-| Owner と Project の関係 | Project は (API_Client, Owner_ID) の組に属する。パーティションキーに組を含めるので、別の組のデータには到達できない。`owner_id` は、すべての操作でクエリパラメータとして必須にする |
+| Owner と Project の関係 | Project は (API_Client, Owner_ID) の組に属する。パーティションキーに組を含めるので、別の組のデータには到達できない。`owner_id` は、操作のクエリパラメータとして必須にする（`GET /v1/platforms` と `GET /v1/style-presets` は不要、`DELETE /v1/owners/{owner_id}` はパスで受ける） |
 | 生成の方法の指定 | `generation_mode` の入力を廃止し、`bullet_points` または `draft_message` の有無で決める |
 | 再送の判定 | `Idempotency-Key` を任意のヘッダにする。付けなければ、再送の判定をしない |
-| 旧データ | テーブルは作り直さず、キー構造の違う旧項目だけを、移行用のスクリプトで削除する。API_Client の登録は残す |
+| 旧データ | テーブルは作り直さず、キー構造の違う旧項目だけを、移行用のスクリプトで削除する。API_Client の登録は残してよい（旧版が保存した `allowed_operations` は読まない）。作り直して認証情報を再発行してもよい |
+| 認可 | 操作ごとの許可（`allowed_operations`、`grant`）をやめる。認証できた API_Client は、すべての操作を呼べる。「API_Client A が作ったリソースを、B は読めない、書けない、削除できない」ことは、データのキーに API_Client を含めることで守る（「認可」の節）。利用者の判断で、当初の「認証・認可はこれまでどおり」を置き換えた |
+| 出力言語ごとの文字列 | 曜日の表記など、出力言語で変わる文字列を `domain/i18n.py` の表 1 か所で管理し、曜日や日時を書くすべての処理がそこを通す（「出力言語ごとの文字列（i18n）」の節） |
 
 ## Architecture
 
@@ -44,7 +46,7 @@
 ```mermaid
 flowchart TD
   job["Rails_Job / Rails_App（API_Client）"] -->|HTTPS| gw["API Gateway\nリージョン REST API"]
-  gw -->|認証・操作ごとの許可| authz["Lambda オーソライザー"]
+  gw -->|認証| authz["Lambda オーソライザー"]
   gw -->|1 秒あたりの流量| gw
   gw -->|同期呼び出し| h["Lambda: API ハンドラ"]
   h -->|Project・Event・Info・Document・Tag\nGeneration_Job・Candidate・冪等性・日次カウンタ| ddb[("DynamoDB")]
@@ -62,7 +64,7 @@ flowchart TD
 |---|---|---|
 | api | ルーティング、入力の検証、`owner_id` と `Idempotency-Key` の読み取り、エラー応答への変換 | `api/app.py`、`api/routes/*.py`、`api/validation.py`、`api/validation_resources.py` |
 | app | ユースケース。リポジトリと生成モデルを port 経由で使う | `app/projects.py`、`app/events.py`、`app/info.py`、`app/documents.py`、`app/tag_search.py`、`app/context_loader.py`、`app/job_creation.py`、`app/generation.py`、`app/proofreading.py`、`app/regeneration.py`、`app/candidate_query.py`、`app/owner_deletion.py` |
-| domain | AWS に依存しない純粋な関数と型 | `domain/models.py`、`domain/tags.py`、`domain/context.py`、`domain/consistency.py`、`domain/style.py`、`domain/counting.py`、`domain/proofread.py`、`domain/dedup.py`、`domain/idempotency.py`、`domain/job_state.py`、`domain/errors.py` |
+| domain | AWS に依存しない純粋な関数と型 | `domain/models.py`、`domain/tags.py`、`domain/context.py`、`domain/consistency.py`、`domain/i18n.py`、`domain/datetime_format.py`、`domain/style.py`、`domain/counting.py`、`domain/proofread.py`、`domain/dedup.py`、`domain/idempotency.py`、`domain/job_state.py`、`domain/errors.py` |
 | infra | DynamoDB、Bedrock、SSM の実装 | `infra/keys.py`、`infra/project_repository.py`、`infra/job_repository.py`、`infra/bedrock_model.py`、`infra/mock_model.py` ほか |
 
 ## API
@@ -81,7 +83,7 @@ flowchart TD
 
 ### 操作の一覧
 
-| 操作 | メソッドとパス | 操作名（権限） | 成功 |
+| 操作 | メソッドとパス | 操作名（ログ） | 成功 |
 |---|---|---|---|
 | ヘルスチェック | `GET /health` | なし | 200 |
 | Platform の一覧 | `GET /v1/platforms` | `platforms:read` | 200 |
@@ -115,13 +117,28 @@ flowchart TD
 | Candidate の取得 | `GET /v1/projects/{project_id}/candidates/{candidate_id}` | `candidates:read` | 200 |
 | Owner 単位の削除 | `DELETE /v1/owners/{owner_id}` | `owners:delete` | 202 |
 
-合計で 37 の操作（`/health` を除く）。この表を `domain/api_client.py` の `ROUTES` に、そのまま写す。`ALL_OPERATIONS` に、新しい 8 つの操作名（`projects:*`、`events:*`、`info:*`、`documents:*`）を足し、`jobs:*`、`candidates:read`、`platforms:read`、`style_presets:read`、`owners:delete` は残す。
+合計で 37 の操作（`/health` を除く）。この表を `domain/api_client.py` の `ROUTES` に、そのまま写す。操作名は、ログとメトリクスで操作を区別する名前で、許可の単位ではない。API Gateway のリソース（CDK の `OPERATIONS`）と OpenAPI の `paths` が `ROUTES` と一致することを、テストで確かめる。
 
-オーソライザーが返すポリシーは、呼ばれた経路 1 つだけを対象にする。`methodArn` から `ROUTES` の経路を求め、その操作を許可していれば Allow、していなければ Deny のステートメントを 1 つ返す（`ROUTES` にない経路は、`methodArn` そのものを Deny）。旧版のように全経路の許可と拒否をまとめると、IAM の Resource の `*` が `/` もまたぐため、`GET /v1/projects/*` の Deny が `GET /v1/projects/{id}/info/{key}` にも一致し、info だけを許可された API_Client が拒否される。
+`{key}` のパスの扱い。API Gateway は、パスの一部をパーセントエンコードのまま渡すことも、復号して渡すこともある。ハンドラは、パスから取り出した key を `urllib.parse.unquote` で 1 回復号する。key は `%` を含められない規則なので、復号済みの値にもう一度かけても結果は変わらない。
 
-この方式は、オーソライザーのキャッシュ（60 秒）が経路のテンプレートごとに分かれることを前提にする。CDK の `IdentitySource` を、Authorization ヘッダ、`context.httpMethod`、`context.resourcePath` にする。キャッシュのキーが Authorization ヘッダだけになると、上位の経路の Allow（例 `GET /v1/projects/*`）が配下の経路にも一致し、許可していない操作が通る。そのため API 層も、オーソライザーが context に入れた `allowed_operations` にルートの操作がないときは 403 `forbidden` にする（`route_support.observed`）。`context.resourcePath` を `IdentitySource` に使えることは、dev へのデプロイで確かめる。テストで、部分的な権限の組み合わせについて、許可した操作が通り、許可していない操作が拒否されることを、IAM の一致の規則を模して確かめる。
+key はパスの 1 セグメントとして送られるので、クライアント、ゲートウェイ、ルーティングのどこかで別の意味に解釈されうる文字は、key に使えなくする（`validation_resources.INFO_KEY_SYMBOLS` と `info_key_problem`）。使える文字は、`\w`（漢字、かな、英数字、`_` など。全角を含む）と、半角の `-` と `~` だけにする。RFC 3986 の非予約文字（英数字と `- . _ ~`）から `.` を除いたものに当たる。除いた文字と理由は次のとおり。
 
-`{key}` のパスの扱い。API Gateway は、パスの一部をパーセントエンコードのまま渡すことも、復号して渡すこともある。ハンドラは、パスから取り出した key を `urllib.parse.unquote` で 1 回復号する。key は `%` を含められない規則なので、復号済みの値にもう一度かけても結果は変わらない。Powertools のルートのパラメータは、`\w`（漢字、かな、英数字、`_` など）と一部の ASCII 記号（`-._~()'!*:@,;=+&$%<> []{}|^`）にしか一致しない。そこで、key に使える文字を、この集合から `/` と `%` を除いたものに限る（`validation_resources.info_key_problem`）。復号したパスで、key に使えない文字（`・`、`（`、全角の空白など）が届くとルートに一致しないので、リゾルバーは振り分けの前に、Info のパスの key の部分のうち、`%` と key に使える文字以外をパーセントエンコードし直す（`route_support.encode_info_key_path`）。こうして、どちらの形で届いても、未知のパスの 404 ではなく、key の検証の 400 `invalid_request` になる。テストで、エンコードあり・なしの両方の形を、日本語の key と、使えない文字を含む key で確かめる。API Gateway が実際にどちらの形で渡すかは、dev へのデプロイで確かめる。
+- `.`: `.` と `..` のセグメントは、RFC 3986 の正規化（remove_dot_segments）でパスから取り除かれる。curl や Faraday は、`DELETE .../info/..` を `DELETE /v1/projects/{project_id}/` として送り、Powertools は末尾の `/` を許すので、Project の削除に振り分けられる（3 回目の最終レビューの指摘）。`.` を含む key をすべて使えなくすれば、`.` と `..` の key は登録できない。
+- 予約文字（`: @ [ ] ! $ & ' ( ) * + , ; =` と `/ ? #`）: `;` をパスのパラメータの区切りとして扱うサーバー、`+` を空白として扱う復号があるなど、解釈が分かれる。
+- 半角の空白と `< > { } | ^ \ "` など: パスにそのまま書けず、エンコードの仕方（空白なら `%20` と `+`）がクライアントで分かれる。
+
+使える文字は、すべて Powertools のルートのパラメータ（`\w` と一部の ASCII 記号）にも一致する。復号したパスで、key に使えない文字（`・`、`（`、全角の空白など）が届くとルートに一致しないので、リゾルバーは振り分けの前に、Info のパスの key の部分のうち、`%` と key に使える文字以外をパーセントエンコードし直す（`route_support.encode_info_key_path`）。こうして、どちらの形で届いても、未知のパスの 404 ではなく、key の検証の 400 `invalid_request` になる。作成時の `info` の key も同じ規則で検証する。テストで、エンコードあり・なしの両方の形を、日本語の key と、使えない文字（`.`、`..`、半角の空白、`(`、`+`、`;` など）を含む key で確かめる。API Gateway が実際にどちらの形で渡すかは、dev へのデプロイで確かめる。
+
+### 認可
+
+操作ごとの許可は持たない。求める性質は、「API_Client A が作成したリソースを、別の API_Client B が読めない、書けない、削除できない」ことだけである（利用者の判断。当初の「認証・認可はこれまでどおり」と、旧版の操作ごとの許可を置き換えた）。
+
+- オーソライザー（`api/authorizer.py`）は、トークンを照合し、認証できた API_Client に、ステージのすべての経路（`arn:aws:execute-api:<region>:<account>:<api>/<stage>/*`）を許可するポリシーを返す。認証できなければ `Exception("Unauthorized")` で 401 にする。context には `api_client_id`、`retention_days`、`daily_job_limit` だけを入れる。
+- ポリシーと context は経路によらないので、オーソライザーのキャッシュ（60 秒）のキーは Authorization ヘッダだけにする（CDK の `IdentitySource`）。旧版の、経路ごとの Allow と Deny、`context.httpMethod` と `context.resourcePath` のキャッシュのキー、API 層での `allowed_operations` の重ねた判定は、すべてやめた。
+- 分離は、データのキーで行う。API 層は context の `api_client_id` から `CallerContext` を作り、ユースケースは、呼び出し元の API_Client と `owner_id` の組から作ったキーだけで読み書きする（「Data Models」の `<opk>`、Idempotency 記録と日次カウンタの `CLIENT#<client_id>`）。GSI1 で ID から引く Job と Candidate は、取得後に `PK` が呼び出し元の `<opk>` と一致することを確かめる。そのため、B が A の ID を指定しても、存在しないものと同じ 404 になり、一覧と検索にも現れない。B の `DELETE /v1/owners/{owner_id}` は、B の `<opk>` だけを対象にする。
+- 403 `forbidden` は、API Gateway が呼び出しを拒否したとき（API_Client の API キー（流量キー）が無効なときなど）だけ返る。
+- API_Client の設定（`PROFILE`）は `allowed_operations` を持たない。旧版が保存した属性は読まず、`cdk/scripts/manage_clients.py` の `grant` と `revoke-operations` は廃止した。
+- テストで、37 の操作のすべてについて、B が A のデータを読めず、変えられないことを確かめる（結合テストと Test_Scenario の `13_auth.yaml`）。
 
 ### 主な入出力
 
@@ -211,13 +228,13 @@ flowchart TD
 | Candidate | `<opk>` | `PD#<pid>#CAND#<created_at>#<cand_id>` | 本文、ハッシュタグ、文字数、警告、反映状況、変更一覧、`job_id`、`event_id`、`platform`、`ttl`、`deleted_at` |
 | Idempotency 記録 | `CLIENT#<client_id>#IDEM#<key>` | `IDEM` | 旧版と同じ。リクエストのハッシュに `project_id` を含める |
 | 日次カウンタ | `CLIENT#<client_id>` | `QUOTA#<jst_date>` | 旧版と同じ |
-| API_Client 設定 | `CLIENT#<client_id>` | `PROFILE` | 旧版と同じ。許可する操作に新しい操作名が入る |
+| API_Client 設定 | `CLIENT#<client_id>` | `PROFILE` | 保持期間、流量の上限、流量キー。操作の許可（`allowed_operations`）は持たない（旧版が保存した属性は読まない） |
 
 キーの組み立ては、すべて `infra/keys.py` に集める（旧版の方針と同じ）。キーに入る値の規則は次のとおり。
 
 - Tag は `#` を含められない。索引の SK の区切りと衝突させないため。
 - ID は ULID の文字（英数字）と接頭辞の `_` だけ。`#` を含まない。
-- Info の key は SK の末尾に置く。使える文字は、パスでルートに一致する文字に限る（「`{key}` のパスの扱い」）。`#`、`/`、`%`、制御文字は使えない。
+- Info の key は SK の末尾に置く。使える文字は、文字、数字、`_`、半角の `-` と `~` だけ（「`{key}` のパスの扱い」）。`#`、`/`、`%`、`.`、制御文字は使えない。
 
 SK の接頭辞の使い分け（`PROJECT#`、`PD#<pid>#EV#`、`PD#<pid>#EVD#` は、互いに前方一致しない）。
 
@@ -312,6 +329,7 @@ def assemble_context(
     project_documents: Sequence[Document],
     event_documents: Sequence[Document],
     *,
+    output_language: str,          # 曜日の表記（「出力言語ごとの文字列（i18n）」）
     budget_chars: int = 12_000,
     document_cap_chars: int = 4_000,
     min_partial_chars: int = 300,
@@ -328,7 +346,17 @@ def assemble_context(
 
 規則 5 により、入る項目は優先順の先頭から連続した部分になる。上位の大きな項目が省かれて、下位の小さな項目が入ることはない。
 
-曜日の注記（`domain/datetime_format.py` に追加する `annotate_iso_value`）は、値全体が `YYYY-MM-DD`、または `YYYY-MM-DDTHH:MM[:SS[.fff]][Z|±HH:MM]` に一致するときだけ働く。日付の部分から曜日を求める。時刻とオフセットは、そのまま残す。一致しない値は、そのまま返す。
+曜日の注記（`domain/datetime_format.py` に追加する `annotate_iso_value`）は、値全体が `YYYY-MM-DD`、または `YYYY-MM-DDTHH:MM[:SS[.fff]][Z|±HH:MM]` に一致するときだけ働く。日付の部分から曜日を求める。時刻とオフセットは、そのまま残す。一致しない値は、そのまま返す。Event の見出しの日時と、Info の注記の曜日は、`output_language` の表記にする（`ja` は `2026-05-10 (日)`、`en` は `2026-05-10 (Sun)`）。
+
+### 出力言語ごとの文字列（i18n）
+
+出力言語（Style_Parameters の `output_language`。`ja` と `en`）で表記が変わる文字列は、`domain/i18n.py` の表（`_CATALOG`）1 か所で管理する。いまの表は曜日の表記だけを持つ（`ja` は `月 火 水 木 金 土 日`、`en` は `Mon Tue Wed Thu Fri Sat Sun`）。
+
+- `resolve_language` は、大文字小文字と地域の部分（`en-US` の `-US`）を無視して、表にある言語に寄せる。表にない言語は `ja` として扱う。
+- 曜日や日時を書く処理は、すべて `domain/datetime_format.py` の `format_datetime_with_weekday`、`format_date_with_weekday`、`annotate_iso_value` を通し、これらが `i18n.weekday_label` で表記を得る。3 つの関数は出力言語を必須の引数で受け取り、省略すると日本語になる既定は持たない（旧版の Event の日時の書式化は言語を渡していたが、作り直しで渡し忘れ、英語の投稿文の背景資料に `(土)` が入った。3 回目の最終レビューの指摘）。
+- 使う箇所: system プロンプトの今日の日付（`infra/prompt_builder.py`）、背景資料の Event の日時と Info の注記（`assemble_context` の `output_language`。`app/context_loader.py` が、解決済みの Style_Parameters の出力言語を渡す）、整合性の警告に載せる根拠の値（Event の日時と今日の日付。`find_consistency_warnings` の `language`）。
+- 本文から曜日を読み取る処理（`domain/consistency.py` の抽出）は、出力言語によらず、表の `ja` と `en` の両方の表記を読む。
+- system プロンプトの規則や警告の `message` の地の文は、呼び出し側の開発者向けの日本語のまま（出力言語で変えない）。Document の切り詰めの印（`…（以下省略）`）も、日本語の system プロンプトの一部として変えない。新しく出力言語で変える文字列ができたら、`LanguageStrings` に項目を足す。
 
 ### system プロンプトとユーザーメッセージ（infra/bedrock_model.py）
 
@@ -372,7 +400,7 @@ system プロンプトは、役割と制約、規則、出力形式、背景資�
 
 ### 生成のユースケースの流れ（app/job_creation.py）
 
-1. 認証・権限（オーソライザー）。
+1. 認証（オーソライザー）。
 2. 入力の検証（`validate_generation_request`）。失敗なら、Generation_Job を作らず 400。
 3. Project の根を読む（404）。`event_id` があれば、Event の根を読む（なければ 400 `reference_not_found`）。
 4. `Idempotency-Key` があれば、判定（旧版の `IdempotencyStore`）。
@@ -415,6 +443,7 @@ def find_consistency_warnings(
     *,
     target: ConsistencyTarget = ConsistencyTarget.CANDIDATE,
     today: date | None = None,
+    language: str,  # 根拠の値の曜日の表記（出力言語）
 ) -> list[ConsistencyWarning]: ...
 ```
 
@@ -445,7 +474,7 @@ def find_consistency_warnings(
 | 状況 | HTTP | `error_code` | retryable | ログ |
 |---|---|---|---|---|
 | トークンなし・無効 | 401 | `unauthorized` | false | INFO（オーソライザー） |
-| 操作の権限なし | 403 | `forbidden` | false | INFO |
+| API Gateway が拒否した（API キーが無効など。操作ごとの許可はない） | 403 | `forbidden` | false | なし（API Gateway） |
 | 入力の検証失敗（`owner_id` なし、未知の項目、範囲外、不正なカーソル、Tag の不正など） | 400 | `invalid_request` | false | INFO |
 | 未知の Platform、`proofread_level` | 400 | `unsupported_value` | false | INFO |
 | 未知の Style_Preset | 400 | `unknown_style_preset` | false | INFO |
@@ -498,7 +527,7 @@ def find_consistency_warnings(
 | `name` | Project と Event の作成で必須 | 文字列、1〜200 文字。前後の空白は除く。空白だけは不可 | 400 |
 | `tags` | 任意 | 文字列の配列、20 個まで。正規化後に重複を除く | 400 |
 | `info`（作成時） | 任意 | オブジェクト、50 件まで。key と value は Info の規則 | 400 |
-| Info の key | 必須（パス） | 1〜100 文字。文字（`\w`）、半角の空白、半角の記号 `-.~()'!*:@,;=+&$<>[]{}\|^` だけ。前後に空白なし | 400 |
+| Info の key | 必須（パス） | 1〜100 文字。文字（`\w`）と、半角の `-` と `~` だけ（`.`、半角の空白、ほかの記号は不可） | 400 |
 | Info の `value` | 必須 | 文字列、1〜2,000 文字 | 400 |
 | `starts_at`、`ends_at` | 任意 | タイムゾーンつきの ISO 8601。`ends_at >= starts_at` | 400 |
 | Document の `title`、`body` | 作成で必須 | 1〜200 文字、1〜10,000 文字 | 400 |
@@ -584,7 +613,7 @@ class ProjectRepository(Protocol):
 
 ### オーソライザー、日次カウンタ、冪等性
 
-日次カウンタの構造は変えない。オーソライザーは、`domain/api_client.py` の操作名と `ROUTES` に加えて、ポリシーを呼ばれた経路 1 つだけにする（「操作の一覧」の表の後の説明）。冪等性は、`Idempotency-Key` がないときは `IdempotencyStore` を呼ばない。ハッシュの入力は、`project_id`、`event_id`、およびヘッダ以外のリクエストの内容（項目の並びと空白は正規化）。
+日次カウンタの構造は変えない。オーソライザーは、認証できた API_Client にステージのすべての経路を許可するポリシーを返す（「認可」の節）。冪等性は、`Idempotency-Key` がないときは `IdempotencyStore` を呼ばない。ハッシュの入力は、`project_id`、`event_id`、およびヘッダ以外のリクエストの内容（項目の並びと空白は正規化）。
 
 ### 観測
 
@@ -593,7 +622,7 @@ class ProjectRepository(Protocol):
 ## CDK
 
 - `cdk/stacks/data_stack.py`: テーブルは作り直さない（キー属性と GSI の定義は同じ）。コメントのキー設計の説明を新しい設計に合わせる。
-- `cdk/stacks/compute_stack.py`: `OPERATIONS` を 37 + `/health` の一覧に直す。リソースの木は、`{project_id}`、`{event_id}`、`{key}`、`{document_id}`、`{job_id}`、`{candidate_id}`、`{owner_id}` で作る。すべての `/v1` 操作に、オーソライザーを必須にする。統合タイムアウト 60 秒は変えない。Lambda の権限は、テーブルの読み書き（`grant_read_write_data`。`TransactWriteItems` に必要な `PutItem`、`UpdateItem`、`DeleteItem`、`ConditionCheckItem` を含む）のまま。
+- `cdk/stacks/compute_stack.py`: `OPERATIONS` を 37 + `/health` の一覧に直す。リソースの木は、`{project_id}`、`{event_id}`、`{key}`、`{document_id}`、`{job_id}`、`{candidate_id}`、`{owner_id}` で作る。すべての `/v1` 操作に、オーソライザーを必須にする。オーソライザーの `IdentitySource` は Authorization ヘッダだけ（キャッシュはトークンごと）。統合タイムアウト 60 秒は変えない。Lambda の権限は、テーブルの読み書き（`grant_read_write_data`。`TransactWriteItems` に必要な `PutItem`、`UpdateItem`、`DeleteItem`、`ConditionCheckItem` を含む）のまま。
 - `cdk/scripts/purge_legacy_items.py`（新規）: テーブルを Scan し、旧版のキー構造の項目だけを削除する。対象は `SK` が `JOB#` または `CAND#` で始まる項目。`PROFILE`、`QUOTA#`、`IDEM` の項目は残す。`--dry-run` で件数だけを表示する。`--env dev` 以外は拒否する（stg と prod は対象外）。
 - デプロイの順序: (1) `purge_legacy_items.py --env dev --dry-run` で件数を確かめる、(2) 同じコマンドを `--dry-run` なしで実行する、(3) `cd cdk && cdk deploy --all -c env=dev`、(4) Test_Scenario を dev に向けて実行する。旧項目は SK の形が違うので、新しいコードは読まないが、削除ワーカーが誤って扱わないよう、デプロイの前に消す。
 - `cdk/tests` の期待値（ルートの一覧、IAM、スナップショット）を、新しい構成に合わせる。OpenAPI の `paths` と `OPERATIONS` が一致することを、テストで確かめる。
@@ -601,7 +630,7 @@ class ProjectRepository(Protocol):
 ## Verification_Toolkit
 
 - `verification/sample_client/message_api_client.rb`: 全操作のメソッドに作り直す（`create_project`、`list_projects`、`put_info`、`create_document`、`create_generation_job`、`regenerate` など）。`owner_id` は、クライアントの設定で 1 回渡し、すべての呼び出しで付ける。`Idempotency-Key` ヘッダ、`correlation_id`、retryable による再試行を含む。key と Tag は、URL エンコードして送る。
-- `verification/scenarios/`: 次の構成に作り直す。`01_health`、`02_catalog`、`03_projects`、`04_events`、`05_info`、`06_documents`、`07_tags`、`08_generate`、`09_from_bullets_and_proofread`、`10_regenerate`、`11_history`、`12_delete`（Project、Event、Owner の削除）、`13_auth`（認証・認可の失敗）。実行器（`run_scenarios.rb`）の仕様（`capture`、`${TOKEN}` など）は変えない。ヘッダの `Idempotency-Key` を書けるようにし、クエリ文字列の `owner_id` は、`path` に書く。各操作に、正常、入力の検証失敗、認証失敗、認可失敗が 1 件以上ある。再送の確認は `08_generate` にある。
+- `verification/scenarios/`: 次の構成に作り直す。`01_health`、`02_catalog`、`03_projects`、`04_events`、`05_info`、`06_documents`、`07_tags`、`08_generate`、`09_from_bullets_and_proofread`、`10_regenerate`、`11_history`、`12_delete`（Project、Event、Owner の削除）、`13_auth`（認証の失敗と、別の API_Client からデータに届かないこと）。実行器（`run_scenarios.rb`）の仕様（`capture`、`${TOKEN}` など）は変えない。ヘッダの `Idempotency-Key` を書けるようにし、クエリ文字列の `owner_id` は、`path` に書く。各操作に、正常、入力の検証失敗、認証失敗、認可失敗が 1 件以上ある。認可失敗は、`TOKEN` の API_Client が作ったデータに、別の API_Client（`TOKEN_OTHER`）から同じ `owner_id` で届かないこと（404、または一覧に現れないこと）として確かめる。操作ごとの許可がないので、`TOKEN_NO_PERMISSION`（403 の確認用のトークン）は廃止した。再送の確認は `08_generate` にある。
 - `verification/examples/`: 新しい API の使い方の例（プロジェクトを作る、Info を登録する、生成する、再生成する、履歴を見る、削除する）に書き直す。
 - `verification/local/`: ローカル起動の手順は変えない。Mock_Model の起動の環境変数も同じ。
 
@@ -644,7 +673,7 @@ class ProjectRepository(Protocol):
 | P15 | ログに、秘密と利用者の内容を出さない | 拡張（Instruction、Info、Document、名前） |
 | P16 | Tag の正規化は冪等。正規化後の検索は、モデル（Python の集合の積）と一致する。Tag の付け替えの後も一致する | 新規 |
 | P17 | Context の組み立て: (a) 使う文字数は予算以下、(b) 予算に収まるときは、すべて入り `omitted` が空、(c) 入る項目は優先順の先頭から連続する、(d) 同じ入力から同じ結果、(e) `omitted` と入る項目で、全項目が 1 回ずつ現れる | 新規 |
-| P18 | 曜日の注記: 注記した曜日は、日付の暦の曜日に等しい。ISO 8601 の日付と日時以外の値は、変わらない | 新規 |
+| P18 | 曜日の注記: 注記した曜日は、日付の暦の曜日に等しく、出力言語（`ja`、`en`）の表記になる。ISO 8601 の日付と日時以外の値は、変わらない | 新規 |
 | P19 | Info の登録は、同じ内容を 2 回登録しても 1 回と同じ。一覧は key の昇順で、key は一意 | 新規 |
 | P20 | カーソルによるページングは、Project、Tag 検索、Event 検索のどれでも、条件に合う項目を、重複も漏れもなく 1 回ずつ返す（P8 の一般化） | 新規 |
 
@@ -655,7 +684,7 @@ class ProjectRepository(Protocol):
 ## 実装上の注意（エッジケース）
 
 - **Event を指定しない生成**: Event の内容は入らない。比較対象は、Event を指定しない Candidate だけ。Project の Info と Document は入る。
-- **日時の曜日**: Event の `starts_at` は、保存したオフセットのまま曜日を求める（旧版の `format_datetime_with_weekday`）。Info の日付だけの値は、その日付の曜日。
+- **日時の曜日**: Event の `starts_at` は、保存したオフセットのまま曜日を求める（旧版の `format_datetime_with_weekday`）。Info の日付だけの値は、その日付の曜日。どちらも出力言語の表記にする。
 - **Info の value が日付に見えるが ISO でない**（`5月10日`）: 注記しない。モデルに任せる。
 - **削除済みの Event を指定した再生成**: 400 `reference_not_found`。
 - **Event を削除した後の履歴**: Candidate の `event_id` は残る。`GET /v1/projects/{pid}/candidates?event_id=...` は、そのまま使える。
@@ -666,11 +695,11 @@ class ProjectRepository(Protocol):
 - **ULID の同一ミリ秒**: 順序は保証しない。一覧の並びは、同一ミリ秒の中では不定。ページングは SK の順で行うので、重複と漏れは起きない。
 - **GSI の整合性**: GSI1、GSI2 は結果整合。生成の直後の重複判定で、直前の Candidate が見えないことがある。同じ Generation_Job の中の案は、メモリで比べるので影響しない。
 - **Document の本文の大きさ**: 1 件 10,000 文字（最大 40 KB）、20 件で最大 800 KB。DynamoDB の 1 回の Query の上限（1 MB）に収まる。ページングは、念のため実装する。
-- **オーソライザーのキャッシュ**: 権限の変更が最大 60 秒遅れる。旧版と同じ。
+- **オーソライザーのキャッシュ**: 認証情報の失効の反映が最大 60 秒遅れる。キャッシュはトークンごと（経路をまたいで使う）。
 
 ## OpenAPI とバージョン
 
-- ファイルは `openapi/message-api-v1.yaml` のまま。`info.version` を `2.0.0` に上げる（最終レビューの指摘で、DELETE の 409 と Owner の削除の 503 の説明、照合の根拠の `today` を足して 2.1.0 にした）。`info.description` に、パスの `/v1` は URL の世代で、`info.version` のメジャーと一致するとは限らないことを書く。
+- ファイルは `openapi/message-api-v1.yaml` のまま。`info.version` を `2.0.0` に上げる（最終レビューの指摘で、DELETE の 409 と Owner の削除の 503 の説明、照合の根拠の `today` を足して 2.1.0 にした）。2 回目と 3 回目の最終レビューの指摘で、Info の key に使える文字を絞り、操作ごとの許可（各操作の「必要な権限」と、403 の意味）をやめたが、2.x は公開していないので、利用者の判断で版は 2.1.0 のままにした。`info.description` に、パスの `/v1` は URL の世代で、`info.version` のメジャーと一致するとは限らないことを書く。
 - 以後、インタフェースを変えるときは、同じ変更の中で `info.version` を更新する（追加は minor、既存の入出力を壊す変更は major。major を上げるときに、旧版と併存させるなら `/v2` を使う）。
 - 定義の主な部分: 操作 37 + `/health`、`owner_id` のクエリパラメータ、`Idempotency-Key` のヘッダ、各リソースのスキーマ、`ErrorCode` の列挙（`resource_limit_exceeded`、`concurrent_update` を加え、2 つを除く）、`WarningKind`（`context_truncated` を加え、固定ハッシュタグ関連を除く）、`Context` のスキーマ。
 - `tests/contract/snapshots/message-api-v1.baseline.yaml` は、新しい定義の写しに置き換える。契約テストは、新しい操作を通して、応答を定義と照らす。

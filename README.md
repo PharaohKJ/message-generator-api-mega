@@ -5,7 +5,7 @@
 - Project と Event のそれぞれに、情報（key と value）、説明文（Document）、検索用の Tag を付ける。Tag で Project と Event を探せる。
 - 生成は、Project を指定し、呼び出し側が書く指示文（`instruction`）だけで呼べる。Project と Event に登録した情報と説明文が、背景資料として自動で使われる（12,000 文字まで）。
 - 箇条書きからの生成、下書きの校正、再生成、参考文、文体のプリセット、生成履歴の検索は、Project の配下で使える。
-- 認証は Bearer トークン。利用者（Owner）は `owner_id` で分ける。
+- 認証は Bearer トークン。操作ごとの許可はなく、データは API_Client（トークン）と利用者（Owner、`owner_id`）の組で分ける。別の API_Client のデータには届かない。
 ## ドキュメント
 | 読む人 | 文書 |
 |---|---|

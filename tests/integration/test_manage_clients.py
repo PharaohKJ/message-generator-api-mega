@@ -23,7 +23,7 @@ def _token_from(output: str) -> str:
     return next(line[len("token=") :] for line in output.splitlines() if line.startswith("token="))
 
 
-def test_register_grant_set_limits_reissue_revoke(
+def test_register_set_limits_reissue_revoke(
     store: DynamoApiClientStore,  # noqa: F811
     apigw: Any,  # register は API キーも作る。Usage Plan のある moto の API Gateway を使う
     capsys: pytest.CaptureFixture[str],
@@ -37,14 +37,12 @@ def test_register_grant_set_limits_reissue_revoke(
     config = store.get_client("rails-app")
     assert config is not None
     assert f"usage_identifier_key={config.usage_identifier_key}" in out
-    assert config.allowed_operations == frozenset()
     assert config.token_hashes == (hash_token(token),)
+    assert "grant で" not in out  # 操作ごとの許可はないので、許可の手順を案内しない
 
-    assert run("grant", "--client-id", "rails-app", "--operations", "jobs:create", "jobs:read") == 0
     assert run("set-limits", "--client-id", "rails-app", "--daily-job-limit", "5000") == 0
     config = store.get_client("rails-app")
     assert config is not None
-    assert config.allowed_operations == frozenset({"jobs:create", "jobs:read"})
     assert config.daily_job_limit == 5000
 
     capsys.readouterr()
@@ -74,20 +72,15 @@ def test_invalid_input_is_rejected_and_keeps_previous_values(
     config = store.get_client("c1")
     assert config is not None
     assert config.retention_days == 365
-    # 未登録の client_id、未知の操作名、未知の環境名
-    assert (
-        manage_clients.main(
-            ["--env", "dev", "grant", "--client-id", "none", "--operations", "jobs:read"],
-            store=store,
-        )
-        == 2
-    )
-    assert (
-        manage_clients.main(
-            ["--env", "dev", "grant", "--client-id", "c1", "--operations", "bogus"], store=store
-        )
-        == 2
-    )
+    # 未登録の client_id、廃止したコマンド（grant と revoke-operations）、未知の環境名
+    assert manage_clients.main(["--env", "dev", "reissue", "--client-id", "none"], store=store) == 2
+    for command in ("grant", "revoke-operations"):
+        with pytest.raises(SystemExit) as exited:
+            manage_clients.main(
+                ["--env", "dev", command, "--client-id", "c1", "--operations", "jobs:read"],
+                store=store,
+            )
+        assert exited.value.code == 2
     assert manage_clients.main(["--env", "qa", "register", "--client-id", "c2"], store=store) == 2
 
 

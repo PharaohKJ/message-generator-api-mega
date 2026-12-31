@@ -28,6 +28,7 @@ def _find(
     refs: tuple[ReferenceText, ...] = (),
     **kwargs: object,
 ) -> list[ConsistencyWarning]:
+    kwargs.setdefault("language", "ja")
     return find_consistency_warnings(body, (start, end), refs, **kwargs)  # type: ignore[arg-type]
 
 
@@ -309,6 +310,13 @@ def test_today_appears_in_mismatch_sources() -> None:
     assert ws[0].sources == ("event.starts_at", "today")
     assert ws[0].expected_values == ("2025-05-10 (土) 14:00 (+09:00)", "2025-05-01 (木)")
     assert "今日の日付（2025-05-01 (木)）" in ws[0].message
+
+
+def test_根拠の値の曜日は出力言語の表記になる() -> None:
+    """en では、警告に載せる Event の日時と今日の日付の曜日が英語の表記（(Sat) など）になる。"""
+    ws = _find("5/12 (Mon)", today=date(2025, 5, 1), language="en")
+    assert ws[0].expected_values == ("2025-05-10 (Sat) 14:00 (+09:00)", "2025-05-01 (Thu)")
+    assert "今日の日付（2025-05-01 (Thu)）" in ws[0].message
 
 
 def test_url_mismatch_is_not_datetime_mismatch() -> None:

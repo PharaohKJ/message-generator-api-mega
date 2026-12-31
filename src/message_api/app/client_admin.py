@@ -1,21 +1,20 @@
-"""運用者向けの API_Client 管理操作（要件 1.3、1.8、1.10、21.8、22.1、22.2）。
+"""運用者向けの API_Client 管理操作（要件 1.8、21.8、22.1、22.2）。
 
 公開 API ではなく、運用者がコマンドラインや管理用スクリプトから呼ぶ関数。
 ストアは ``AdminStore`` のインターフェースだけに依存し、AWS には依存しない
 （実体は ``DynamoApiClientStore``）。
 認証情報（トークン）の平文は保存もログ出力もしない。登録と再発行の戻り値として一度だけ返す。
+操作ごとの許可はない。登録した API_Client は、すべての ``/v1`` の操作を呼べる（要件 1.2）。
 """
 
 from __future__ import annotations
 
 import re
 import secrets
-from collections.abc import Iterable
 from dataclasses import replace
 from typing import Protocol
 
 from message_api.domain.api_client import (
-    ALL_OPERATIONS,
     DEFAULT_DAILY_JOB_LIMIT,
     DEFAULT_RATE_LIMIT_PER_SECOND,
     DEFAULT_RETENTION_DAYS,
@@ -51,14 +50,6 @@ def _validate_client_id(client_id: str) -> None:
         raise ValueError("client_id は英数字、ハイフン、アンダースコアの 1〜64 文字にしてください")
 
 
-def _validate_operations(operations: Iterable[str]) -> frozenset[str]:
-    requested = frozenset(operations)
-    unknown = requested - ALL_OPERATIONS
-    if unknown:
-        raise ValueError(f"未知の操作です: {sorted(unknown)}")
-    return requested
-
-
 def _require_client(store: AdminStore, client_id: str) -> ApiClientConfig:
     client = store.get_client(client_id)
     if client is None:
@@ -77,15 +68,14 @@ def register_client(
 ) -> str:
     """API_Client を新規登録し、最初の認証情報（トークン）を返す。
 
-    許可する操作は空で作る（要件 1.10）。トークンの平文は戻り値としてだけ返し、
-    保存するのは SHA-256 のハッシュだけ。client_id が登録済みなら ``ValueError``。
+    トークンの平文は戻り値としてだけ返し、保存するのは SHA-256 のハッシュだけ。
+    client_id が登録済みなら ``ValueError``。
     """
     _validate_client_id(client_id)
     if store.get_client(client_id) is not None:
         raise ValueError(f"API_Client は登録済みです: {client_id}")
     config = ApiClientConfig(
         client_id=client_id,
-        allowed_operations=frozenset(),
         retention_days=retention_days,
         rate_limit_per_second=rate_limit_per_second,
         daily_job_limit=daily_job_limit,
@@ -95,20 +85,6 @@ def register_client(
     token = generate_token()
     store.add_token(client_id, hash_token(token))
     return token
-
-
-def grant_operations(store: AdminStore, client_id: str, operations: Iterable[str]) -> None:
-    """指定した操作の呼び出しを許可する（要件 1.3）。未知の操作名は ``ValueError``。"""
-    requested = _validate_operations(operations)
-    client = _require_client(store, client_id)
-    store.put_client(replace(client, allowed_operations=client.allowed_operations | requested))
-
-
-def revoke_operations(store: AdminStore, client_id: str, operations: Iterable[str]) -> None:
-    """指定した操作の許可を取り消す（要件 1.3）。未知の操作名は ``ValueError``。"""
-    requested = _validate_operations(operations)
-    client = _require_client(store, client_id)
-    store.put_client(replace(client, allowed_operations=client.allowed_operations - requested))
 
 
 def reissue_credentials(store: AdminStore, client_id: str) -> str:
@@ -166,10 +142,8 @@ def set_limits(
 __all__ = [
     "AdminStore",
     "generate_token",
-    "grant_operations",
     "register_client",
     "reissue_credentials",
     "revoke_credentials",
-    "revoke_operations",
     "set_limits",
 ]

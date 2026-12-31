@@ -39,7 +39,7 @@ verification/local/start_local.sh --no-sam   # moto + local_gateway.py（Docker 
 export MESSAGE_API_BASE_URL=http://127.0.0.1:3000
 export MESSAGE_API_TOKEN=local-token-main
 export MESSAGE_API_OWNER_ID=user-123
-export TOKEN=local-token-main TOKEN_NO_PERMISSION=local-token-noperm TOKEN_OTHER=local-token-other
+export TOKEN=local-token-main TOKEN_OTHER=local-token-other
 ```
 
 Ctrl+C か TERM で moto サーバと API が止まる。SAM Local の Lambda コンテナも、スクリプトが片づける。
@@ -50,17 +50,16 @@ SAM Local の API Gateway は、本物と次の点で違う。SAM の `GatewayRe
 
 - 認証ヘッダがない 401 の本文が `{"message":"Unauthorized"}` になり、CDK の GatewayResponse の共通エラー形式が使われない。
 - 未登録のトークンでは、authorizer が `Exception("Unauthorized")` を投げると 502 になる（本物は 401 に変換する。この例外は API Gateway の契約どおりなので変えない）。
-- 403 の本文も API Gateway の既定の形になる。
 
-そのため、SAM Local に向ける実行では `--skip-gateway` を付ける。`auth_failure` のシナリオのうち、401 と 403 を期待するステップには `gateway: true` の印があり（[scenarios/SCHEMA.md](scenarios/SCHEMA.md)）、`--skip-gateway` はこれらを外して「除外: …」と件数を表示する。シナリオの数と一覧は変わらない（`--list` は 232 件）。
+そのため、SAM Local に向ける実行では `--skip-gateway` を付ける。`auth_failure` のシナリオのうち、401 を期待するステップには `gateway: true` の印があり（[scenarios/SCHEMA.md](scenarios/SCHEMA.md)）、`--skip-gateway` はこれらを外して「除外: …」と件数を表示する。シナリオの数と一覧は変わらない（`--list` は 231 件）。
 
 ```
 ruby verification/run_scenarios.rb --skip-gateway
 ```
 
-除外した挙動は、別の方法で確かめる。401、403、429、400、413 の共通形式は `cdk/tests/test_gateway_responses.py` が CDK のテンプレートで確かめる。`--no-sam`（`local_gateway.py`）は 401 と 403 を CDK と同じ形式で返すので、全シナリオを実行できる。
+除外した挙動は、別の方法で確かめる。401、403、429、400、413 の共通形式は `cdk/tests/test_gateway_responses.py` が CDK のテンプレートで確かめる。`--no-sam`（`local_gateway.py`）は 401 を CDK と同じ形式で返すので、全シナリオを実行できる。
 
-`--no-sam` の `local_gateway.py` は、API Gateway の Usage Plan（429）、リクエストの検証（400、413）、タイムアウト（504）を再現しない。SAM Local も、403 の本文が API Gateway の既定の形になる。そのため、`--no-sam` と SAM Local では、シナリオの一部が実環境と一致しないことがある。詳しくは [local/README.md](local/README.md) の「実環境との差」を参照する。
+`--no-sam` の `local_gateway.py` は、API Gateway の Usage Plan（429）、リクエストの検証（400、413）、タイムアウト（504）を再現しない。そのため、`--no-sam` と SAM Local では、シナリオの一部が実環境と一致しないことがある。詳しくは [local/README.md](local/README.md) の「実環境との差」を参照する。
 
 ## 2. 接続先と認証情報を指定する
 
@@ -71,15 +70,14 @@ Sample_Client と実行器は、接続先と認証情報を環境変数で受け
 | `MESSAGE_API_BASE_URL` | Sample_Client、実行器 | 接続先の URL。例: `http://127.0.0.1:3000`、開発環境の API Gateway の URL。実行器は `--base-url` でも指定できる。 |
 | `MESSAGE_API_TOKEN` | Sample_Client | `Authorization: Bearer` に付けるトークン。 |
 | `MESSAGE_API_OWNER_ID` | Sample_Client、examples | Owner（Rails_App の利用者）の ID。すべての `/v1` の操作にクエリ `owner_id` で付く。 |
-| `TOKEN` | 実行器 | 正常に使える API_Client のトークン。すべての操作を許可されている。 |
-| `TOKEN_NO_PERMISSION` | 実行器 | 認証はできるが、どの操作も許可されていない API_Client のトークン。403 の確認に使う。 |
-| `TOKEN_OTHER` | 実行器 | `TOKEN` とは別の API_Client のトークン。すべての操作を許可されている。別の API_Client のデータが見えないことの確認に使う。 |
+| `TOKEN` | 実行器 | 正常に使える API_Client のトークン。操作ごとの許可はないので、どの操作も呼べる。 |
+| `TOKEN_OTHER` | 実行器 | `TOKEN` とは別の API_Client のトークン。`TOKEN` の API_Client のデータを読めない・書けない・消せないこと（認可の失敗）の確認に使う。 |
 
 トークンは画面にもログにも出さない。実行器は、Authorization ヘッダを `***` に置き換えて表示する。
 
 ### ローカルの Mock_Model に向ける
 
-`start_local.sh` が表示した値をそのまま使う。トークンはローカル専用のダミーで、`TOKEN`、`TOKEN_NO_PERMISSION`、`TOKEN_OTHER` の環境変数で変えられる。
+`start_local.sh` が表示した値をそのまま使う。トークンはローカル専用のダミーで、`TOKEN`、`TOKEN_OTHER` の環境変数で変えられる。
 
 ### 実環境（開発環境など）に向ける
 
@@ -89,13 +87,12 @@ Sample_Client と実行器は、接続先と認証情報を環境変数で受け
 export MESSAGE_API_BASE_URL=https://<開発環境の API の URL>
 export MESSAGE_API_TOKEN=<API_Client のトークン>
 export TOKEN=<同じトークン>
-export TOKEN_NO_PERMISSION=<どの操作も許可されていない API_Client のトークン>
 export TOKEN_OTHER=<別の API_Client のトークン>
 ```
 
 実環境では、次の点に注意する。
 
-- `TOKEN_NO_PERMISSION` と `TOKEN_OTHER` に当たる API_Client が実環境にない場合は、その環境変数を設定しない。使うステップが「未実行」になり、終了コードは 1 になる。必要なシナリオだけを `--only` で選ぶ。
+- `TOKEN_OTHER` に当たる API_Client が実環境にない場合は、その環境変数を設定しない。使うステップが「未実行」になり、終了コードは 1 になる。必要なシナリオだけを `--only` で選ぶ。
 - 名前に `mock` を含むシナリオは、入力に `[mock:...]` のしるしを埋め込み、Mock_Model の結果を引き出す。実際の生成モデルには効かないので、`--skip-mock` で外す。
 - 実際の生成モデルを呼ぶと、生成の本文は実行ごとに変わる。本文を固定した値と比べるシナリオは、実環境では一致しないことがある。
 - 実行器は、`owner_id` に実行ごとの乱数（`${RANDOM_ID}`）を入れる。実行後、その Owner_ID のデータは、削除のシナリオが消すものを除いて残る。実環境で実行するときは、後始末が必要かを確認する。
@@ -166,7 +163,7 @@ puts response.candidates.map { |c| c["body"] }
 
 ```
 export MESSAGE_API_BASE_URL=http://127.0.0.1:3000
-export TOKEN=local-token-main TOKEN_NO_PERMISSION=local-token-noperm TOKEN_OTHER=local-token-other
+export TOKEN=local-token-main TOKEN_OTHER=local-token-other
 ruby verification/run_scenarios.rb
 ```
 
@@ -178,7 +175,7 @@ ruby verification/run_scenarios.rb
 | `--dir DIR` | シナリオのディレクトリ。既定は `verification/scenarios/`。 |
 | `--only PATTERN` | シナリオ名またはファイル名に `PATTERN`（部分一致）を含むものだけを実行する。 |
 | `--skip-mock` | 名前に `mock` を含むシナリオを外す。実際の生成モデルに向けるときに使う。 |
-| `--skip-gateway` | `gateway: true` の印があるステップ（API Gateway の 401・403 の応答に依存する）を外し、外した件数を表示する。SAM Local に向けるときに使う。 |
+| `--skip-gateway` | `gateway: true` の印があるステップ（API Gateway の 401 の応答に依存する）を外し、外した件数を表示する。SAM Local に向けるときに使う。 |
 | `--skip-nondeterministic` | `real_model: skip` の印があるシナリオ（Mock_Model の決まった文面に依存する）を外し、外した名前を表示する。実際の生成モデルに向けるときに使う。 |
 | `--list` | 実行せず、シナリオの一覧（ファイル、名前、操作、区分）を表示する。接続先は要らない。 |
 | `--timeout SECONDS` | 1 リクエストの待ち時間。既定は 60 秒。 |
@@ -275,7 +272,7 @@ pytest tests/unit/test_scenarios_static.py
 | `10_regenerate.yaml` | `createRegeneration` | `POST /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations` |
 | `11_history.yaml` | `searchCandidates`、`getCandidate`、`getGenerationJob` | `GET .../candidates[/{candidate_id}]`、`GET .../generation-jobs/{job_id}` |
 | `12_delete.yaml` | `deleteOwnerData`（と、Project・Event の削除が配下に及ぼす影響） | `DELETE /v1/owners/{owner_id}` |
-| `13_auth.yaml` | すべての `/v1` の操作の `auth_failure`（401・403）と、Owner と API_Client の分離 | すべて |
+| `13_auth.yaml` | すべての `/v1` の操作の `auth_failure`（401 と、別の API_Client からデータに届かないこと）と、Owner と API_Client の分離 | すべて |
 
 Project・Event・Document の作成は `Idempotency-Key` を使わず、再送の判定をしないので、`idempotent_retry` の区分はない（同じ本文を 2 回送ると別のものができることを、`behavior` のシナリオで確かめる）。生成と再生成の再送（`Idempotency-Key`）は `08_generate.yaml`、`09_from_bullets_and_proofread.yaml`、`10_regenerate.yaml` にある。
 
@@ -312,28 +309,30 @@ AWS 認証情報（default プロファイルなど）が必要。モデルを�
 
 CDK でデプロイした環境（本物の API Gateway、Lambda、DynamoDB、Bedrock）に、`run_scenarios.rb` と `examples/` を向ける手順。dev 環境を例にする。
 
-### 1. テスト用の API_Client を登録する（初回だけ）
+### 1. テスト用の API_Client を用意する
 
-`verification/local/moto_server.py` が入れる 3 件と同じ構成にする。保持期間 365 日、流量上限 10 件/秒、日次上限 1,000 件は、`register` の既定値のままでよい。
+`verification/local/moto_server.py` が入れる 2 件と同じ構成にする。保持期間 365 日、流量上限 10 件/秒、日次上限 1,000 件は、`register` の既定値のままでよい。操作ごとの許可はないので、登録の直後から、すべての操作を呼べる（許可を足す `grant` は廃止した）。
 
-| 環境変数 | client_id（dev の例） | 許可する操作 |
+| 環境変数 | client_id（dev の例） | 使い方 |
 |---|---|---|
-| `TOKEN`（`MESSAGE_API_TOKEN` も同じ値） | `dev-e2e-main` | 全 15 操作 |
-| `TOKEN_NO_PERMISSION` | `dev-e2e-noperm` | なし（403 のシナリオ用） |
-| `TOKEN_OTHER` | `dev-e2e-other` | 全 15 操作（他の API_Client のデータが見えないことの確認用） |
+| `TOKEN`（`MESSAGE_API_TOKEN` も同じ値） | `dev-e2e-main` | 通常の呼び出し |
+| `TOKEN_OTHER` | `dev-e2e-other` | `dev-e2e-main` のデータに届かないことの確認（認可の失敗） |
+
+まだ登録していない環境では、次のように登録する。
 
 ```sh
 export PYTHONPATH=src
 .venv/bin/python cdk/scripts/manage_clients.py --env dev register --client-id dev-e2e-main
-.venv/bin/python cdk/scripts/manage_clients.py --env dev grant --client-id dev-e2e-main \
-  --operations platforms:read style_presets:read projects:read projects:write events:read events:write \
-  info:read info:write documents:read documents:write jobs:create jobs:regenerate jobs:read \
-  candidates:read owners:delete
-# dev-e2e-noperm は register だけ。dev-e2e-other は main と同じく register と grant
+.venv/bin/python cdk/scripts/manage_clients.py --env dev register --client-id dev-e2e-other
+```
+
+2.x より前に登録した環境（dev の `dev-e2e-main`、`dev-e2e-other`、Rails アプリ用の登録など）では、登録とトークンをそのまま使える。旧版が保存した操作の許可は読まないので、2.x で増えた Project、Event、Info、Document の操作も、デプロイの直後から呼べる。登録を作り直す必要はないが、作り直して再発行してもよい。旧版で 403 の確認に使った `dev-e2e-noperm`（`TOKEN_NO_PERMISSION`）は不要になり、いまはすべての操作を呼べるので、トークンを失効させる。
+
+```sh
+.venv/bin/python cdk/scripts/manage_clients.py --env dev revoke-token --client-id dev-e2e-noperm --token <dev-e2e-noperm のトークン>
 ```
 
 - `manage_clients.py` は boto3 と `message_api` を使うので、プロジェクトの `.venv` で `PYTHONPATH=src` を付けて実行する。
-- `--operations` には操作名を空白区切りの別々の引数で渡す（1 つの引用符で囲むと「未知の操作」になる）。
 - **API キーも `register` が作る。** REST API の API キーの取得元が `AUTHORIZER` なので、`register` が出す `usage_identifier_key` と同じ値の API キーを Usage Plan `message-api-<env>` に関連付けないと、全操作が 403 になる。`register` は、API キー（名前 `message-api-<env>-<client-id>`）の作成と関連付けまで行う。冪等で、再実行しても増えない。API キーが無い登録済みの API_Client（2026-12-12 の最初の実行で、`register` が API キーを作らなかった時点のもの）には、次を実行する。トークンも API キーの値も表示しない。
 ```sh
 export PYTHONPATH=src
@@ -346,7 +345,7 @@ export PYTHONPATH=src
 トークンは `register` の出力にしか出ず、再表示できない。出力を端末やログに残さず、git 管理外の `verification/.dev-tokens.env`（`.gitignore` 済み、`chmod 600`）に次の 1 行で保存する。値はこの手順書にもコミットにも書かない。
 
 ```sh
-export MESSAGE_API_TOKEN=... TOKEN=... TOKEN_NO_PERMISSION=... TOKEN_OTHER=...
+export MESSAGE_API_TOKEN=... TOKEN=... TOKEN_OTHER=...
 ```
 
 なくした場合は `manage_clients.py reissue` で発行し直し、古いトークンを `revoke-token` で失効させる。
@@ -363,7 +362,7 @@ ruby verification/examples/03_generate.rb      # 01〜07 も同じ
 
 - `--skip-mock`: 名前に `mock` を含むシナリオ（入力の `[mock:...]` で Mock_Model の結果を引き出すもの）を外す。実モデルには効かないので、必ず付ける。
 - `--skip-nondeterministic`: `real_model: skip` の印があるシナリオ（`proofread_normal`、`proofread_with_no_change_returns_empty_changes`。校正後の本文と変更一覧を固定値で比べる）を外す。外した名前は標準エラーに出る。Mock_Model に向けた実行では付けない（付けなければ印のあるシナリオも実行する）。
-- `--skip-gateway` は付けない。本物の API Gateway なので、401・403 の共通形式もここで確かめられる。
+- `--skip-gateway` は付けない。本物の API Gateway なので、401 の共通形式もここで確かめられる。
 - 流量上限（10 件/秒、バースト 20）: 実行器はリクエストを順に 1 件ずつ送り、1 件あたり 0.1〜数秒かかるため、上限には当たらない。日次上限（1,000 件）に数えるのは生成・校正・再生成だけ。1 回の全シナリオ実行で作る Generation_Job の数を確かめてから、1 日の実行回数を決める。
 
 ### 4. 後始末
@@ -383,5 +382,7 @@ ruby verification/examples/03_generate.rb      # 01〜07 も同じ
 | シナリオの静的検査 | `pytest tests/unit/test_scenarios_static.py` | 全件成功 |
 | 全シナリオ | `ruby verification/run_scenarios.rb` | 成功 232 件、失敗 0 件（ステップ 977 件、未実行 0 件）、終了コード 0 |
 | examples | `ruby verification/examples/0N_*.rb`（N は 1〜7） | 7 件とも終了コード 0 |
+
+3 回目の最終レビューの修正（Info の key の文字、曜日の表記、認可の作り直し）の後に、同じ手順（`TOKEN` と `TOKEN_OTHER` の 2 つだけ）で実行した結果は、全シナリオが成功 231 件、失敗 0 件（ステップ 1,072 件、未実行 0 件）、終了コード 0、実行器の単体テストが 19 件、Sample_Client の単体テストが 26 件、どちらも失敗 0 件だった。権限のないトークンで 403 を確かめていた 1 件（`auth_no_permission_cannot_create_anything`）を除いたので、シナリオは 1 件減った。
 
 SAM Local（`--no-sam` なし）と、デプロイ済みの dev 環境は、この記録の時点では実行していない（Docker と dev への操作が必要なため）。dev に向ける前に、`cdk/scripts/purge_legacy_items.py --env dev --dry-run` で旧項目を確かめる（`OPERATION.md` のデプロイ順序）。

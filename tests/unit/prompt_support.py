@@ -44,6 +44,7 @@ def make_context(
         project_documents or [],
         event_documents or [],
         budget_chars=budget,
+        output_language="ja",
     )
 
 

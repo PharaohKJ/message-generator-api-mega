@@ -1,4 +1,4 @@
-"""運用者が API_Client を登録・管理するコマンド（要件 1.3、1.8、21.8、22.1、22.2）。
+"""運用者が API_Client を登録・管理するコマンド（要件 1.8、21.8、22.1、22.2）。
 
 ``message_api.app.client_admin`` の関数を、環境のテーブルに対して呼ぶだけの薄い入口。
 これまで関数だけがあり、本番のテーブルに API_Client を登録する手段がなかった。
@@ -6,8 +6,6 @@
 使い方（AWS の認証情報と、テーブルへの読み書き権限がある環境で実行する）:
 
     python scripts/manage_clients.py --env dev register --client-id rails-app
-    python scripts/manage_clients.py --env dev grant --client-id rails-app \\
-        --operations jobs:create jobs:read candidates:read
     python scripts/manage_clients.py --env dev set-limits --client-id rails-app \\
         --retention-days 180 --rate-limit-per-second 20 --daily-job-limit 5000
     python scripts/manage_clients.py --env dev reissue --client-id rails-app
@@ -20,6 +18,10 @@ URL は CloudFormation スタック ``message-api-<env>-compute`` の出力 ``Re
 
 ``register`` と ``reissue`` が表示する認証情報（トークン）は、この 1 回しか表示されない。
 保存するのは SHA-256 のハッシュだけなので、再表示はできない。
+操作ごとの許可はない。登録した API_Client は、すべての ``/v1`` の操作を呼べる。API_Client の
+間の分離は、データのキー（``CLIENT#<client_id>#...``）で行う（別の API_Client が作ったデータは
+読めず、書けず、消せない）。
+
 ``register`` が表示する流量キー（usage_identifier_key）は、同じ値の API キーを作って
 Usage Plan に関連付けるときに使う（cdk/README.md の「API_Client の登録」）。
 """
@@ -39,7 +41,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import ENV_NAMES, get_env_config  # noqa: E402
 from message_api.app import client_admin  # noqa: E402
 from message_api.domain.api_client import (  # noqa: E402
-    ALL_OPERATIONS,
     DEFAULT_DAILY_JOB_LIMIT,
     DEFAULT_RATE_LIMIT_PER_SECOND,
     DEFAULT_RETENTION_DAYS,
@@ -71,15 +72,6 @@ def build_parser() -> argparse.ArgumentParser:
         "--rate-limit-per-second", type=int, default=DEFAULT_RATE_LIMIT_PER_SECOND
     )
     register.add_argument("--daily-job-limit", type=int, default=DEFAULT_DAILY_JOB_LIMIT)
-
-    operations_help = f"操作名（{', '.join(sorted(ALL_OPERATIONS))}）"
-    for name, help_text in (
-        ("grant", "操作の呼び出しを許可する"),
-        ("revoke-operations", "操作の許可を取り消す"),
-    ):
-        command = sub.add_parser(name, help=help_text)
-        command.add_argument("--client-id", required=True)
-        command.add_argument("--operations", nargs="+", required=True, help=operations_help)
 
     set_limits = sub.add_parser("set-limits", help="保持期間と流量の上限を設定する")
     set_limits.add_argument("--client-id", required=True)
@@ -307,7 +299,6 @@ def _run(args: argparse.Namespace, store: Any, apigw: Any = None, cfn: Any = Non
         config = store.get_client(args.client_id)
         print(f"登録しました: client_id={args.client_id}")
         print(f"usage_identifier_key={config.usage_identifier_key}")
-        print("許可する操作は空です。grant で追加してください。")
         result = None
         failure: Exception | None = None
         try:
@@ -336,12 +327,6 @@ def _run(args: argparse.Namespace, store: Any, apigw: Any = None, cfn: Any = Non
             ensure_api_key(apigw, args.env, args.client_id, config.usage_identifier_key),
             args.env,
         )
-    elif args.command == "grant":
-        client_admin.grant_operations(store, args.client_id, args.operations)
-        print(f"許可しました: {args.client_id}: {' '.join(args.operations)}")
-    elif args.command == "revoke-operations":
-        client_admin.revoke_operations(store, args.client_id, args.operations)
-        print(f"取り消しました: {args.client_id}: {' '.join(args.operations)}")
     elif args.command == "set-limits":
         client_admin.set_limits(
             store,

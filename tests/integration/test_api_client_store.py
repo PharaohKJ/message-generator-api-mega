@@ -45,7 +45,6 @@ def store() -> Iterator[DynamoApiClientStore]:
 
 CONFIG = ApiClientConfig(
     "client-a",
-    allowed_operations=frozenset({"jobs:create", "jobs:read"}),
     retention_days=30,
     rate_limit_per_second=5,
     daily_job_limit=200,
@@ -83,13 +82,27 @@ def test_reissue_keeps_old_valid_until_revoked(store: DynamoApiClientStore) -> N
     assert remaining.token_hashes == (hash_token("new"),)
 
 
-def test_permission_change_is_reflected_and_keeps_tokens(store: DynamoApiClientStore) -> None:
+def test_limit_change_is_reflected_and_keeps_tokens(store: DynamoApiClientStore) -> None:
     store.put_client(CONFIG)
     store.add_token("client-a", hash_token("t"))
     store.put_client(ApiClientConfig("client-a", usage_identifier_key="key-a"))
     found = store.get_by_token_hash(hash_token("t"))
     assert found is not None
-    assert found.allowed_operations == frozenset()
+    assert (found.retention_days, found.daily_job_limit) == (365, 1000)
+    assert found.token_hashes == (hash_token("t"),)
+
+
+def test_profile_written_by_an_older_version_is_read_without_operations(
+    store: DynamoApiClientStore,
+) -> None:
+    """旧版が保存した ``allowed_operations`` の属性は読まない（操作ごとの許可はない）。"""
+    store.put_client(CONFIG)
+    store._table.update_item(  # noqa: SLF001
+        Key={"PK": "CLIENT#client-a", "SK": "PROFILE"},
+        UpdateExpression="SET allowed_operations = :o",
+        ExpressionAttributeValues={":o": ["jobs:read"]},
+    )
+    assert store.get_client("client-a") == CONFIG
 
 
 def test_clients_are_isolated(store: DynamoApiClientStore) -> None:

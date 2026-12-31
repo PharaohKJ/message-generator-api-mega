@@ -32,7 +32,6 @@ def make_event(authorization: str | None) -> dict[str, Any]:
 
 CLIENT = ApiClientConfig(
     "client-a",
-    allowed_operations=frozenset({"jobs:create", "jobs:read"}),
     retention_days=90,
     daily_job_limit=500,
     usage_identifier_key="usage-key-a",
@@ -76,17 +75,18 @@ def test_header_name_and_scheme_are_case_insensitive() -> None:
     assert extract_token({"headers": {"Authorization": "bearer tok"}}) == "tok"
 
 
-def test_policy_allows_the_called_permitted_route() -> None:
+def test_policy_allows_every_route_of_the_stage() -> None:
+    """操作ごとの許可はない。ステージのすべての経路を許可する（要件 1.2）。"""
     response = authorize(make_event("Bearer new"), FakeStore(CLIENT))
-    assert statements(response, "Allow") == [f"{BASE}/POST/v1/projects/*/generation-jobs"]
+    assert statements(response, "Allow") == [f"{BASE}/*"]
     assert statements(response, "Deny") == []
 
 
-def test_client_with_no_permission_gets_only_deny() -> None:
+def test_newly_registered_client_is_allowed_too() -> None:
     client = ApiClientConfig("c", token_hashes=(hash_token("t"),))
     response = authorize(make_event("Bearer t"), FakeStore(client))
-    assert statements(response, "Allow") == []
-    assert len(statements(response, "Deny")) == 1
+    assert statements(response, "Allow") == [f"{BASE}/*"]
+    assert statements(response, "Deny") == []
 
 
 def test_context_and_usage_identifier_key() -> None:
@@ -94,7 +94,6 @@ def test_context_and_usage_identifier_key() -> None:
     assert response["usageIdentifierKey"] == "usage-key-a"
     assert response["context"] == {
         "api_client_id": "client-a",
-        "allowed_operations": "jobs:create,jobs:read",
         "retention_days": 90,
         "daily_job_limit": 500,
     }

@@ -9,7 +9,7 @@
 # 形式は scenarios/SCHEMA.md に従う。Ruby の標準ライブラリだけを使う（gem には依存しない）。
 #
 # 使い方:
-#   MESSAGE_API_BASE_URL=http://127.0.0.1:3000 TOKEN=... TOKEN_NO_PERMISSION=... TOKEN_OTHER=... \
+#   MESSAGE_API_BASE_URL=http://127.0.0.1:3000 TOKEN=... TOKEN_OTHER=... \
 #     ruby verification/run_scenarios.rb [オプション]
 #
 # オプション:
@@ -19,7 +19,7 @@
 #   --skip-mock         名前に mock を含むシナリオを外す（実際の生成モデルに向けるとき）
 #   --skip-nondeterministic  real_model: skip の印があるシナリオを外す（実際の生成モデルは文面が毎回変わり、
 #                       固定の文面や変更一覧を期待するシナリオが成立しないため）。外した件数を表示する
-#   --skip-gateway      gateway: true の印があるステップ（API Gateway の 401・403 の応答に依存するもの）を
+#   --skip-gateway      gateway: true の印があるステップ（API Gateway の 401 の応答に依存するもの）を
 #                       外す（SAM Local は本物の API Gateway と違う応答を返すため）。外した件数と理由を表示する
 #   --list              実行せず、シナリオの一覧を表示する
 #   --timeout SECONDS   1 リクエストの待ち時間（既定 60 秒）
@@ -44,7 +44,7 @@ module ScenarioRunner
 
   DEFAULT_DIR = File.join(__dir__, "scenarios")
   DEFAULT_TIMEOUT = 60
-  TOKEN_VARS = %w[TOKEN TOKEN_NO_PERMISSION TOKEN_OTHER].freeze
+  TOKEN_VARS = %w[TOKEN TOKEN_OTHER].freeze
   CATEGORIES = %w[normal invalid_input idempotent_retry auth_failure behavior].freeze
   REAL_MODEL_VALUES = %w[skip].freeze
   METHODS = %w[GET POST PUT PATCH DELETE].freeze
@@ -271,7 +271,7 @@ module ScenarioRunner
 
   # 1 つのシナリオを実行する。置き換え（${...}、{名前}）はシナリオごとの状態を持つ。
   class ScenarioRun
-    DOLLAR = /\$\{(TOKEN_NO_PERMISSION|TOKEN_OTHER|TOKEN|RANDOM_ID|IDEMPOTENCY_KEY:[^}]+)\}/
+    DOLLAR = /\$\{(TOKEN_OTHER|TOKEN|RANDOM_ID|IDEMPOTENCY_KEY:[^}]+)\}/
     REF = /\{([A-Za-z_]\w*)\}/
 
     def initialize(scenario, base_url:, env:, http:, skip_gateway: false)
@@ -529,7 +529,7 @@ module ScenarioRunner
       diff = result.failures.find { |f| f[:label] == "HTTP ステータス" }
       return nil unless diff && [401, 403].include?(status)
 
-      "認証・認可に失敗しています。環境変数 TOKEN、TOKEN_NO_PERMISSION、TOKEN_OTHER の値と接続先を確かめてください。"
+      "認証・認可に失敗しています。環境変数 TOKEN、TOKEN_OTHER の値と接続先を確かめてください。"
     end
 
     # エラー応答なら、error_code と message を添える
@@ -545,7 +545,7 @@ module ScenarioRunner
                 "失敗 #{totals[:failed_steps]} 件、未実行 #{totals[:unexecuted_steps]} 件）"
       if totals[:skipped_steps].positive?
         @out.puts "除外: ステップ #{totals[:skipped_steps]} 件（シナリオ #{totals[:excluded]} 件は全ステップが対象）" \
-                  "（理由: --skip-gateway。API Gateway の 401・403 の応答に依存するステップで、" \
+                  "（理由: --skip-gateway。API Gateway の 401 の応答に依存するステップで、" \
                   "SAM Local は本物と違う応答を返す。local_gateway.py 経由と CDK のテストで確かめる）"
       end
       return if failed_names.empty?

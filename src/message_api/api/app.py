@@ -7,8 +7,8 @@
 - Info のパスの key に、ルートに一致しない文字（key に使えない文字）があれば、振り分けの前に
   エンコードし直して、未知のパスの 404 ではなく key の検証の 400 にする
   （``route_support.encode_info_key_path``）。
-- ユースケース層は ``Dispatcher`` を介して呼ぶ。認証と権限の判定は API Gateway とオーソライザーの
-  担当で、ここでは ``requestContext.authorizer`` の context を読むだけにする
+- ユースケース層は ``Dispatcher`` を介して呼ぶ。認証は API Gateway とオーソライザーの担当で、
+  ここでは ``requestContext.authorizer`` の context から呼び出し元の API_Client を読むだけにする
   （``route_support.py``）。
 """
 

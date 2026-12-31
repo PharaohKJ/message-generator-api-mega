@@ -12,7 +12,6 @@ from message_api.domain.api_client import (
     ApiClientConfig,
     authenticate,
     hash_token,
-    is_allowed,
     operation_for,
     verify_token,
 )
@@ -73,15 +72,15 @@ def test_routes_cover_all_operations() -> None:
     assert {operation for _, _, operation in ROUTES} == ALL_OPERATIONS
 
 
-def test_new_client_allows_nothing() -> None:
+def test_new_client_has_default_limits_and_no_operation_permissions() -> None:
+    """操作ごとの許可は持たない（要件 1.2）。設定は保持期間と流量の上限だけ。"""
     client = ApiClientConfig(client_id="a")
-    assert client.allowed_operations == frozenset()
+    assert not hasattr(client, "allowed_operations")
     assert (client.retention_days, client.rate_limit_per_second, client.daily_job_limit) == (
         365,
         10,
         1000,
     )
-    assert not any(is_allowed(client, op) for op in ALL_OPERATIONS)
 
 
 @pytest.mark.parametrize(
@@ -93,7 +92,6 @@ def test_new_client_allows_nothing() -> None:
         {"rate_limit_per_second": 1001},
         {"daily_job_limit": 0},
         {"daily_job_limit": 1_000_001},
-        {"allowed_operations": frozenset({"jobs:unknown"})},
     ],
 )
 def test_config_rejects_out_of_range(kwargs: dict[str, object]) -> None:
@@ -126,13 +124,6 @@ def test_authenticate_rejects_unknown_empty_and_revoked() -> None:
     assert authenticate("old", [client]) is None
     assert authenticate("", [client]) is None
     assert authenticate("new", []) is None
-
-
-def test_is_allowed() -> None:
-    client = ApiClientConfig("a", allowed_operations=frozenset({"jobs:read"}))
-    assert is_allowed(client, "jobs:read")
-    assert not is_allowed(client, "jobs:create")
-    assert not is_allowed(client, None)
 
 
 def test_routes_に重複がなく_操作ごとの数が_design_の表と一致する() -> None:

@@ -1,8 +1,9 @@
 """ルートが共有する部品（観測、本文・呼び出し元・クエリの読み取り、エラー応答）。
 
-``app.py`` と ``routes/*.py`` が使う。認証と権限の判定は API Gateway とオーソライザーの担当で、
-ここでは ``requestContext.authorizer`` の context を読む。あわせて、ルートの操作が context の
-``allowed_operations`` にないときは 403 にする（``observed``）。
+``app.py`` と ``routes/*.py`` が使う。認証は API Gateway とオーソライザーの担当で、ここでは
+``requestContext.authorizer`` の context から呼び出し元の API_Client を読む。操作ごとの許可はない。
+ユースケースは、呼び出し元の API_Client と ``owner_id`` の組から作ったキーだけでデータを読み書き
+するので、別の API_Client のデータには到達しない。
 
 入力の検証は Powertools の ``enable_validation`` ではなく ``validation.py`` と
 ``validation_resources.py`` で行う。複数の問題の集約、unsupported_value と invalid_request の
@@ -157,19 +158,16 @@ def _reject_constant(name: str) -> Any:
 def read_caller(event: Mapping[str, Any]) -> CallerContext:
     """``requestContext.authorizer`` の context から呼び出し元の情報を読む。
 
-    オーソライザーが渡す値は ``api_client_id`` と、許可した操作のカンマ区切り
-    ``allowed_operations``。``api_client_id`` がなければ認証を確認できないので 401 にする。
+    オーソライザーが渡す値は ``api_client_id``、``retention_days``、``daily_job_limit``。
+    ``api_client_id`` がなければ認証を確認できないので 401 にする。
     """
     request_context = event.get("requestContext") or {}
     authorizer = request_context.get("authorizer") or {}
     client_id = authorizer.get("api_client_id")
     if not isinstance(client_id, str) or not client_id:
         raise ApiError(build_error(ErrorCode.UNAUTHORIZED, "認証情報を確認できません"))
-    operations = authorizer.get("allowed_operations") or ""
-    allowed = frozenset(op for op in str(operations).split(",") if op)
     return CallerContext(
         api_client_id=client_id,
-        allowed_operations=allowed,
         retention_days=_optional_positive_int(authorizer.get("retention_days")),
         daily_job_limit=_optional_positive_int(authorizer.get("daily_job_limit")),
     )
@@ -182,20 +180,6 @@ def _optional_positive_int(value: Any) -> int | None:
     except (TypeError, ValueError):
         return None
     return number if number >= 1 else None
-
-
-def ensure_operation_allowed(event: Mapping[str, Any], operation: str) -> None:
-    """オーソライザーの context の ``allowed_operations`` に操作がなければ 403 にする。
-
-    許可の判定は API Gateway がオーソライザーのポリシーで行う。ポリシーは呼ばれた経路 1 つだけを
-    対象にするので、オーソライザーのキャッシュが経路をまたいで共有されると、上位の経路の Allow
-    （例 ``GET /v1/projects/*``）が配下の経路にも一致してしまう。ここで同じ判定をもう一度行い、
-    キャッシュの設定によらず、許可していない操作を通さないようにする。
-    """
-    authorizer = (event.get("requestContext") or {}).get("authorizer") or {}
-    operations = str(authorizer.get("allowed_operations") or "").split(",")
-    if operation not in operations:
-        raise ApiError(build_error(ErrorCode.FORBIDDEN, "この操作は許可されていません"))
 
 
 def authorizer_client_id(event: Mapping[str, Any]) -> str | None:
@@ -308,9 +292,8 @@ def encode_info_key_path(event: Mapping[str, Any]) -> Mapping[str, Any]:
 def observed(app: APIGatewayRestResolver, operation: str) -> Callable[[_F], _F]:
     """ルートをログとメトリクスの記録で囲む（ヘルスチェックには付けない。要件 23.1、23.4）。
 
-    認証済みの呼び出し（context に ``api_client_id`` がある）では、操作が ``allowed_operations``
-    にあることを確かめる（``ensure_operation_allowed``）。context がなければ、ルートが
-    ``read_caller`` で 401 にする。ユースケースが変換しなかった repository の例外は、
+    ``operation`` は、ログとメトリクスに記録する操作名。context に ``api_client_id`` がなければ、
+    ルートが ``read_caller`` で 401 にする。ユースケースが変換しなかった repository の例外は、
     ``translate_repository_errors`` で共通のエラー形式にする。
     """
 
@@ -322,8 +305,6 @@ def observed(app: APIGatewayRestResolver, operation: str) -> Callable[[_F], _F]:
                 obs.api_client_id = authorizer_client_id(raw_event)
                 token = _CURRENT_OBSERVATION.set(obs)
                 try:
-                    if obs.api_client_id is not None:
-                        ensure_operation_allowed(raw_event, operation)
                     with translate_repository_errors():
                         return func(*args, **kwargs)
                 except ApiError as exc:

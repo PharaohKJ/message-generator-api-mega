@@ -32,16 +32,12 @@ class CallerContext:
     """オーソライザーが渡した呼び出し元の情報（``requestContext.authorizer``）。
 
     Attributes:
-        api_client_id: API_Client の識別子。
-        allowed_operations: 運用者が許可した操作の集合。許可の判定は API Gateway と
-            オーソライザーの担当。API 層は、ルートの操作がこの集合にないときに 403 にする
-            （``route_support.observed``。オーソライザーのキャッシュが経路をまたいだときの備え）。
+        api_client_id: API_Client の識別子。データのキーに入り、別の API_Client のデータと分ける。
         retention_days: API_Client の保持期間（日）。オーソライザーの context にあるときだけ持つ。
         daily_job_limit: 1 日あたりの作成数の上限。オーソライザーの context にあるときだけ持つ。
     """
 
     api_client_id: str
-    allowed_operations: frozenset[str] = frozenset()
     retention_days: int | None = None
     daily_job_limit: int | None = None
 

@@ -46,10 +46,10 @@ steps:
         $.items: {count: "{platform_count}"}
 ---
 name: platforms_auth_failure
-description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。
+description: トークンなしと不正なトークンは 401 になる。一覧は設定の内容で、API_Client ごとのデータを持たない。
 operation: listPlatforms
 category: auth_failure
-requirements: ["1.1", "1.2"]
+requirements: ["1.1"]
 steps:
   - request:
       method: GET
@@ -70,17 +70,6 @@ steps:
       status: 401
       json:
         $.error_code: unauthorized
-        $.retryable: false
-  - request:
-      method: GET
-      path: /v1/platforms
-      headers:
-        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
-    gateway: true
-    expect:
-      status: 403
-      json:
-        $.error_code: forbidden
         $.retryable: false
 ---
 name: style_presets_normal
@@ -135,10 +124,10 @@ steps:
         $.items: {count: "{preset_count}"}
 ---
 name: style_presets_auth_failure
-description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。
+description: トークンなしと不正なトークンは 401 になる。一覧は設定の内容で、API_Client ごとのデータを持たない。
 operation: listStylePresets
 category: auth_failure
-requirements: ["1.1", "1.2"]
+requirements: ["1.1"]
 steps:
   - request:
       method: GET
@@ -159,15 +148,4 @@ steps:
       status: 401
       json:
         $.error_code: unauthorized
-        $.retryable: false
-  - request:
-      method: GET
-      path: /v1/style-presets
-      headers:
-        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
-    gateway: true
-    expect:
-      status: 403
-      json:
-        $.error_code: forbidden
         $.retryable: false

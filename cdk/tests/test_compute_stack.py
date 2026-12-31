@@ -141,9 +141,8 @@ def test_authorizer_is_attached_except_health() -> None:
         "AWS::ApiGateway::Authorizer",
         {
             "Type": "REQUEST",
-            "IdentitySource": (
-                "method.request.header.Authorization,context.httpMethod,context.resourcePath"
-            ),
+            # キャッシュはトークンごと（ポリシーはステージのすべての経路を許可する）
+            "IdentitySource": "method.request.header.Authorization",
             "AuthorizerResultTtlInSeconds": 60,
         },
     )
@@ -303,7 +302,7 @@ def test_operations_match_openapi_paths() -> None:
 
 
 def test_operations_match_routes() -> None:
-    """OPERATIONS の /health 以外が、オーソライザーの ROUTES（権限の表）と一致する。"""
+    """OPERATIONS の /health 以外が、ROUTES（経路と操作名の表）と一致する。"""
     from message_api.domain.api_client import ROUTES
 
     routes = {(path.strip("/"), method) for method, path, _ in ROUTES}

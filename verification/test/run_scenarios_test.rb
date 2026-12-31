@@ -9,7 +9,7 @@ require "tmpdir"
 require_relative "../run_scenarios"
 
 class RunScenariosTest < Minitest::Test
-  ENV_TOKENS = { "TOKEN" => "secret-token", "TOKEN_NO_PERMISSION" => "t2", "TOKEN_OTHER" => "t3" }.freeze
+  ENV_TOKENS = { "TOKEN" => "secret-token", "TOKEN_OTHER" => "t3" }.freeze
 
   # 決めた応答を順に返し、受け取ったリクエストを記録する偽の HTTP 層
   class FakeHttp

@@ -37,7 +37,7 @@ class Basis:
 def find(body: str, basis: Basis | None, *, target=ConsistencyTarget.CANDIDATE):  # noqa: ANN201
     basis = basis or Basis()
     return find_consistency_warnings(
-        body, (basis.start_at, basis.end_at), basis.refs(), target=target
+        body, (basis.start_at, basis.end_at), basis.refs(), target=target, language="ja"
     )
 
 

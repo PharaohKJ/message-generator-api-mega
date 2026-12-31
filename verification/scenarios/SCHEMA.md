@@ -15,7 +15,7 @@
 | `name` | はい | シナリオの名前。全ファイルで一意。 |
 | `description` | はい | 何を確かめるかの 1 文。 |
 | `operation` | はい | 主に確かめる操作の `operationId`（OpenAPI の定義と同じ）。 |
-| `category` | はい | 区分。`normal`（正常）、`invalid_input`（入力の検証の失敗）、`idempotent_retry`（冪等な再送。GET では同じ操作の繰り返し）、`auth_failure`（認証の失敗）、`behavior`（上の 4 つに入らない、操作に固有の挙動。Mock_Model のしるし、別の API_Client のデータの隔離など）。 |
+| `category` | はい | 区分。`normal`（正常）、`invalid_input`（入力の検証の失敗）、`idempotent_retry`（冪等な再送。GET では同じ操作の繰り返し）、`auth_failure`（認証と認可の失敗。401 と、別の API_Client からデータに届かないこと）、`behavior`（上の 4 つに入らない、操作に固有の挙動。Mock_Model のしるし、別の API_Client のデータの隔離など）。 |
 | `requirements` | はい | 関連する要件の受け入れ基準の番号（例: `"15.3"`）の配列。 |
 | `steps` | はい | ステップの配列（1 件以上）。 |
 | `real_model` | いいえ | `skip` なら、実際の生成モデル（Bedrock）では成立しないシナリオ。固定の文面や変更一覧など、Mock_Model の決まった出力に依存する期待を持つ。`run_scenarios.rb --skip-nondeterministic` で実行から外す。Mock_Model に向けた実行では、印があっても実行する。既定は印なし。 |
@@ -28,7 +28,7 @@
 | `expect` | はい | 期待する応答。 |
 | `capture` | いいえ | 応答から値を取り込み、後続のステップで `{名前}` として使う。 |
 | `reuse_idempotency_key` | いいえ | 名前。この名前で前のステップが採番した Idempotency-Key を、このステップの `Idempotency-Key` ヘッダに入れる（再送）。前のステップのヘッダには `Idempotency-Key: "${IDEMPOTENCY_KEY:名前}"` と書く。 |
-| `gateway` | いいえ | `true` なら、API Gateway が返す 401・403 の応答（認証失敗の本文と、authorizer の例外の 401 への変換）に依存するステップ。`run_scenarios.rb --skip-gateway` で実行から外す（SAM Local は本物と違う応答を返すため）。`auth_failure` の区分で 401 または 403 を期待するステップに付ける。既定は `false`。 |
+| `gateway` | いいえ | `true` なら、API Gateway が返す 401 の応答（認証失敗の本文と、authorizer の例外の 401 への変換）に依存するステップ。`run_scenarios.rb --skip-gateway` で実行から外す（SAM Local は本物と違う応答を返すため）。`auth_failure` の区分で 401 を期待するステップに付ける。既定は `false`。 |
 
 ### request
 
@@ -46,8 +46,7 @@
 | 書き方 | 置き換える値 |
 |---|---|
 | `${TOKEN}` | 環境変数 `TOKEN`。正常に使える API_Client のトークン。 |
-| `${TOKEN_NO_PERMISSION}` | 環境変数 `TOKEN_NO_PERMISSION`。認証はできるが、どの操作も許可されていない API_Client のトークン（403 の確認用）。 |
-| `${TOKEN_OTHER}` | 環境変数 `TOKEN_OTHER`。`TOKEN` とは別の API_Client のトークン。すべての操作を許可されている。 |
+| `${TOKEN_OTHER}` | 環境変数 `TOKEN_OTHER`。`TOKEN` とは別の API_Client のトークン。操作ごとの許可はないので、どの操作も呼べる。 |
 | `${RANDOM_ID}` | 実行ごと、シナリオごとに 1 回採番するランダムな文字列（英小文字と数字だけ、16 文字程度）。同じシナリオの中では同じ値。Owner_ID、Correlation_ID を実行ごとに分けるために使う。 |
 | `${IDEMPOTENCY_KEY:名前}` | シナリオごとに、名前ごとに 1 回採番する Idempotency-Key（実行ごとに一意）。同じシナリオの中で同じ名前は同じ値。 |
 
@@ -152,7 +151,7 @@ steps:
 | createGenerationJob、createRegeneration | ○ | ○ | ○（`Idempotency-Key` の再送） | ○ |
 | deleteOwnerData | ○ | ○ | ○ | ○ |
 
-認証の失敗（`auth_failure`）は、すべての `/v1` の操作について `13_auth.yaml` にある（`listPlatforms` と `listStylePresets` は `02_catalog.yaml`）。
+認証と認可の失敗（`auth_failure`）は、すべての `/v1` の操作について `13_auth.yaml` にある（`listPlatforms` と `listStylePresets` は `02_catalog.yaml`）。操作ごとの許可はないので、403 は確かめない。各シナリオは、トークンなしと不正なトークンの 401 に加えて、`TOKEN` の API_Client が作ったデータに、別の API_Client（`TOKEN_OTHER`）から同じ `owner_id` で届かないこと（404、または一覧に現れないこと）を確かめる。`listPlatforms` と `listStylePresets` は API_Client ごとのデータを持たないので、401 だけを確かめる。
 
 ## Mock_Model のしるし
 

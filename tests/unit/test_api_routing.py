@@ -27,13 +27,12 @@ from message_api.api.validation import (
 )
 from message_api.api.validation_resources import INFO_KEY_SYMBOLS
 from message_api.app.ports import ConcurrentUpdateError, StorageUnavailableError
-from message_api.domain.api_client import ALL_OPERATIONS, ROUTES
+from message_api.domain.api_client import ROUTES
 from message_api.domain.enums import ErrorCode, GenerationMode
 from message_api.domain.errors import ApiError, build_error
 
-# オーソライザーが context に入れる、すべての操作を許可した API_Client の allowed_operations
-ALL_ALLOWED = ",".join(sorted(ALL_OPERATIONS))
-AUTHORIZER = {"api_client_id": "client-1", "allowed_operations": ALL_ALLOWED}
+# オーソライザーが context に入れる値（操作ごとの許可はない）
+AUTHORIZER = {"api_client_id": "client-1"}
 
 
 class FakeDispatcher:
@@ -199,7 +198,7 @@ def test_simple_routes_reach_dispatcher(
     name, params = dispatcher.calls[-1]
     assert name == operation
     assert len(params) == args
-    assert params[0] == CallerContext("client-1", ALL_OPERATIONS)
+    assert params[0] == CallerContext("client-1")
     if args == 2:
         assert params[1] == path.rsplit("/", 1)[1]
 
@@ -309,23 +308,20 @@ def test_missing_authorizer_context_is_401(app: Any, dispatcher: FakeDispatcher)
     assert dispatcher.calls == []
 
 
-def test_allowed_operations_にない操作は_403_でユースケースを呼ばない(
+def test_操作ごとの許可はなく_認証済みならどの操作もユースケースに届く(
     app: Any, dispatcher: FakeDispatcher
 ) -> None:
-    """オーソライザーのキャッシュが経路をまたいで共有されたときの備え（API 層の重ねた判定）。"""
-    only_projects = {"api_client_id": "client-1", "allowed_operations": "projects:read"}
-    for path in ("/v1/projects/prj_1/info/k", "/v1/projects/prj_1/events/evt_1/documents"):
-        status, body, _ = call(
-            app, make_event("GET", path, query=OWNER_QUERY, authorizer=only_projects)
-        )
-        assert (status, body["error_code"], body["retryable"]) == (403, "forbidden", False)
-        assert body["message"] == "この操作は許可されていません"
-    assert dispatcher.calls == []
-    status, _, _ = call(
-        app, make_event("GET", "/v1/projects/prj_1", query=OWNER_QUERY, authorizer=only_projects)
-    )
-    assert status == 200
-    assert [name for name, _ in dispatcher.calls] == ["get_project"]
+    """context に旧版の ``allowed_operations`` が残っていても、見ずに呼び出し元だけを渡す。"""
+    old_context = {"api_client_id": "client-b", "allowed_operations": "projects:read"}
+    for path, name in (
+        ("/v1/projects/prj_1/info/k", "get_info"),
+        ("/v1/projects/prj_1/events/evt_1/documents", "list_documents"),
+    ):
+        status, _, _ = call(app, make_event("GET", path, query=OWNER_QUERY, authorizer=old_context))
+        assert status == 200
+        called, params = dispatcher.calls[-1]
+        assert called == name
+        assert params[0] == CallerContext("client-b")
 
 
 @pytest.mark.parametrize(
@@ -652,7 +648,7 @@ def test_204_は本文なしで返す(app: Any, dispatcher: FakeDispatcher) -> N
 
 @pytest.mark.parametrize(
     "path_key",
-    ["会場", "%E4%BC%9A%E5%A0%B4", "参加 費", "%E5%8F%82%E5%8A%A0%20%E8%B2%BB"],
+    ["会場", "%E4%BC%9A%E5%A0%B4", "参加_費", "%E5%8F%82%E5%8A%A0_%E8%B2%BB"],
 )
 def test_info_の_key_はエンコードの有無によらず同じ_key_になる(
     app: Any, dispatcher: FakeDispatcher, path_key: str
@@ -663,7 +659,7 @@ def test_info_の_key_はエンコードの有無によらず同じ_key_にな�
     assert name == "get_info"
     assert (target.project_id, target.event_id) == ("prj_1", None)
     assert key == path_key.replace("%E4%BC%9A%E5%A0%B4", "会場").replace(
-        "%E5%8F%82%E5%8A%A0%20%E8%B2%BB", "参加 費"
+        "%E5%8F%82%E5%8A%A0_%E8%B2%BB", "参加_費"
     )
 
 
@@ -691,6 +687,16 @@ def test_info_の_key_の不正は_400(app: Any, dispatcher: FakeDispatcher) -> 
         "10〜12時",
         "全角\u3000空白",
         "%E4%BC%9A%E5%A0%B4%E3%83%BB%E3%82%A2%E3%82%AF%E3%82%BB%E3%82%B9",
+        # パスの正規化やルーティングで解釈が分かれる半角の文字
+        ".",
+        "..",
+        "%2E%2E",
+        "a.b",
+        "参加 費",
+        "参加費(税込)",
+        "a+b",
+        "a;b",
+        "a:b",
     ],
 )
 def test_info_の_key_に使えない文字はパスが復号済みでも_400(

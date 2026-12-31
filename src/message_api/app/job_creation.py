@@ -874,7 +874,11 @@ class GenerationJobService:
     def _generate(self, model: _RecordingModel, target: _Target, plan: _Plan) -> _Generated:
         """Context を組み立て、生成または校正を行い、後処理を終えた結果を返す。"""
         sources, assembled = load_context(
-            self._projects, target.scope, target.project_id, target.event_id
+            self._projects,
+            target.scope,
+            target.project_id,
+            target.event_id,
+            output_language=plan.style_parameters.output_language,
         )
         event = sources.event
         prompt = Prompt(

@@ -84,10 +84,11 @@ class _Candidate:
     truncated: bool
 
 
-def _info_candidates(kind: str, info: Sequence[InfoItem]) -> list[_Candidate]:
+def _info_candidates(kind: str, info: Sequence[InfoItem], language: str) -> list[_Candidate]:
     ordered = sorted(info, key=lambda item: item.key)
     return [
-        _Candidate(kind, item.key, annotate_iso_value(item.value), False, False) for item in ordered
+        _Candidate(kind, item.key, annotate_iso_value(item.value, language=language), False, False)
+        for item in ordered
     ]
 
 
@@ -111,11 +112,16 @@ def assemble_context(
     project_documents: Sequence[Document],
     event_documents: Sequence[Document],
     *,
+    output_language: str,
     budget_chars: int = CONTEXT_BUDGET_CHARS,
     document_cap_chars: int = CONTEXT_DOCUMENT_CAP_CHARS,
     min_partial_chars: int = CONTEXT_MIN_PARTIAL_CHARS,
 ) -> AssembledContext:
     """Context を組み立てる。
+
+    Event の日時と、ISO 8601 の日付・日時だけの Info の値には、``output_language`` の表記で
+    曜日を添える（``domain/i18n.py``）。
+
     1. 見出し（Project 名、Event 名と日時）は常に入れ、その文字数を予算から引く。
     2. 残りを、Event の Info → Project の Info → Event の Document → Project の Document の順
        に見る。Info は key の昇順、Document は作成の古い順。Event がなければ Event 側は空。
@@ -128,13 +134,23 @@ def assemble_context(
     header = None
     heading_chars = len(project.name)
     if event is not None:
-        starts = None if event.starts_at is None else format_datetime_with_weekday(event.starts_at)
-        ends = None if event.ends_at is None else format_datetime_with_weekday(event.ends_at)
+        starts = (
+            None
+            if event.starts_at is None
+            else format_datetime_with_weekday(event.starts_at, language=output_language)
+        )
+        ends = (
+            None
+            if event.ends_at is None
+            else format_datetime_with_weekday(event.ends_at, language=output_language)
+        )
         header = EventHeader(event.name, starts, ends)
         heading_chars += len(event.name) + len(starts or "") + len(ends or "")
     ordered: list[_Candidate] = [
-        *_info_candidates(KIND_EVENT_INFO, event_info if event is not None else ()),
-        *_info_candidates(KIND_PROJECT_INFO, project_info),
+        *_info_candidates(
+            KIND_EVENT_INFO, event_info if event is not None else (), output_language
+        ),
+        *_info_candidates(KIND_PROJECT_INFO, project_info, output_language),
         *_document_candidates(
             KIND_EVENT_DOCUMENT, event_documents if event is not None else (), document_cap_chars
         ),

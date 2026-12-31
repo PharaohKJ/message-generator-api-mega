@@ -8,7 +8,7 @@
 3. SSM のパラメータ（モデル識別子、Platform_Profile、Style_Preset）を入れる。
    Platform と Style_Preset の中身は ``cdk/settings_data.py`` を読むので、設定データと一致する。
 4. Secrets Manager のシークレット（カーソル署名鍵の元）を入れる。
-5. Test_Scenario 用の API_Client を 3 件登録する（TOKEN、TOKEN_NO_PERMISSION、TOKEN_OTHER）。
+5. Test_Scenario 用の API_Client を 2 件登録する（TOKEN と、別の API_Client の TOKEN_OTHER）。
 
 使い方::
 
@@ -43,11 +43,10 @@ STYLE_PRESETS_PARAMETER = f"/message-api/{ENV_NAME}/style-presets"
 CLIENT_CREDENTIALS_SECRET = f"message-api/{ENV_NAME}/client-credentials"
 
 # Test_Scenario が使うトークン（ローカル専用のダミー値。環境変数で変えられる）
-TOKEN_VARS: dict[str, tuple[str, str, bool]] = {
-    # 環境変数名: (既定のトークン, API_Client の ID, すべての操作を許可するか)
-    "TOKEN": ("local-token-main", "local-client-main", True),
-    "TOKEN_NO_PERMISSION": ("local-token-noperm", "local-client-noperm", False),
-    "TOKEN_OTHER": ("local-token-other", "local-client-other", True),
+TOKEN_VARS: dict[str, tuple[str, str]] = {
+    # 環境変数名: (既定のトークン, API_Client の ID)
+    "TOKEN": ("local-token-main", "local-client-main"),
+    "TOKEN_OTHER": ("local-token-other", "local-client-other"),
 }
 
 
@@ -63,7 +62,7 @@ def set_dummy_credentials() -> None:
 
 def token_values() -> dict[str, str]:
     """各環境変数に使うトークンの値（環境変数に指定があればそれを使う）。"""
-    return {name: os.environ.get(name) or default for name, (default, _, _) in TOKEN_VARS.items()}
+    return {name: os.environ.get(name) or default for name, (default, _) in TOKEN_VARS.items()}
 
 
 def _load_settings_data() -> Any:
@@ -79,7 +78,7 @@ def seed(endpoint: str) -> dict[str, str]:
     import boto3
 
     sys.path.insert(0, str(SRC))
-    from message_api.domain.api_client import ALL_OPERATIONS, ApiClientConfig, hash_token
+    from message_api.domain.api_client import ApiClientConfig, hash_token
     from message_api.infra.api_client_store import DynamoApiClientStore
 
     settings = _load_settings_data()
@@ -127,11 +126,10 @@ def seed(endpoint: str) -> dict[str, str]:
 
     store = DynamoApiClientStore(table)
     tokens = token_values()
-    for name, (_, client_id, allow_all) in TOKEN_VARS.items():
+    for name, (_, client_id) in TOKEN_VARS.items():
         store.put_client(
             ApiClientConfig(
                 client_id=client_id,
-                allowed_operations=frozenset(ALL_OPERATIONS if allow_all else ()),
                 usage_identifier_key=hashlib.sha256(client_id.encode()).hexdigest()[:20],
             )
         )

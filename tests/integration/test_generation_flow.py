@@ -41,7 +41,7 @@ from message_api.infra.quota_store import DynamoQuotaStore
 from message_api.infra.ssm_catalog import SsmCatalogSource
 from message_api.observability import configure_logging
 from tests.integration.job_support import TABLE_NAME, table  # noqa: F401
-from tests.unit.test_api_routing import ALL_ALLOWED, make_event
+from tests.unit.test_api_routing import make_event
 
 PLATFORMS = {
     "platforms": [
@@ -129,7 +129,7 @@ OWNER = "owner-1"
 
 
 def authorizer(**extra: Any) -> dict[str, Any]:
-    return {"api_client_id": "client-1", "allowed_operations": ALL_ALLOWED, **extra}
+    return {"api_client_id": "client-1", **extra}
 
 
 def make_dispatcher(table: Any, model: GenerationModel | None = None, **kwargs: Any) -> Any:  # noqa: F811

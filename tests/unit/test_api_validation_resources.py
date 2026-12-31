@@ -57,9 +57,9 @@ def test_owner_id_の不正な値は_400(value: str | None) -> None:
         "会場",
         "a",
         "x" * 100,
-        "参加 費",
-        "a.b-c_d",
-        "参加費(税込)",
+        "参加_費",
+        "a-b_c~d",
+        "参加費_税込",
         "ハッシュタグ",
         "ＡＢＣ１２３",
         "々ー",
@@ -70,7 +70,9 @@ def test_info_key_の正常な値(key: str) -> None:
     assert validate_info_key(key) == key
 
 
-@pytest.mark.parametrize("key", ["", "x" * 101, "a/b", "a%b", "a\tb", " a", "a ", "\u0085a"])
+@pytest.mark.parametrize(
+    "key", ["", "x" * 101, "a/b", "a%b", "a\tb", " a", "a ", "\u0085a", ".", ".."]
+)
 def test_info_key_の不正な値は_400(key: str) -> None:
     assert fields(invalid(validate_info_key, key)) == {"key"}
 
@@ -89,6 +91,13 @@ def test_info_key_の不正な値は_400(key: str) -> None:
         ('a"b', '"'),
         ("a\\b", "\\"),
         ("a`b", "`"),
+        # パスの正規化やルーティングで解釈が分かれる半角の文字
+        (".", "."),
+        ("..", "."),
+        ("a.b", "."),
+        ("参加 費", " "),
+        ("参加費(税込)", "("),
+        *((f"a{ch}b", ch) for ch in ":@[]!$&'()*+,;=<>{}|^"),
     ],
 )
 def test_info_key_に使えない文字は_400_で理由に文字を示す(key: str, char: str) -> None:
@@ -182,6 +191,14 @@ def test_info_の件数と値の検証() -> None:
     assert fields(error) == {"info.a/b", "info.k", "info.j"}
     error = invalid(validate_event_create, {"name": "e", "info": {"会場・アクセス": "v"}})
     assert fields(error) == {"info.会場・アクセス"}
+
+
+@pytest.mark.parametrize("validate", [validate_project_create, validate_event_create])
+def test_作成時の_info_の_key_に_ドット_だけの_key_は_400(validate: Any) -> None:
+    """``.`` と ``..`` の key は、パスの正規化で親の Project や Event の操作として届くので拒む。"""
+    error = invalid(validate, {"name": "n", "info": {".": "v", "..": "v", "a.b": "v"}})
+    assert fields(error) == {"info..", "info...", "info.a.b"}
+    assert all("「.」" in item.reason for item in error.error.errors)
 
 
 def test_project_更新は渡した項目だけを持つ() -> None:

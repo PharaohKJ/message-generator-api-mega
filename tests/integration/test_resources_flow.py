@@ -7,15 +7,17 @@ Lambda の入口（``create_app``）から、``build_dispatcher``、ユースケ
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import quote
 
 import pytest
 
 from message_api.api.app import create_app
+from message_api.domain.api_client import ROUTES
 from tests.integration.job_support import table  # noqa: F401
 from tests.integration.test_generation_flow import make_dispatcher
-from tests.unit.test_api_routing import ALL_ALLOWED, make_event
+from tests.unit.test_api_routing import make_event
 
 OWNER = "owner-1"
 
@@ -42,7 +44,7 @@ class Client:
             path,
             body=body,
             query=params,
-            authorizer={"api_client_id": self.client_id, "allowed_operations": ALL_ALLOWED},
+            authorizer={"api_client_id": self.client_id},
         )
         if multi is not None:
             event["multiValueQueryStringParameters"] = {"owner_id": [self.owner], **multi}
@@ -314,11 +316,121 @@ def test_別の_owner_と別の_api_client_からは届かない(table: Any) -> 
     assert mine.request("GET", f"/v1/projects/{pid}")[0] == 200
 
 
+def _visible_data(client: Client, pid: str, eid: str, jid: str) -> list[Any]:
+    """API_Client から見える Project 配下のデータを、すべて読んで並べる。"""
+    p, e = f"/v1/projects/{pid}", f"/v1/projects/{pid}/events/{eid}"
+    paths = [p, f"{p}/events", e, f"{p}/info", f"{e}/info", f"{p}/candidates"]
+    paths.append(f"{p}/generation-jobs/{jid}")
+    data = [client.request("GET", path) for path in paths]
+    for base in (p, e):
+        _, listed = client.request("GET", f"{base}/documents")
+        data.append(listed)
+        data.extend(
+            client.request("GET", f"{base}/documents/{d['document_id']}") for d in listed["items"]
+        )
+    return data
+
+
+def test_別の_api_client_はどの操作でも_a_のデータを読めず_書けず_消せない(
+    table: Any,  # noqa: F811
+) -> None:
+    """操作ごとの許可はなく、API_Client の分離はデータのキーで行う（要件 1.2）。
+
+    API_Client A が作った Project、Event、Info、Document、Generation_Job、Candidate に対し、
+    別の API_Client B が同じ owner_id で 37 の操作（Platform と Style_Preset の一覧を除く）を
+    呼んでも、404 になるか結果に現れず、A のデータは何も変わらない。
+    """
+    app = create_app(make_dispatcher(table))
+    a = Client(app)
+    b = Client(app, client_id="client-2")
+    pid = project(a, tags=["x"], info={"会場": "公園"})["project_id"]
+    p = f"/v1/projects/{pid}"
+    status, created = a.request("POST", f"{p}/events", {"name": "前夜祭", "tags": ["x"]})
+    assert status == 201
+    eid = created["event_id"]
+    e = f"{p}/events/{eid}"
+    assert a.request("PUT", f"{e}/info/会場", {"value": "講堂"})[0] == 201
+    pdoc = a.request("POST", f"{p}/documents", {"title": "説明", "body": "本文"})[1]["document_id"]
+    edoc = a.request("POST", f"{e}/documents", {"title": "概要", "body": "本文"})[1]["document_id"]
+    status, job = a.request("POST", f"{p}/generation-jobs", {"instruction": "開催を告知する"})
+    assert status == 200
+    jid, cid = job["job_id"], job["candidates"][0]["candidate_id"]
+    before = _visible_data(a, pid, eid, jid)
+
+    not_found = [
+        ("GET", p, None),
+        ("PATCH", p, {"name": "乗っ取り"}),
+        ("DELETE", p, None),
+        ("POST", f"{p}/events", {"name": "割り込み"}),
+        ("GET", f"{p}/events", None),
+        ("GET", e, None),
+        ("PATCH", e, {"name": "乗っ取り"}),
+        ("DELETE", e, None),
+        *(
+            case
+            for base in (p, e)
+            for case in (
+                ("GET", f"{base}/info", None),
+                ("GET", f"{base}/info/会場", None),
+                ("PUT", f"{base}/info/会場", {"value": "乗っ取り"}),
+                ("DELETE", f"{base}/info/会場", None),
+                ("POST", f"{base}/documents", {"title": "割り込み", "body": "x"}),
+                ("GET", f"{base}/documents", None),
+            )
+        ),
+        *(
+            case
+            for base, doc in ((p, pdoc), (e, edoc))
+            for case in (
+                ("GET", f"{base}/documents/{doc}", None),
+                ("PATCH", f"{base}/documents/{doc}", {"title": "乗っ取り"}),
+                ("DELETE", f"{base}/documents/{doc}", None),
+            )
+        ),
+        ("POST", f"{p}/generation-jobs", {"instruction": "告知する"}),
+        ("POST", f"{p}/generation-jobs/{jid}/regenerations", {}),
+        ("GET", f"{p}/generation-jobs/{jid}", None),
+        ("GET", f"{p}/candidates", None),
+        ("GET", f"{p}/candidates/{cid}", None),
+    ]
+    for method, path, body in not_found:
+        status, response = b.request(method, path, body)
+        assert (status, response["error_code"]) == (404, "not_found"), (method, path)
+    # 一覧と Tag 検索には現れない。B が作った Project は A から見えない
+    assert b.request("GET", "/v1/projects")[1]["items"] == []
+    assert b.request("GET", "/v1/projects", multi={"tag": ["x"]})[1]["items"] == []
+    assert b.request("GET", "/v1/events", multi={"tag": ["x"]})[1]["items"] == []
+    other_pid = project(b)["project_id"]
+    assert a.request("GET", f"/v1/projects/{other_pid}")[0] == 404
+    # Owner の削除は、B のデータだけに及ぶ
+    assert b.request("DELETE", f"/v1/owners/{OWNER}")[0] == 202
+    assert b.request("GET", f"/v1/projects/{other_pid}")[0] == 404
+
+    assert _visible_data(a, pid, eid, jid) == before
+    # 確かめた経路が、Platform と Style_Preset の一覧を除くすべての経路を覆っている
+    tried = [(m, path) for m, path, _ in not_found] + [
+        ("GET", "/v1/projects"),
+        ("GET", "/v1/events"),
+        ("POST", "/v1/projects"),
+        ("DELETE", f"/v1/owners/{OWNER}"),
+    ]
+    uncovered = {
+        (method, pattern)
+        for method, pattern, _ in ROUTES
+        if pattern not in ("/v1/platforms", "/v1/style-presets")
+        and not any(
+            m == method and re.fullmatch(re.sub(r"\{[^}]+\}", "[^/]+", pattern), path)
+            for m, path in tried
+        )
+    }
+    assert uncovered == set()
+
+
 def test_owner_id_がなければ_400(client: Client) -> None:
     event = make_event(
         "GET",
         "/v1/projects",
-        authorizer={"api_client_id": "client-1", "allowed_operations": ALL_ALLOWED},
+        authorizer={"api_client_id": "client-1"},
     )
     result = client.app.resolve(event, None)
     assert result["statusCode"] == 400
