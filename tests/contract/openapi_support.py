@@ -92,9 +92,19 @@ def check_response(
     return problems
 
 
-# ---- 同一メジャーバージョン内は追加のみ（要件 17.6）----
+# ---- 同一メジャーバージョン内は追加のみ ----
 
-REQUEST_ROOTS = ("GenerationRequest", "RegenerationRequest")
+REQUEST_ROOTS = (
+    "GenerationRequest",
+    "RegenerationRequest",
+    "ProjectCreate",
+    "ProjectUpdate",
+    "EventCreate",
+    "EventUpdate",
+    "InfoPut",
+    "DocumentCreate",
+    "DocumentUpdate",
+)
 
 
 def _refs(node: Any) -> set[str]:
