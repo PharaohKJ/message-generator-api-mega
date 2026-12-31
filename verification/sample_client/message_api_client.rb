@@ -13,6 +13,8 @@
 #   - 生成・再生成では、依頼ごとに `Idempotency-Key` ヘッダを採番し、再試行では同じキーを使い回す
 #     （要件 26.3）。Project・Event・Document の作成は Idempotency-Key を使えないので、
 #     応答が得られなかった場合（接続エラー）は再送せずに ConnectionError を上げる（二重に作らないため）。
+#     Owner の削除も、受付の時点が再送のたびに変わり、後から作った Project まで消えうるので、
+#     接続エラーでは再送しない。
 #   - Correlation_ID は呼び出し側が渡せる。省略時は `sample-<uuid>` を使う。
 #     Rails では ActiveJob の job_id を渡すとよい。
 #   - retryable=true のエラー（429、503、504 など）は、Retry-After があればその秒数、
@@ -372,8 +374,13 @@ class MessageApiClient
   # ---- Owner ----
 
   # DELETE /v1/owners/{owner_id}（退会時の Owner 単位のデータ削除）。このクライアントの owner_id を削除する。
+  # 削除の対象は、受付の時点までに作られた Project。再送するたびに受付の時点が新しくなるので、
+  # 最初の 202 が通信断で届かなかったときに自動で再送すると、その間に作られた Project まで消える。
+  # そのため、通信の失敗は再送せずに ConnectionError（結果不明）を上げる。呼び出し側は、退会の
+  # 手続きを確かめてから、必要なら改めて呼ぶ。503 などの retryable なエラー応答は、受付を終えて
+  # いないことが分かっているので、これまでどおり再試行する。
   def delete_owner
-    request(:delete, "/v1/owners/#{escape(require_owner_id)}", owner: false)
+    request(:delete, "/v1/owners/#{escape(require_owner_id)}", owner: false, resend_on_connection_error: false)
   end
 
   private
@@ -431,7 +438,9 @@ class MessageApiClient
   # 1 回の呼び出し（再試行を含む）。body と Idempotency-Key は毎回同じものを送る。
   # Idempotency-Key のない POST（Project・Event・Document の作成）は、応答が得られなかったときに
   # 再送しない。idempotent: false にすると、429 以外の retryable なエラーも再試行しない。
-  def request(verb, path, body: nil, query: nil, auth: true, owner: true, idempotency_key: nil, idempotent: true)
+  # resend_on_connection_error: false にすると、応答が得られなかったときに再送しない（Owner の削除）。
+  def request(verb, path, body: nil, query: nil, auth: true, owner: true, idempotency_key: nil, idempotent: true,
+              resend_on_connection_error: true)
     raise ArgumentError, "token が必要です（MESSAGE_API_TOKEN）" if auth && (@token.nil? || @token.empty?)
 
     uri = URI.parse("#{@base_url}#{path}")
@@ -456,8 +465,8 @@ class MessageApiClient
         )
       rescue *NETWORK_ERRORS => e
         # HTTP 層の失敗は、同じ Idempotency-Key で再送してよいものとして扱う（取得、更新、削除も同じ結果になる）。
-        # 再送できない操作（キーなしの作成）と、試行を使い果たしたときは、例外にする。
-        if last_attempt || !(idempotency_key || safe_to_repeat?(verb))
+        # 再送できない操作（キーなしの作成、Owner の削除）と、試行を使い果たしたときは、例外にする。
+        if last_attempt || !resend_on_connection_error || !(idempotency_key || safe_to_repeat?(verb))
           raise ConnectionError.new("#{e.class}: #{e.message}", attempts: attempts,
                                     idempotency_key: idempotency_key,
                                     correlation_id: body.is_a?(Hash) ? body[:correlation_id] : nil)

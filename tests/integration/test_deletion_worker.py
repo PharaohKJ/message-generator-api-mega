@@ -91,6 +91,37 @@ def test_deleted_project_is_removed_with_everything_under_it(table, repo, projec
     assert repo.get_job(SCOPE, "prj_b", "job-b") is not None
 
 
+class _RecordingTable:
+    """``query`` の引数を記録するテーブル。処理は moto のテーブルに任せる。
+
+    moto は結果整合の読み取りでも最新の値を返すので、取りこぼしは再現できない。配下を集める
+    Query に ``ConsistentRead=True`` が渡ることを確かめる。
+    """
+
+    def __init__(self, real: Any) -> None:
+        self._real = real
+        self.queries: list[dict[str, Any]] = []
+
+    def query(self, **kwargs: Any) -> Any:
+        self.queries.append(dict(kwargs))
+        return self._real.query(**kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
+def test_purge_collects_children_with_strongly_consistent_queries(table, projects) -> None:  # noqa: ANN001
+    populate_project(projects, "prj_a")
+    populate_project(projects, "prj_b", event_id="evt_2")
+    assert projects.delete_project(SCOPE, "prj_a", NOW - timedelta(hours=1))
+    assert projects.delete_event(SCOPE, "prj_b", "evt_2", NOW - timedelta(hours=1))
+    recording = _RecordingTable(table)
+    sweep(recording, NOW)
+    assert len(recording.queries) >= 2  # Project の配下と、Event の配下
+    assert all(q.get("ConsistentRead") is True for q in recording.queries)
+    assert [i["SK"] for i in all_items(table) if "prj_a" in i["SK"] or "evt_2" in i["SK"]] == []
+
+
 def test_project_purge_removes_tag_indexes_of_project_and_events(table, projects) -> None:  # noqa: ANN001
     populate_project(projects, "prj_a", tags=("夏", "祭"), event_tags=("前夜祭",))
     projects.delete_project(SCOPE, "prj_a", NOW - timedelta(hours=1))

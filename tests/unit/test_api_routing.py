@@ -719,6 +719,30 @@ def test_info_の_key_に使えない文字はパスが復号済みでも_400(
     assert dispatcher.calls == []
 
 
+@pytest.mark.parametrize("base", [PROJECT, EVENT])
+@pytest.mark.parametrize(
+    ("method", "body"), [("GET", None), ("PUT", {"value": "v"}), ("DELETE", None)]
+)
+@pytest.mark.parametrize("path_key", ["a/b", "a/b/c", "参加/費", "会場・/アクセス"])
+def test_info_の_key_の_スラッシュが復号されて届いても_404_ではなく_400(
+    app: Any,
+    dispatcher: FakeDispatcher,
+    base: str,
+    method: str,
+    body: Any,
+    path_key: str,
+) -> None:
+    """API Gateway が ``%2F`` を ``/`` に復号して渡しても、key の残り全体を検証して 400 にする。"""
+    event = make_event(method, base + "/info/" + path_key, body=body, query=OWNER)
+    status, payload, _ = call(app, event)
+    assert (status, payload["error_code"], payload["errors"][0]["field"]) == (
+        400,
+        "invalid_request",
+        "key",
+    )
+    assert dispatcher.calls == []
+
+
 def test_info_の_key_に使える記号は復号済みのパスでもルートに一致する(
     app: Any, dispatcher: FakeDispatcher
 ) -> None:

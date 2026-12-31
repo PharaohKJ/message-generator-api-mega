@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -28,6 +28,9 @@ _MAX_PAGE_SIZE = 100
 _MAX_KEYWORD_LENGTH = 200
 _KEY_ATTRIBUTES = ("PK", "SK", "GSI1PK", "GSI1SK", "GSI2PK", "GSI2SK")
 _SEARCH_OPERATION = "search_candidates"
+# Job の Candidate を探す作成日時の幅。Candidate は、Job の作成日時から 1 マイクロ秒ずつずらした
+# 作成日時で保存する（app/job_creation.py の _settle_success）ので、この幅の中に必ず入る
+_JOB_CANDIDATE_WINDOW = timedelta(seconds=1)
 
 
 def _to_dynamo(value: dict[str, Any]) -> dict[str, Any]:
@@ -124,18 +127,34 @@ class DynamoJobRepository:
         return self._to_stored_candidate(item)
 
     def list_job_candidates(
-        self, scope: Scope, project_id: str, job_id: str
+        self,
+        scope: Scope,
+        project_id: str,
+        job_id: str,
+        *,
+        created_at: datetime | None = None,
     ) -> list[StoredCandidate]:
-        # 方式: Owner の PK の中で SK が Project の Candidate の接頭辞で始まる項目を Query し、
-        # job_id と論理削除の有無は FilterExpression で絞る。SK は created_at 順なので、
-        # 返る順序がそのまま作成順になる。Query は 1 回 1MB までなので、続きを読む。
+        # 方式: Owner の PK の中で、SK が Project の Candidate の接頭辞で始まる項目を Query し、
+        # job_id と論理削除の有無は FilterExpression で絞る。Job の作成日時（created_at）が
+        # 分かるときは、SK の範囲を Job の Candidate が入る幅（_JOB_CANDIDATE_WINDOW）に狭め、
+        # 読む量を Project の履歴全体ではなく Job の前後だけにする。SK は created_at 順なので、
+        # 返る順序がそのまま作成順になる。直前に保存した Candidate も読めるよう、強い整合性で
+        # 読む。Query は 1 回 1MB までなので、続きを読む。
+        prefix = keys.project_candidate_prefix(project_id)
+        if created_at is None:
+            sk_condition = Key("SK").begins_with(prefix)
+        else:
+            lower = prefix + keys.format_created_at(created_at)
+            upper = prefix + keys.format_created_at(created_at + _JOB_CANDIDATE_WINDOW) + "$"
+            sk_condition = Key("SK").between(lower, upper)
         kwargs: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(
                 keys.owner_partition_key(scope.client_id, scope.owner_id)
             )
-            & Key("SK").begins_with(keys.project_candidate_prefix(project_id)),
+            & sk_condition,
             "FilterExpression": Attr("job_id").eq(job_id) & Attr("deleted_at").not_exists(),
             "ScanIndexForward": True,
+            "ConsistentRead": True,
         }
         return [self._to_stored_candidate(item) for item in self._query_all(kwargs)]
 
@@ -178,7 +197,11 @@ class DynamoJobRepository:
     ) -> list[StoredCandidate]:
         found: list[StoredCandidate] = []
         for job_id in dict.fromkeys(job_ids):
-            found.extend(self.list_job_candidates(scope, project_id, job_id))
+            # Job の作成日時で Candidate を読む範囲を狭める。Job が見つからなければ（保持期間を
+            # 過ぎて消えたなど）、Project の Candidate 全体から job_id で探す
+            job = self.get_job(scope, project_id, job_id)
+            created_at = None if job is None else job.created_at
+            found.extend(self.list_job_candidates(scope, project_id, job_id, created_at=created_at))
         # 作成日時が同じなら Candidate_ID の降順（GSI2 の SK の並びと同じ）
         found.sort(key=lambda s: (s.created_at, s.candidate.candidate_id), reverse=True)
         return found[: max(limit, 0)]
@@ -241,6 +264,8 @@ class DynamoJobRepository:
             "FilterExpression": filter_expression,
             "ScanIndexForward": False,
             "Limit": _SEARCH_READ_LIMIT,
+            # 生成の直後の履歴の検索にも、保存した Candidate が入るよう強い整合性で読む
+            "ConsistentRead": True,
         }
         if start_sk is not None:
             kwargs["ExclusiveStartKey"] = {"PK": partition_key, "SK": start_sk}

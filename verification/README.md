@@ -361,7 +361,7 @@ ruby verification/examples/03_generate.rb      # 01〜07 も同じ
 ```
 
 - `--skip-mock`: 名前に `mock` を含むシナリオ（入力の `[mock:...]` で Mock_Model の結果を引き出すもの）を外す。実モデルには効かないので、必ず付ける。
-- `--skip-nondeterministic`: `real_model: skip` の印があるシナリオ（`proofread_normal`、`proofread_with_no_change_returns_empty_changes`。校正後の本文と変更一覧を固定値で比べる）を外す。外した名前は標準エラーに出る。Mock_Model に向けた実行では付けない（付けなければ印のあるシナリオも実行する）。
+- `--skip-nondeterministic`: `real_model: skip` の印があるシナリオを外す。校正後の本文と変更一覧を固定値で比べる `proofread_normal`、`proofread_with_no_change_returns_empty_changes`、Mock_Model が本文に付ける背景資料の件数のしるし（`[ctx p=… t=…]`）を比べる `generate_uses_event_and_project_context`、`generate_without_event_has_no_event_context`、`generate_context_truncated_warns`、`generate_works_without_any_context`、Mock_Model の決まった文面（「お知らせ」を含む）でキーワード検索の件数を比べる `history_filters` が対象。外した名前は標準エラーに出る。Mock_Model に向けた実行では付けない（付けなければ印のあるシナリオも実行する）。
 - `--skip-gateway` は付けない。本物の API Gateway なので、401 の共通形式もここで確かめられる。
 - 流量上限（10 件/秒、バースト 20）: 実行器はリクエストを順に 1 件ずつ送り、1 件あたり 0.1〜数秒かかるため、上限には当たらない。日次上限（1,000 件）に数えるのは生成・校正・再生成だけ。1 回の全シナリオ実行で作る Generation_Job の数を確かめてから、1 日の実行回数を決める。
 

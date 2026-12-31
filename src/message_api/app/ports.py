@@ -106,9 +106,18 @@ class JobRepository(Protocol):
         ...
 
     def list_job_candidates(
-        self, scope: Scope, project_id: str, job_id: str
+        self,
+        scope: Scope,
+        project_id: str,
+        job_id: str,
+        *,
+        created_at: datetime | None = None,
     ) -> list[StoredCandidate]:
-        """Job に属する Candidate を作成順（古い順）に返す。"""
+        """Job に属する Candidate を作成順（古い順）に返す。
+
+        ``created_at`` に Job の作成日時を渡すと、その前後だけを読む（Candidate は Job の作成日時
+        から 1 マイクロ秒ずつずらして保存する）。None なら Project の Candidate 全体から探す。
+        """
         ...
 
     def list_comparison_candidates(
@@ -158,12 +167,22 @@ class ConcurrentUpdateError(Exception):
     続いた。API 層が 409 concurrent_update にする。"""
 
 
+class InvalidEventPeriodError(ValueError):
+    """Event の更新で、更新後の ``ends_at`` が ``starts_at`` より前になる。
+
+    片方の日時だけを変えるときは、保存済みのもう片方との組で判定する。判定は、version の条件付き
+    更新と同じ読み取りの値で行うので、同時の更新があっても前後が逆の組は保存されない。
+    ユースケースが 400 invalid_request（field は ``ends_at``）にする。
+    """
+
+
 class IncompleteDeletionError(Exception):
     """Owner の削除で、すべての Project に印を付け終える前に止めた。
 
     Lambda の残り時間が少なくなったとき、または同時の書き込みとの競合が続いたときに送出する。
     付けた印はそのまま残り、再度の呼び出しで残りに印を付ける。API 層が 503 service_unavailable
-    （retryable=true）にする。
+    （retryable=true）にする。``remaining`` は、止めた時点までに読んだ範囲で印を付けていない
+    件数（まだ読んでいない Project は含まない）。
     """
 
     def __init__(self, marked: int, remaining: int) -> None:
@@ -240,6 +259,8 @@ class ProjectRepository(Protocol):
         """``changes`` に含まれる項目（name、starts_at、ends_at、tags）だけを更新する。
 
         starts_at と ends_at は None で消せる。含まれない項目は変えない。
+        更新後の ends_at が starts_at より前になるときは InvalidEventPeriodError を送出し、
+        何も書かない。
         """
         ...
 
@@ -296,7 +317,8 @@ class ProjectRepository(Protocol):
         届かないので、受付の時点から見えなくなる。すでに印のある Project は数えず、印も
         上書きしない。対象がなくても例外にせず 0 を返す。
         ``should_stop`` が真を返したとき、または同時の書き込みとの競合が続いたときは、
-        印を付け終える前に IncompleteDeletionError を送出する。
+        印を付け終える前に IncompleteDeletionError を送出する。対象は読んだ範囲から順に
+        印を付けるので、止めるまでに付けた印は残り、再度の呼び出しは残りから進む。
         """
         ...
 

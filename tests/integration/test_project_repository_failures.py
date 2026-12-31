@@ -16,6 +16,7 @@ from botocore.exceptions import ClientError
 from message_api.app.ports import (
     ConcurrentUpdateError,
     IncompleteDeletionError,
+    InvalidEventPeriodError,
     StorageUnavailableError,
 )
 from message_api.domain.models import Target
@@ -185,7 +186,120 @@ def test_トランザクションの外の書き込みの競合は_concurrent_up
         pr.delete_info(SCOPE, Target(pid), "会場")
 
 
+class InterleavingClient:
+    """最初の ``transact_write_items`` の直前に、別の書き込み（``before``）を 1 回だけ行う。
+
+    読み取りと書き込みの間に、同時の PATCH が先に保存された状況を作る。
+    """
+
+    def __init__(self, real: Any, before: Callable[[], None]) -> None:
+        self._real = real
+        self._before: Callable[[], None] | None = before
+
+    def transact_write_items(self, **kwargs: Any) -> Any:
+        if self._before is not None:
+            before, self._before = self._before, None
+            before()
+        return self._real.transact_write_items(**kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
+def test_同時の_patch_で_starts_at_と_ends_at_の前後が逆の組は保存しない(
+    pr: DynamoProjectRepository, f: Factory, table: Any
+) -> None:
+    """開始 10 時・終了 20 時に「開始を 19 時へ」と「終了を 11 時へ」が同時に届く。
+
+    先に保存された開始 19 時と、後の終了 11 時の組は前後が逆なので、後の PATCH は
+    InvalidEventPeriodError になり、何も書かない。
+    """
+    (pid,) = make_projects(pr, f, 1)
+    at = f.now()
+    event = f.event(pid, starts_at=at.replace(hour=10), ends_at=at.replace(hour=20))
+    assert pr.create_event(SCOPE, event, [])
+    other = DynamoProjectRepository(table, cursor_secret=SECRET)
+
+    def first_patch() -> None:
+        changes = {"starts_at": at.replace(hour=19)}
+        assert other.update_event(SCOPE, pid, event.event_id, changes, f.now()) is not None
+
+    pr._client = InterleavingClient(pr._client, first_patch)
+    with pytest.raises(InvalidEventPeriodError):
+        pr.update_event(SCOPE, pid, event.event_id, {"ends_at": at.replace(hour=11)}, f.now())
+    saved = pr.get_event(SCOPE, pid, event.event_id)
+    assert saved is not None
+    assert (saved.starts_at, saved.ends_at, saved.version) == (
+        at.replace(hour=19),
+        at.replace(hour=20),
+        2,
+    )
+
+
+def test_片方の日時の更新は保存済みの値と前後を比べる(
+    pr: DynamoProjectRepository, f: Factory
+) -> None:
+    (pid,) = make_projects(pr, f, 1)
+    at = f.now()
+    event = f.event(pid, starts_at=at.replace(hour=10), ends_at=at.replace(hour=20))
+    assert pr.create_event(SCOPE, event, [])
+    with pytest.raises(InvalidEventPeriodError):
+        pr.update_event(SCOPE, pid, event.event_id, {"starts_at": at.replace(hour=21)}, f.now())
+    updated = pr.update_event(SCOPE, pid, event.event_id, {"ends_at": None}, f.now())
+    assert updated is not None and updated.ends_at is None
+    updated = pr.update_event(
+        SCOPE, pid, event.event_id, {"starts_at": at.replace(hour=21)}, f.now()
+    )
+    assert updated is not None and updated.starts_at == at.replace(hour=21)
+
+
 # --------------------------------------------------------------------- 一時的な障害
+
+
+class UnprocessedClient:
+    """``batch_get_item`` の最初の ``times`` 回を、何も読まずに全キーを UnprocessedKeys で返す。"""
+
+    def __init__(self, real: Any, times: int) -> None:
+        self._real = real
+        self.times = times
+        self.calls = 0
+
+    def batch_get_item(self, **kwargs: Any) -> Any:
+        self.calls += 1
+        if self.calls <= self.times:
+            return {"Responses": {}, "UnprocessedKeys": kwargs["RequestItems"]}
+        return self._real.batch_get_item(**kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
+def test_batch_get_item_の_unprocessed_keys_は待って読み直す(
+    pr: DynamoProjectRepository, f: Factory, sleeps: list[float]
+) -> None:
+    project = f.project(tags=("夏",))
+    pr.create_project(SCOPE, project, [])
+    client = UnprocessedClient(pr._client, times=2)
+    pr._client = client
+    assert [p.project_id for p in pr.list_projects(SCOPE, ("夏",), 10, None).items] == [
+        project.project_id
+    ]
+    assert client.calls == 3
+    assert sleeps == [0.05, 0.1]
+
+
+def test_unprocessed_keys_が残り続ければ_storage_unavailable_error(
+    pr: DynamoProjectRepository, f: Factory, sleeps: list[float]
+) -> None:
+    """待ちと回数に上限があり、Lambda のタイムアウトまで送り続けない。"""
+    project = f.project(tags=("夏",))
+    pr.create_project(SCOPE, project, [])
+    client = UnprocessedClient(pr._client, times=1_000)
+    pr._client = client
+    with pytest.raises(StorageUnavailableError):
+        pr.list_projects(SCOPE, ("夏",), 10, None)
+    assert client.calls == 5
+    assert sleeps == [0.05, 0.1, 0.2, 0.4]
 
 
 def test_スロットリングで取り消されたら_storage_unavailable_error(
@@ -278,3 +392,41 @@ def test_owner_の削除は止める判定が真なら次の_100_件の前で止
     assert len(visible) == 50
     assert pr.mark_owner_deleted(SCOPE, f.now()) == 50
     assert all(pr.get_project(SCOPE, pid) is None for pid in ids)
+
+
+class CountingTable:
+    """``query`` の回数を数えるテーブル。処理は moto のテーブルに任せる。"""
+
+    def __init__(self, real: Any) -> None:
+        self._real = real
+        self.queries = 0
+
+    def query(self, **kwargs: Any) -> Any:
+        self.queries += 1
+        return self._real.query(**kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
+def test_owner_の削除は全件を集める前に_ページごとに印を付ける(
+    pr: DynamoProjectRepository, f: Factory, table: Any
+) -> None:
+    """Project が多くても、読んだページから印を付ける。止めるまでに付けた印は残る。"""
+    ids = make_projects(pr, f, 250)
+    counting = CountingTable(table)
+    pr._table = counting
+    queries_at_check: list[int] = []
+
+    def stop_at_third_page() -> bool:
+        queries_at_check.append(counting.queries)
+        return len(queries_at_check) > 2
+
+    with pytest.raises(IncompleteDeletionError) as caught:
+        pr.mark_owner_deleted(SCOPE, f.now(), should_stop=stop_at_third_page)
+    # 1 ページ（100 件）を読むたびに、そのページに印を付ける前に止める判定をする
+    assert queries_at_check == [1, 2, 3]
+    assert (caught.value.marked, caught.value.remaining) == (200, 50)
+    pr._table = table
+    assert len([pid for pid in ids if pr.get_project(SCOPE, pid) is not None]) == 50
+    assert pr.mark_owner_deleted(SCOPE, f.now()) == 50

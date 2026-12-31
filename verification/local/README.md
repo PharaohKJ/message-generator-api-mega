@@ -42,5 +42,6 @@ moto は 5555、API は 3000（`MOTO_PORT`、`API_PORT` で変える）。macOS 
 
 ## 実環境との差
 
+- `local_gateway.py` は、API Gateway と同じく、パスのパーセントエンコードを復号してハンドラに渡す（`DELETE /v1/owners/{owner_id}` のパスの `owner_id` と、クエリの `owner_id` が同じ Owner になる）。
 - `local_gateway.py` は Usage Plan（429）、リクエスト検証（400、413）、API Gateway のタイムアウト（504）を再現しない。401 の本文はゲートウェイレスポンスと同じ形に合わせている（オーソライザーは、認証できた API_Client にすべての経路を許可するので、403 は返らない）。
 - SAM Local は、認証に失敗したときの応答が本物と違う（認証ヘッダがない 401 の本文が API Gateway の既定の形になり、未登録のトークンは 502 になる。CDK のゲートウェイレスポンスは適用されない。詳しくは `verification/README.md`）。そのため `--skip-gateway` で、401 を確かめるステップを外す。

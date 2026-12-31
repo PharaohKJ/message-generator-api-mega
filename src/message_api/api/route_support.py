@@ -42,8 +42,9 @@ from message_api.observability import RequestObservation, request_observability
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 # リクエスト本文の上限（要件 14.7）
 MAX_BODY_BYTES = 262_144
-# Info の key を指定するパス（Project と Event）。key の部分を取り出す
-_INFO_KEY_PATH = re.compile(r"^(?P<head>/v1/projects/[^/]+/(?:events/[^/]+/)?info/)(?P<key>[^/]+)$")
+# Info の key を指定するパス（Project と Event）。``info/`` より後ろの残り全体を key として取り出す
+# （復号済みの ``/info/a/b`` の ``a/b`` も key に含め、ルートに一致させてから 400 にする）
+_INFO_KEY_PATH = re.compile(r"^(?P<head>/v1/projects/[^/]+/(?:events/[^/]+/)?info/)(?P<key>.+)$")
 
 # 観測結果。``respond`` と本文の読み取りが Job_ID と Correlation_ID を記録する。
 _CURRENT_OBSERVATION: ContextVar[RequestObservation | None] = ContextVar(
@@ -273,8 +274,10 @@ def encode_info_key_path(event: Mapping[str, Any]) -> Mapping[str, Any]:
     Powertools のルートのパラメータは、``\\w`` と一部の ASCII 記号にしか一致しない。API Gateway が
     復号したパスを渡すと、「・」「（」や全角の空白などを含む key はルートに一致せず、未知のパスの
     404 になる。そうした文字をエンコードし直してルートに一致させ、``read_info_key`` の検証で
-    400 ``invalid_request`` にする。``%`` と key に使える文字はそのままにするので、エンコード
-    したままのパスは変わらない。Info のパスでなければ、イベントをそのまま返す。
+    400 ``invalid_request`` にする。``%2F`` が ``/`` に復号されて届いたとき（``/info/a/b``）も、
+    ``info/`` より後ろの残り全体を key とみなし、``/`` をエンコードして 1 つのパラメータにする。
+    ``%`` と key に使える文字はそのままにするので、エンコードしたままのパスは変わらない。
+    Info のパスでなければ、イベントをそのまま返す。
     """
     path = event.get("path")
     if not isinstance(path, str):

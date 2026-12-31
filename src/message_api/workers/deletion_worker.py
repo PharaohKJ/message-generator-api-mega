@@ -170,11 +170,16 @@ def _delete_root(table: Any, root: dict[str, Any]) -> int:
 
 
 def _query_keys(table: Any, pk: str, sk_prefix: str) -> list[dict[str, Any]]:
-    """PK の中で SK が接頭辞で始まる項目を、キーと ``tags`` だけ、最後のページまで集める。"""
+    """PK の中で SK が接頭辞で始まる項目を、キーと ``tags`` だけ、最後のページまで集める。
+
+    強い整合性で読む。結果整合だと、削除の直前に作られた Info、Document、Event などを
+    取りこぼし、そのあと根を消すので、残った項目を後から見つけられなくなる。
+    """
     items: list[dict[str, Any]] = []
     kwargs: dict[str, Any] = {
         "KeyConditionExpression": Key("PK").eq(pk) & Key("SK").begins_with(sk_prefix),
         "ProjectionExpression": "PK, SK, tags",
+        "ConsistentRead": True,
     }
     while True:
         response = table.query(**kwargs)

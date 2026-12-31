@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import functools
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
@@ -30,6 +30,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from message_api.app.ports import (
     ConcurrentUpdateError,
     IncompleteDeletionError,
+    InvalidEventPeriodError,
     LimitExceededError,
     Page,
     StorageUnavailableError,
@@ -56,6 +57,10 @@ _MAX_QUERIES = 5
 _MIN_READ_SIZE = 50
 # BatchGetItem の 1 回あたりの最大キー数
 _BATCH_GET_MAX = 100
+# BatchGetItem が UnprocessedKeys を返したときの、最初の 1 回を含む試行回数と、読み直す前の
+# 待ち（秒。読み直すたびに倍にする）。使い切ったら StorageUnavailableError（503）にする
+_BATCH_GET_ATTEMPTS = 5
+_BATCH_GET_BACKOFF_SECONDS = 0.05
 # TransactWriteItems の 1 回あたりの最大項目数
 _TRANSACT_MAX = 100
 # 同時の書き込みとの競合（TransactionConflict）でやり直す前の待ち（秒）。やり直すたびに倍にする
@@ -306,7 +311,8 @@ class DynamoProjectRepository:
         """根を BatchGetItem で強い整合性で読み、SK をキーにした辞書で返す。
 
         存在しないものは含めない。直前に削除した Project と Event は、削除済みとして読める
-        （要件 6.5）。
+        （要件 6.5）。UnprocessedKeys は ``_BATCH_GET_ATTEMPTS`` 回まで読み直し、それでも残れば
+        StorageUnavailableError を送出する（Lambda のタイムアウトまで送り続けない）。
         """
         found: dict[str, dict[str, Any]] = {}
         unique = list(dict.fromkeys(sks))
@@ -320,11 +326,20 @@ class DynamoProjectRepository:
                     "ConsistentRead": True,
                 }
             }
-            while request:
+            for attempt in range(_BATCH_GET_ATTEMPTS):
+                if attempt:
+                    # 読めなかったキー（スロットリングなど）は、待ちを倍にしながら読み直す
+                    self._sleep(_BATCH_GET_BACKOFF_SECONDS * 2 ** (attempt - 1))
                 response = self._client.batch_get_item(RequestItems=request)
                 for item in response.get("Responses", {}).get(self._table_name, []):
                     found[item["SK"]] = item
                 request = response.get("UnprocessedKeys") or {}
+                if not request:
+                    break
+            else:
+                raise StorageUnavailableError(
+                    "保存先が一時的に使えません（読めないキーが残りました）"
+                )
         return found
 
     def _page(
@@ -531,12 +546,15 @@ class DynamoProjectRepository:
         tag_sk: Callable[[str], str],
         index_attrs: dict[str, Any],
         now: datetime,
+        check: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any] | None:
         """根を version の楽観ロックで更新する。Tag を変えるときは、索引も同じ transaction で直す。
 
         根が存在しない、または親が存在しなければ None。version の競合は読み直して 3 回まで
         やり直し、収まらなければ ConcurrentUpdateError。同時の書き込みとの競合
         （TransactionConflict）は ``_transact`` の中でやり直す。
+        ``check`` は、やり直しのたびに読み直した根を受け取り、更新できないときは例外を送出する。
+        書き込みは、その根の version を条件にするので、判定に使った値のまま更新される。
         """
         pk = self._pk(scope)
         for _ in range(_UPDATE_ATTEMPTS):
@@ -545,6 +563,8 @@ class DynamoProjectRepository:
                 return None
             if parent_sk is not None and self._get_root(scope, parent_sk) is None:
                 return None
+            if check is not None:
+                check(root)
             version = int(root["version"])
             names: dict[str, str] = {}
             values: dict[str, Any] = {":u": _iso(now), ":nv": version + 1, ":v": version}
@@ -791,6 +811,17 @@ class DynamoProjectRepository:
             if field in changes:
                 attrs[field] = _opt_iso(changes[field])
         tags = tuple(changes["tags"]) if "tags" in changes else None
+
+        def check_period(root: dict[str, Any]) -> None:
+            # 渡されなかった側は、この試行で読んだ根の値を使う。書き込みはこの根の version を
+            # 条件にするので、同時の PATCH で前後が逆の組が保存されることはない
+            starts_at = (
+                changes["starts_at"] if "starts_at" in changes else _opt_dt(root.get("starts_at"))
+            )
+            ends_at = changes["ends_at"] if "ends_at" in changes else _opt_dt(root.get("ends_at"))
+            if starts_at is not None and ends_at is not None and ends_at < starts_at:
+                raise InvalidEventPeriodError("ends_at が starts_at より前になります")
+
         root = self._update_root(
             scope,
             root_sk=keys.event_sk(project_id, event_id),
@@ -800,6 +831,7 @@ class DynamoProjectRepository:
             tag_sk=lambda tag: keys.tag_event_sk(tag, project_id, event_id),
             index_attrs={"project_id": project_id, "event_id": event_id},
             now=now,
+            check=check_period,
         )
         return None if root is None else _event_from_item(root)
 
@@ -935,7 +967,11 @@ class DynamoProjectRepository:
         if not self._owner_root(scope, target):
             return None
         prefix = keys.document_prefix(target.project_id, target.event_id)
-        return [_document_from_item(item) for item in self._query_all(scope, prefix)]
+        documents = [_document_from_item(item) for item in self._query_all(scope, prefix)]
+        # SK の Document_ID（ULID）の時刻はミリ秒単位で、その後ろは乱数なので、同じミリ秒に
+        # 作った Document は SK の順が作成の順にならない。作成日時と ID で並べ直す
+        documents.sort(key=lambda doc: (doc.created_at, doc.document_id))
+        return documents
 
     def update_document(
         self,
@@ -994,8 +1030,9 @@ class DynamoProjectRepository:
 
         ``deleted_at``（受付の時点）までに作られた Project だけが対象で、それより後に作られた
         Project には触れない（``created_at`` で判定する）。
-        すでに印のある Project は数えず、印も上書きしない。100 件ずつ 1 つのトランザクションで
-        書く。印を付けた件数を返す。
+        すでに印のある Project は数えず、印も上書きしない。Project の根を 100 件ずつのページで
+        読み、ページごとに 1 つのトランザクションで印を付ける（全件を集めてから書くと、Project が
+        多いときに読むだけで Lambda の時間を使い切り、印が 1 件も残らない）。印を付けた件数を返す。
         条件に失敗した項目（根がもうない）は除いて、同じトランザクションをやり直す
         （``if_not_exists`` なので、何度書いても結果は同じ）。同時の書き込みとの競合が続いたとき
         と、トランザクションの前に ``should_stop`` が真を返したときは、IncompleteDeletionError を
@@ -1003,17 +1040,16 @@ class DynamoProjectRepository:
         """
         stop = should_stop or (lambda: False)
         cutoff = _iso(deleted_at)
-        targets = self._owner_deletion_targets(scope, deleted_at)
         marked = 0
-        for start in range(0, len(targets), _TRANSACT_MAX):
-            chunk = targets[start : start + _TRANSACT_MAX]
+        for page in self._owner_deletion_pages(scope, deleted_at):
+            chunk = page
             while chunk:
                 if stop():
-                    raise IncompleteDeletionError(marked, len(targets) - start)
+                    raise IncompleteDeletionError(marked, len(chunk))
                 try:
                     codes = self._transact(self._owner_marks(scope, chunk, cutoff))
                 except ConcurrentUpdateError:
-                    raise IncompleteDeletionError(marked, len(targets) - start) from None
+                    raise IncompleteDeletionError(marked, len(chunk)) from None
                 if codes is None:
                     marked += len(chunk)
                     break
@@ -1026,20 +1062,22 @@ class DynamoProjectRepository:
                 ]
         return marked
 
-    def _owner_deletion_targets(self, scope: Scope, deleted_at: datetime) -> list[str]:
-        """印のない、``deleted_at`` までに作られた Project の根の SK を集める。
+    def _owner_deletion_pages(self, scope: Scope, deleted_at: datetime) -> Iterator[list[str]]:
+        """印のない、``deleted_at`` までに作られた Project の根の SK を、ページごとに返す。
 
-        受付の直前に作った Project も対象に入るよう、強い整合性で読む（要件 7.4）。
+        1 ページは ``_TRANSACT_MAX`` 件まで（1 つのトランザクションに収まる）。受付の直前に
+        作った Project も対象に入るよう、強い整合性で読む（要件 7.4）。
         """
-        targets: list[str] = []
         kwargs: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(self._pk(scope))
             & Key("SK").begins_with(keys.PROJECT_SK_PREFIX),
             "ProjectionExpression": "PK, SK, deleted_at, created_at",
             "ConsistentRead": True,
+            "Limit": _TRANSACT_MAX,
         }
         while True:
             response = self._table.query(**kwargs)
+            targets: list[str] = []
             for item in response.get("Items", []):
                 if "deleted_at" in item:
                     continue
@@ -1047,9 +1085,11 @@ class DynamoProjectRepository:
                 if created is not None and created > deleted_at:
                     continue
                 targets.append(str(item["SK"]))
+            if targets:
+                yield targets
             last_key = response.get("LastEvaluatedKey")
             if not last_key:
-                return targets
+                return
             kwargs["ExclusiveStartKey"] = last_key
 
     def _owner_marks(self, scope: Scope, sks: Sequence[str], cutoff: str) -> list[dict[str, Any]]:

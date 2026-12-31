@@ -10,8 +10,10 @@ require "erb"
 # 接続先とトークン。未指定ならローカル起動（start_local.sh）の既定値を使う
 BASE  = ENV.fetch("MESSAGE_API_BASE_URL", "http://127.0.0.1:3000")
 TOKEN = ENV.fetch("MESSAGE_API_TOKEN", "local-token-main")
-# Rails 側の利用者の ID。/v1 のすべての操作にクエリ owner_id で付ける。データはこの単位で分かれる
-OWNER = ENV.fetch("MESSAGE_API_OWNER_ID", "example-user-1")
+# Rails 側の利用者の ID。/v1 のすべての操作にクエリ owner_id で付ける。データはこの単位で分かれる。
+# この例は最後に Owner を丸ごと削除するので、ほかの例と同じ Owner（既定値や MESSAGE_API_OWNER_ID）は
+# 使わず、実行のたびに専用の一時的な Owner を作る（実行前からある Project と履歴を消さないため）
+OWNER = "example-delete-#{SecureRandom.hex(8)}"
 
 # 送って [HTTPステータス, JSON（本文がなければ nil）] を返すだけの小さな関数
 def send_request(klass, path, body = nil, headers = {})
@@ -41,9 +43,9 @@ end
 def create_example_project(name = "春の音楽祭")
   status, project = post("/v1/projects", { name: name, tags: %w[音楽祭 野外], info: { "会場" => "中央公園", "参加費" => "無料" } })
   fail_if_error(status, project)
-  status, = post("/v1/projects/#{project["project_id"]}/documents",
-                 { title: "企画の説明", body: "地元のバンドが集まる野外ライブです。雨天でも開催します。" })
-  fail_if_error(status, nil)
+  status, document = post("/v1/projects/#{project["project_id"]}/documents",
+                          { title: "企画の説明", body: "地元のバンドが集まる野外ライブです。雨天でも開催します。" })
+  fail_if_error(status, document)
   project["project_id"]
 end
 

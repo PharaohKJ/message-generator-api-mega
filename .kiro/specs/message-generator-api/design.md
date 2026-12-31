@@ -127,7 +127,7 @@ key はパスの 1 セグメントとして送られるので、クライアン�
 - 予約文字（`: @ [ ] ! $ & ' ( ) * + , ; =` と `/ ? #`）: `;` をパスのパラメータの区切りとして扱うサーバー、`+` を空白として扱う復号があるなど、解釈が分かれる。
 - 半角の空白と `< > { } | ^ \ "` など: パスにそのまま書けず、エンコードの仕方（空白なら `%20` と `+`）がクライアントで分かれる。
 
-使える文字は、すべて Powertools のルートのパラメータ（`\w` と一部の ASCII 記号）にも一致する。復号したパスで、key に使えない文字（`・`、`（`、全角の空白など）が届くとルートに一致しないので、リゾルバーは振り分けの前に、Info のパスの key の部分のうち、`%` と key に使える文字以外をパーセントエンコードし直す（`route_support.encode_info_key_path`）。こうして、どちらの形で届いても、未知のパスの 404 ではなく、key の検証の 400 `invalid_request` になる。作成時の `info` の key も同じ規則で検証する。テストで、エンコードあり・なしの両方の形を、日本語の key と、使えない文字（`.`、`..`、半角の空白、`(`、`+`、`;` など）を含む key で確かめる。API Gateway が実際にどちらの形で渡すかは、dev へのデプロイで確かめる。
+使える文字は、すべて Powertools のルートのパラメータ（`\w` と一部の ASCII 記号）にも一致する。復号したパスで、key に使えない文字（`・`、`（`、全角の空白など）が届くとルートに一致しないので、リゾルバーは振り分けの前に、Info のパスの key の部分（`info/` より後ろの残り全体。`%2F` が `/` に復号された `info/a/b` の `a/b` も含む）のうち、`%` と key に使える文字以外をパーセントエンコードし直す（`route_support.encode_info_key_path`）。こうして、どちらの形で届いても、未知のパスの 404 ではなく、key の検証の 400 `invalid_request` になる。作成時の `info` の key も同じ規則で検証する。テストで、エンコードあり・なしの両方の形を、日本語の key と、使えない文字（`.`、`..`、半角の空白、`(`、`+`、`;` など）を含む key で確かめる。API Gateway が実際にどちらの形で渡すかは、dev へのデプロイで確かめる。
 
 ### 認可
 
@@ -272,13 +272,13 @@ SK の接頭辞の使い分け（`PROJECT#`、`PD#<pid>#EV#`、`PD#<pid>#EVD#` �
 | Project の更新 | 根の GetItem（`version` を得る）。`TransactWriteItems`: 根の Update（`name`、`tags`、`updated_at`、`version = version + 1`。条件 `alive AND version = :v`）、変わった Tag の索引の Put と Delete、残る Tag の索引の `tags` の更新（全 Tag の集合が変わるため、すべての索引項目の `tags` を書き直す）。`TransactionCanceledException` で、条件の失敗が根にあるときは、再読み込みして最大 3 回やり直す。3 回で収まらなければ 409 `concurrent_update`。根が存在しない、または削除済みなら 404 |
 | Project の削除 | 根の UpdateItem（`SET deleted_at = :now`、条件 `alive`）。条件に失敗したら 404 |
 | Event の作成 | `TransactWriteItems`: Project の根の `ConditionCheck`（`alive`）、Event の根の Put、Tag の索引の Put、Info の Put。条件の失敗は、Project の 404 |
-| Event の取得・一覧・更新・削除 | Project の根と Event の根を `BatchGetItem` で読み、どちらかが存在しない、または削除済みなら 404。更新と削除は、Project の更新と同じ処理に、Project の根の `ConditionCheck` を加える |
+| Event の取得・一覧・更新・削除 | Project の根と Event の根を `BatchGetItem` で読み、どちらかが存在しない、または削除済みなら 404。更新と削除は、Project の更新と同じ処理に、Project の根の `ConditionCheck` を加える。`starts_at` と `ends_at` の片方だけを変える更新は、やり直しのたびに読み直した根のもう片方と前後を比べ、逆なら書かずに 400（`ends_at`）にする。書き込みはその根の `version` を条件にするので、同時の PATCH で前後が逆の組は保存されない |
 | Info の登録 | (1) 親の根を読む。(2) 同じ key の GetItem で、新規か上書きかを知る。(3) 新規なら、`Select=COUNT` の Query で件数を数え、上限なら 422。(4) `TransactWriteItems`: 親の根の `ConditionCheck`（`alive`）、Info の Update（`SET value, updated_at, key, created_at = if_not_exists(created_at, :now)`）。条件の失敗は 404 |
 | Info の取得・一覧・削除 | 親の根を読み、404 を判定してから、GetItem、Query、DeleteItem（存在しなければ 404。`attribute_exists(PK)` を条件にする） |
 | Document の作成 | 親の根を読む。`Select=COUNT` の Query で件数を数え、上限なら 422。`TransactWriteItems`: 親の根の `ConditionCheck`、Document の Put |
 | Document の取得・一覧・更新・削除 | Info と同様。更新は Update（条件 `attribute_exists(PK)`） |
 | 生成 | 後述 |
-| Owner の削除 | `<opk>` の `PROJECT#` を Query（`PK`、`SK`、`deleted_at` だけを射影）し、100 件ずつの `TransactWriteItems`（各項目 `SET deleted_at = if_not_exists(deleted_at, :t)`、条件 `attribute_exists(PK)`）で印を付ける。受付の時刻 `:t` より後に作られた Project は、一覧に現れないので影響を受けない。トランザクションが取り消されたときは、条件に失敗した項目（根がもうない）を除いて、同じ 100 件をやり直す（同時の書き込みとの競合は、ほかの書き込みと同じく待ってやり直す）。Lambda の残り時間が 5 秒を切ったとき（次のトランザクションの前に確かめる）と、競合がやり直しても続いたときは、途中で止めて 503 `service_unavailable`（retryable=true）を返し、件数を ERROR のログに出す。再度の呼び出しは、印のあるものを飛ばして続きを行う |
+| Owner の削除 | `<opk>` の `PROJECT#` を 100 件ずつのページで Query（`PK`、`SK`、`deleted_at`、`created_at` だけを射影、`Limit=100`）し、ページごとに（全件を集める前に）100 件ずつの `TransactWriteItems`（各項目 `SET deleted_at = if_not_exists(deleted_at, :t)`、条件 `attribute_exists(PK)`）で印を付ける。受付の時刻 `:t` より後に作られた Project は、一覧に現れないので影響を受けない。トランザクションが取り消されたときは、条件に失敗した項目（根がもうない）を除いて、同じ 100 件をやり直す（同時の書き込みとの競合は、ほかの書き込みと同じく待ってやり直す）。Lambda の残り時間が 5 秒を切ったとき（次のトランザクションの前に確かめる）と、競合がやり直しても続いたときは、途中で止めて 503 `service_unavailable`（retryable=true）を返し、件数を ERROR のログに出す。再度の呼び出しは、印のあるものを飛ばして続きを行う |
 
 「Info の件数の上限」と「Document の件数の上限」は、数えてから書くまでの間に、同時の登録で数件超えることがある。この件数の制限は、保存の安全のためではなく、プロンプトの大きさと、削除の範囲を抑えるためなので、原子的にはしない（requirements の Assumptions）。
 
@@ -290,7 +290,7 @@ Project の Tag 検索（`GET /v1/projects?tag=a&tag=b`）の手順。
 
 1. `tag` を正規化し、重複を除いて昇順に並べる。0 個なら、通常の一覧。6 個以上なら 400。
 2. 最初の Tag `t1` で Query: `SK begins_with "TAGP#<t1>#"`、新しい順（SK の末尾が `<pid>`で、ULID の順）。残りの Tag ごとに `FilterExpression` に `contains(tags, :t2) AND contains(tags, :t3) ...` を付ける。
-3. ヒットした索引の `project_id` で、根を `BatchGetItem`（100 件まで。強い整合性）で読み、`deleted_at` のあるものと、存在しないものを除く。直前に削除した Project も、削除済みとして除かれる（要件 6.5）。
+3. ヒットした索引の `project_id` で、根を `BatchGetItem`（100 件まで。強い整合性）で読み、`deleted_at` のあるものと、存在しないものを除く。直前に削除した Project も、削除済みとして除かれる（要件 6.5）。`UnprocessedKeys` が返ったら、待ちを倍にしながら（0.05 秒から）合わせて 5 回まで読み直し、それでも残れば 503 `service_unavailable` にする。
 4. 索引は、Tag の変更と同じトランザクションで更新するので、根の `tags` と一致する。削除済み Project の索引は、削除ワーカーが消すまで残るが、手順 3 で除かれる。
 5. `limit` 件に達するまで、または Query が尽きるまで、続けて読む（最大 5 回）。カーソルは、最後に返した索引の `LastEvaluatedKey` に署名したもの。
 
@@ -598,12 +598,12 @@ class ProjectRepository(Protocol):
     def mark_owner_deleted(self, scope_owner: OwnerRef, deleted_at: datetime) -> int: ...
 ```
 
-`Scope` は `(client_id, owner_id)`。`Target` は `(project_id, event_id | None)` で、Project と Event の Info と Document を、同じ関数で扱う。`JobRepository`（旧版）は、新しいキーに合わせる。`put_job`、`put_candidates`、`get_job`、`get_candidate`、`list_candidates_in_scope`（GSI2）、`search_candidates`（Project 単位）、`list_job_candidates` を持つ。`mark_owner_deleted` と `mark_candidates_hidden` は、`ProjectRepository` に移す（Owner の削除は、Project の根に印を付けるため）。
+`Scope` は `(client_id, owner_id)`。`Target` は `(project_id, event_id | None)` で、Project と Event の Info と Document を、同じ関数で扱う。`JobRepository`（旧版）は、新しいキーに合わせる。`put_job`、`put_candidates`、`get_job`、`get_candidate`、`list_candidates_in_scope`（GSI2）、`search_candidates`（Project 単位）、`list_job_candidates` を持つ。`list_job_candidates` に Job の作成日時を渡すと、SK の範囲を Job の作成日時から 1 秒の幅に狭めて読む（Candidate は Job の作成日時から 1 マイクロ秒ずつずらして保存するので、この幅に入る）。Job の取得、冪等の再送への応答、再生成の親と祖先の Candidate の取得で使い、読む量を Project の履歴全体に比例させない。ベーステーブルの Query（`list_job_candidates`、`search_candidates`）は強い整合性で読む。`mark_owner_deleted` と `mark_candidates_hidden` は、`ProjectRepository` に移す（Owner の削除は、Project の根に印を付けるため）。
 
 ### 削除ワーカー（workers/deletion_worker.py）
 
 1. 期限切れ。`FilterExpression: contains(SK, "#JOB#") OR contains(SK, "#CAND#")` で Scan し、SK から作成日時（`#JOB#` または `#CAND#` の直後の 27 文字）を取り出して、API_Client ごとの保持期間で判定する。旧版と同じ。
-2. 削除済みの根。`FilterExpression: attribute_exists(deleted_at) AND (begins_with(SK, "PROJECT#") OR contains(SK, "#EV#"))` で Scan する。
+2. 削除済みの根。`FilterExpression: attribute_exists(deleted_at) AND (begins_with(SK, "PROJECT#") OR contains(SK, "#EV#"))` で Scan する。配下を集める Query は強い整合性で読む（削除の直前に作られた項目を取りこぼすと、根を消した後に見つけられなくなるため）。
    - Project の根: `PD#<pid>#` を前方一致で Query し、すべてを削除する。その中の Event の根（`#EV#`）が持つ `tags` から、`TAGE#...` の索引の項目も削除する。根の `tags` から `TAGP#...` を削除する。最後に根を削除する。
    - Event の根（Project は削除済みでない）: `PD#<pid>#EVD#<eid>#` を Query して削除し、`TAGE#...` を削除し、根を削除する。
 3. 根を最後に消すので、途中で止まっても、次の起動で同じ根が見つかる。

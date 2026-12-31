@@ -85,6 +85,8 @@ class FakeRepo:
     def __init__(self, jobs: list[GenerationJob], stored: list[StoredCandidate]) -> None:
         self._jobs = {j.job_id: j for j in jobs}
         self._stored = stored
+        # list_job_candidates に渡された Job の作成日時（読む範囲を狭めるため）
+        self.candidate_reads: list[datetime | None] = []
 
     def get_job(self, scope: Scope, project_id: str, job_id: str) -> GenerationJob | None:
         job = self._jobs.get(job_id)
@@ -93,8 +95,9 @@ class FakeRepo:
         return job if job.project_id == project_id else None
 
     def list_job_candidates(
-        self, scope: Scope, project_id: str, job_id: str
+        self, scope: Scope, project_id: str, job_id: str, *, created_at: datetime | None = None
     ) -> list[StoredCandidate]:
+        self.candidate_reads.append(created_at)
         return [s for s in self._stored if s.job_id == job_id]
 
 
@@ -126,8 +129,10 @@ def test_未完了の_job_は_200_で空の_candidate_を返す(status: JobStatu
 
 def test_succeeded_は保存順の_candidate_と警告を返す() -> None:
     job = _job(JobStatus.SUCCEEDED, warnings=(JOB_WARNING,))
-    response = _get(FakeRepo([job], [_stored("c2"), _stored("c1"), _stored("c3")]))
+    repo = FakeRepo([job], [_stored("c2"), _stored("c1"), _stored("c3")])
+    response = _get(repo)
     assert response.status == 200
+    assert repo.candidate_reads == [job.created_at]  # Job の前後だけを読む
     assert [c["candidate_id"] for c in response.body["candidates"]] == ["c2", "c1", "c3"]
     assert response.body["candidates"][0]["body"] == "本文c2"
     assert response.body["warnings"] == [JOB_WARNING.to_dict()]

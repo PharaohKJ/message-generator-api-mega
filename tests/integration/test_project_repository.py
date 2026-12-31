@@ -14,7 +14,7 @@ from message_api.app.ports import (
     LimitExceededError,
     Page,
 )
-from message_api.domain.models import Scope, Target
+from message_api.domain.models import Document, Scope, Target
 from message_api.infra.project_repository import DynamoProjectRepository
 from tests.integration.project_support import SCOPE, SECRET, Factory, info
 
@@ -433,6 +433,29 @@ def test_document_の作成_一覧_取得_更新_削除(pr: DynamoProjectReposit
     assert pr.delete_document(SCOPE, target, d1.document_id) is True
     assert pr.delete_document(SCOPE, target, d1.document_id) is False
     assert pr.get_document(SCOPE, target, d1.document_id) is None
+
+
+def test_document_の一覧は_id_の順ではなく作成の古い順(
+    pr: DynamoProjectRepository, f: Factory
+) -> None:
+    """同じミリ秒に作った Document は、ULID の乱数部分で ID の順が作成の順と逆になりうる。"""
+    project = make_project(pr, f)
+    target = Target(project.project_id)
+    at = f.now()
+    first = Document("doc_01KZ0000000000000000000ZZZ", "先", "あ", at, at)
+    second = Document(
+        "doc_01KZ0000000000000000000AAA",
+        "後",
+        "い",
+        at + timedelta(microseconds=10),
+        at + timedelta(microseconds=10),
+    )
+    same_time = Document("doc_01KZ0000000000000000000MMM", "同時", "う", at, at)
+    for document in (second, first, same_time):
+        assert pr.create_document(SCOPE, target, document) is True
+    listed = pr.list_documents(SCOPE, target) or []
+    # 作成日時の古い順。作成日時が同じなら Document_ID の順
+    assert [d.title for d in listed] == ["同時", "先", "後"]
 
 
 def test_document_は_20_件まで(pr: DynamoProjectRepository, f: Factory) -> None:

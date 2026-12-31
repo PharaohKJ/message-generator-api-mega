@@ -8,7 +8,7 @@ from typing import Any
 
 from message_api.api.dispatcher import ApiResponse
 from message_api.api.validation_resources import EventCreate, EventUpdate, ListQuery
-from message_api.app.ports import ProjectRepository
+from message_api.app.ports import InvalidEventPeriodError, ProjectRepository
 from message_api.app.resource_common import (
     format_offset,
     format_utc,
@@ -99,18 +99,14 @@ def update_event(
     """``PATCH .../events/{event_id}``。渡した項目だけを更新する。
 
     ``starts_at`` と ``ends_at`` の片方だけを渡したときは、保存済みの値との組で前後を検査する。
+    検査は repository が version の条件付き更新と同じ試行の中で行う（同時の PATCH で前後が
+    逆の組を保存しないため）。
     """
-    changes = request.changes
-    if ("starts_at" in changes) != ("ends_at" in changes):
-        current = repo.get_event(scope, project_id, event_id)
-        if current is None:
-            raise not_found(_WHAT_EVENT)
-        starts_at = changes["starts_at"] if "starts_at" in changes else current.starts_at
-        ends_at = changes["ends_at"] if "ends_at" in changes else current.ends_at
-        if starts_at is not None and ends_at is not None and ends_at < starts_at:
-            raise invalid_request("ends_at", "starts_at 以降の日時でなければなりません")
-    with translate_repository_errors():
-        event = repo.update_event(scope, project_id, event_id, changes, clock())
+    try:
+        with translate_repository_errors():
+            event = repo.update_event(scope, project_id, event_id, request.changes, clock())
+    except InvalidEventPeriodError:
+        raise invalid_request("ends_at", "starts_at 以降の日時でなければなりません") from None
     if event is None:
         raise not_found(_WHAT_EVENT)
     return ApiResponse(status=200, body=event_view(event))

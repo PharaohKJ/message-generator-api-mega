@@ -41,9 +41,9 @@ end
 def create_example_project(name = "春の音楽祭")
   status, project = post("/v1/projects", { name: name, tags: %w[音楽祭 野外], info: { "会場" => "中央公園", "参加費" => "無料" } })
   fail_if_error(status, project)
-  status, = post("/v1/projects/#{project["project_id"]}/documents",
-                 { title: "企画の説明", body: "地元のバンドが集まる野外ライブです。雨天でも開催します。" })
-  fail_if_error(status, nil)
+  status, document = post("/v1/projects/#{project["project_id"]}/documents",
+                          { title: "企画の説明", body: "地元のバンドが集まる野外ライブです。雨天でも開催します。" })
+  fail_if_error(status, document)
   project["project_id"]
 end
 

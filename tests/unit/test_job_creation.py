@@ -81,7 +81,9 @@ class FakeRepo:
     def get_job(self, scope: Scope, project_id: str, job_id: str) -> GenerationJob | None:
         return self.job
 
-    def list_job_candidates(self, scope: Scope, project_id: str, job_id: str) -> list[Any]:
+    def list_job_candidates(
+        self, scope: Scope, project_id: str, job_id: str, *, created_at: datetime | None = None
+    ) -> list[Any]:
         return []
 
 

@@ -36,7 +36,7 @@ def build_job_envelope(
     if job is None:
         raise ApiError(build_error(ErrorCode.NOT_FOUND, _NOT_FOUND_MESSAGE))
     if job.status is JobStatus.SUCCEEDED:
-        stored = repo.list_job_candidates(scope, project_id, job.job_id)
+        stored = repo.list_job_candidates(scope, project_id, job.job_id, created_at=job.created_at)
         return build_envelope(job, [item.candidate for item in stored], job.warnings)
     return build_envelope(job)
 

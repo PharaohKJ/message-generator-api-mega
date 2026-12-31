@@ -122,6 +122,77 @@ def test_list_job_candidates_filters_by_job_and_orders_by_creation(
     assert repo.list_job_candidates(SCOPE, PROJECT_ID, "none") == []
 
 
+class _RecordingTable:
+    """``query`` の引数を記録するテーブル。処理は moto のテーブルに任せる。"""
+
+    def __init__(self, real: Any) -> None:
+        self._real = real
+        self.queries: list[dict[str, Any]] = []
+
+    def query(self, **kwargs: Any) -> Any:
+        self.queries.append(dict(kwargs))
+        return self._real.query(**kwargs)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real, name)
+
+
+def test_job_の作成日時を渡すと_その前後だけを読み_同じ_candidate_を返す(table: Any) -> None:
+    recording = _RecordingTable(table)
+    repo = DynamoJobRepository(recording, cursor_secret=b"s" * 32)
+    # 同じ Project の別の Job（前後に離れた時刻）と、同じ Job の 3 件（1 マイクロ秒ずつずらす）
+    put_candidates(
+        repo, [make_candidate("c-before")], job_id="job-0", created_at=CREATED - timedelta(hours=1)
+    )
+    put_candidates(
+        repo, [make_candidate("c-after")], job_id="job-2", created_at=CREATED + timedelta(hours=1)
+    )
+    for offset, cid in enumerate(("c-0", "c-1", "c-2")):
+        put_candidates(
+            repo, [make_candidate(cid)], created_at=CREATED + timedelta(microseconds=offset)
+        )
+    recording.queries.clear()
+    narrowed = repo.list_job_candidates(SCOPE, PROJECT_ID, "job-1", created_at=CREATED)
+    assert [s.candidate.candidate_id for s in narrowed] == ["c-0", "c-1", "c-2"]
+    assert narrowed == repo.list_job_candidates(SCOPE, PROJECT_ID, "job-1")
+    # 範囲を狭めた Query は、別の Job の Candidate を読まない（フィルタを外して同じキー条件で
+    # 読むと、この Job の 3 件だけが入る）
+    response = table.query(
+        **{k: v for k, v in recording.queries[0].items() if k != "FilterExpression"}
+    )
+    assert [item["job_id"] for item in response["Items"]] == ["job-1"] * 3
+
+
+def test_candidate_の_query_は強い整合性で読む(table: Any) -> None:
+    recording = _RecordingTable(table)
+    repo = DynamoJobRepository(recording, cursor_secret=b"s" * 32)
+    repo.put_job(SCOPE, make_job(), ttl_days=30)
+    put_candidates(repo, [make_candidate("cand-1")])
+    repo.list_job_candidates(SCOPE, PROJECT_ID, "job-1")
+    repo.list_job_candidates(SCOPE, PROJECT_ID, "job-1", created_at=CREATED)
+    repo.list_candidates_for_jobs(SCOPE, PROJECT_ID, ["job-1", "job-none"], limit=10)
+    repo.search_candidates(SCOPE, PROJECT_ID, limit=10)
+    base_table = [q for q in recording.queries if "IndexName" not in q]
+    assert len(base_table) == 5
+    assert all(q.get("ConsistentRead") is True for q in base_table)
+
+
+def test_祖先の_candidate_は_job_の作成日時で読む範囲を狭める(table: Any) -> None:
+    recording = _RecordingTable(table)
+    repo = DynamoJobRepository(recording, cursor_secret=b"s" * 32)
+    repo.put_job(SCOPE, make_job(), ttl_days=30)
+    put_candidates(repo, [make_candidate("cand-1")])
+    put_candidates(
+        repo, [make_candidate("cand-x")], job_id="job-x", created_at=CREATED + timedelta(days=1)
+    )
+    found = repo.list_candidates_for_jobs(SCOPE, PROJECT_ID, ["job-1", "job-x"], limit=10)
+    # job-x は Job がない（保持期間を過ぎたなど）ので、Project 全体から探す
+    assert [s.candidate.candidate_id for s in found] == ["cand-x", "cand-1"]
+    candidate_queries = [q for q in recording.queries if "IndexName" not in q]
+    conditions = [q["KeyConditionExpression"].get_expression() for q in candidate_queries]
+    assert [c["values"][1].expression_operator for c in conditions] == ["BETWEEN", "begins_with"]
+
+
 def test_created_at_is_fixed_width_utc_and_sortable() -> None:
     jst = timezone(timedelta(hours=9))
     a = keys.format_created_at(datetime(2025, 1, 1, 9, 0, 0, tzinfo=jst))

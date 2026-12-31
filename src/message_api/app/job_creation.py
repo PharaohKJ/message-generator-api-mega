@@ -572,7 +572,9 @@ class GenerationJobService:
         parent_candidates = (
             [
                 stored.candidate
-                for stored in self._repo.list_job_candidates(scope, project_id, parent.job_id)
+                for stored in self._repo.list_job_candidates(
+                    scope, project_id, parent.job_id, created_at=parent.created_at
+                )
             ]
             if request.candidate_id is not None
             else []
@@ -726,7 +728,9 @@ class GenerationJobService:
 
         # 記録の状態ではなく Job の現在の状態で返す。記録の更新が遅れていても食い違わない。
         if job.status is JobStatus.SUCCEEDED:
-            stored = self._repo.list_job_candidates(scope, project_id, job.job_id)
+            stored = self._repo.list_job_candidates(
+                scope, project_id, job.job_id, created_at=job.created_at
+            )
             candidates = [s.candidate for s in stored]
             return ApiResponse(200, build_envelope(job, candidates, job.warnings).to_dict())
         if job.status is JobStatus.FAILED:
@@ -933,7 +937,9 @@ class GenerationJobService:
         ttl_days = caller.retention_days or DEFAULT_RETENTION_DAYS
         # Candidate を 1 件ずつ、1 マイクロ秒ずつずらした作成日時で保存する。
         # 同じ日時だと SK の並びが Candidate_ID の乱数部分で決まり、返した順序が取得のたびに
-        # 変わりうる（要件 2.11 は同じ順序を求める）。
+        # 変わりうる（要件 2.11 は同じ順序を求める）。Job の Candidate の取得
+        # （list_job_candidates の created_at）は、Job の作成日時から 1 秒の幅だけを読むので、
+        # ずらし方を変えるときは、その幅に収まるようにする。
         for offset, candidate in enumerate(generated.candidates):
             self._repo.put_candidates(
                 target.scope,

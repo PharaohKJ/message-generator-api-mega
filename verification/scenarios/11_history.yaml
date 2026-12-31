@@ -377,7 +377,8 @@ steps:
     headers: {Authorization: 'Bearer ${TOKEN}'}
     body: {draft_message: お知らせ　　です}
   expect: {status: 200}
-  capture: {proof_cand: '$.candidates[0].candidate_id'}
+  # 校正の変更の件数と内容はモデルの応答で変わるので、生成の応答から取り込んで比べる
+  capture: {proof_cand: '$.candidates[0].candidate_id', proof_changes: '$.candidates[0].changes'}
 - request:
     method: GET
     path: /v1/projects/{project_id}/candidates/{bullets_cand}?owner_id=owner-${RANDOM_ID}
@@ -395,7 +396,7 @@ steps:
     status: 200
     json:
       $.generation_mode: proofread
-      $.changes: {count: 1}
+      $.changes: '{proof_changes}'
 ---
 name: history_list_newest_first
 description: 生成履歴は新しい順に返り、各件は本文と生成元の情報を持つ。
@@ -470,6 +471,7 @@ description: event_id、platform、q（本文の部分一致）、created_from�
 operation: searchCandidates
 category: behavior
 requirements: ['13.1']
+real_model: skip
 steps:
 - request:
     method: POST

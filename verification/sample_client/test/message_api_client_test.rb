@@ -164,6 +164,25 @@ class MessageApiClientTest < Minitest::Test
     assert_nil adapter.requests.first[:headers]["Idempotency-Key"]
   end
 
+  def test_owner_の削除は_接続エラーでは再送せず結果不明として_connection_error
+    # 再送すると受付の時点が新しくなり、最初の受付の後に作られた Project まで消えうる
+    adapter = FakeAdapter.new(Net::ReadTimeout, reply(202, { "owner_id" => "u1" }))
+    error = assert_raises(MessageApiClient::ConnectionError) { build(adapter).delete_owner }
+    assert_equal 1, error.attempts
+    assert_equal 1, adapter.requests.length
+    assert_empty @sleeps
+  end
+
+  def test_owner_の削除は_503_の応答なら再試行する
+    adapter = FakeAdapter.new(
+      reply(503, error_body("service_unavailable", true)),
+      reply(202, { "owner_id" => "u1", "accepted_at" => "2026-01-01T00:00:00Z" })
+    )
+    response = build(adapter).delete_owner
+    assert_equal 202, response.status
+    assert_equal 2, adapter.requests.length
+  end
+
   def test_キーのない作成は_503_でも再試行しない_429_は再試行する
     adapter = FakeAdapter.new(reply(503, error_body("service_unavailable", true)))
     response = build(adapter).create_project(name: "夏祭り")
