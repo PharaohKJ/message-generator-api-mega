@@ -3,7 +3,7 @@ name: health_normal
 description: 認証なしで 200 と status=ok が返る。
 operation: getHealth
 category: normal
-requirements: ["23.1", "17.7"]
+requirements: ["18.3"]
 steps:
   - request:
       method: GET
@@ -17,7 +17,7 @@ name: health_repeat_same_result
 description: 同じ操作を繰り返しても同じ結果になる（GET の冪等性）。
 operation: getHealth
 category: idempotent_retry
-requirements: ["23.1"]
+requirements: ["18.3"]
 steps:
   - request:
       method: GET
@@ -38,7 +38,7 @@ name: health_ignores_invalid_token
 description: 認証が不要なので、不正なトークンを付けても 200 になる。
 operation: getHealth
 category: behavior
-requirements: ["1.1"]
+requirements: ["1.1", "18.3"]
 steps:
   - request:
       method: GET

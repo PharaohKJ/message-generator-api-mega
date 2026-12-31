@@ -1,0 +1,1629 @@
+# 認証・認可の失敗（すべての /v1 の操作）と、Owner と API_Client の分離。
+# auth_failure のステップは API Gateway の 401・403 の応答に依存するので gateway: true を付ける。
+name: create_project_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: createProject
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    body: &id001 {name: 企画}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: list_projects_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: listProjects
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: get_project_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: getProject
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: update_project_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: updateProject
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    body: &id001 {name: 企画}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: delete_project_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: deleteProject
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: search_events_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: searchEvents
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/events?owner_id=owner-${RANDOM_ID}&tag=live'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: create_event_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: createEvent
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}
+    body: &id001 {name: 前夜祭}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: list_events_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: listEvents
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: get_event_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: getEvent
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: update_event_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: updateEvent
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    body: &id001 {name: 前夜祭}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: delete_event_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: deleteEvent
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: list_project_info_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: listProjectInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/info?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: get_project_info_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: getProjectInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: put_project_info_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: putProjectInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    body: &id001 {value: 公園}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: delete_project_info_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: deleteProjectInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: list_event_info_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: listEventInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x/info?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: get_event_info_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: getEventInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: put_event_info_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: putEventInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    body: &id001 {value: 公園}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: delete_event_info_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: deleteEventInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: create_project_document_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: createProjectDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}
+    body: &id001 {title: 説明, body: 本文}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: list_project_documents_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: listProjectDocuments
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: get_project_document_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: getProjectDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: update_project_document_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: updateProjectDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    body: &id001 {title: 説明}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: delete_project_document_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: deleteProjectDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: create_event_document_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: createEventDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}
+    body: &id001 {title: 説明, body: 本文}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: list_event_documents_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: listEventDocuments
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: get_event_document_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: getEventDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: update_event_document_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: updateEventDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    body: &id001 {title: 説明}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: delete_event_document_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: deleteEventDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: create_generation_job_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: createGenerationJob
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs?owner_id=owner-${RANDOM_ID}
+    body: &id001 {instruction: 告知する}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: get_generation_job_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: getGenerationJob
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/generation-jobs/job_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/generation-jobs/job_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/generation-jobs/job_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: create_regeneration_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: createRegeneration
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs/job_x/regenerations?owner_id=owner-${RANDOM_ID}
+    body: &id001 {}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs/job_x/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs/job_x/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: search_candidates_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: searchCandidates
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/candidates?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: get_candidate_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: getCandidate
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/candidates/cand_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/candidates/cand_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/candidates/cand_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: delete_owner_data_auth_failure
+description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。ハンドラには届かない。
+operation: deleteOwnerData
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/owners/owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+  gateway: true
+  expect:
+    status: 403
+    json:
+      $.error_code: forbidden
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+---
+name: auth_no_permission_cannot_create_anything
+description: 権限のない API_Client は、Project も生成も作れず、何も変わらない。
+operation: createProject
+category: behavior
+requirements: ['1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_NO_PERMISSION}'}
+    body: {name: 作れない}
+  expect:
+    status: 403
+    json: {$.error_code: forbidden}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: auth_token_is_not_shown_in_errors
+description: 認証の失敗の応答に、送ったトークンを含めない。
+operation: listProjects
+category: behavior
+requirements: ['1.1', '18.2']
+steps:
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.message: {not_contains: invalid-token-}
+---
+name: auth_owner_id_rules_apply_to_every_v1_operation
+description: 'owner_id がない、または # を含むと、どの /v1 の操作でも 400 になる。'
+operation: getProject
+category: behavior
+requirements: ['1.3']
+steps:
+- request:
+    method: GET
+    path: /v1/projects/prj_x
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?owner_id=a%23b
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?owner_id=ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?owner_id=oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/events?tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/candidates
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+---
+name: auth_other_client_with_all_permissions_sees_nothing
+description: すべての操作を許可された別の API_Client でも、同じ Owner_ID のデータは見えず、操作は 404 になる。
+operation: getProject
+category: behavior
+requirements: ['1.4', '1.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {name: 乗っ取り}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {value: x}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 夏祭り}

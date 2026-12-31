@@ -1,0 +1,1153 @@
+# Info（key と value）の登録・取得・一覧・削除。Project と Event のそれぞれで、同じ規則で動く。
+name: project_info_put_normal
+description: Project の Info を登録すると、新規は 201、同じ key の上書きは 200 になる。created_at は変わらない。
+operation: putProjectInfo
+category: normal
+requirements: ['4.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect:
+    status: 201
+    json:
+      $.key: 会場
+      $.value: 中央公園
+      $.created_at: {type: string}
+  capture: {created_at: $.created_at}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 市民広場}
+  expect:
+    status: 200
+    json: {$.value: 市民広場, $.created_at: '{created_at}'}
+---
+name: project_info_put_invalid_input
+description: Project の Info の value が空・未指定、key が不正、未知の項目は 400 になる。
+operation: putProjectInfo
+category: invalid_input
+requirements: ['4.3']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: ''}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: value}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: value}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: null}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: value}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x, extra: 1}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: extra}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/a%25b?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/%20会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+---
+name: project_info_put_repeat_same_result
+description: 同じ Project の Info を同じ値で 2 回登録しても、値は同じで 201 のあとは 200 になる。
+operation: putProjectInfo
+category: idempotent_retry
+requirements: ['4.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/参加費?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 無料}
+  expect: {status: 201}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/参加費?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 無料}
+  expect:
+    status: 200
+    json: {$.value: 無料}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+---
+name: project_info_put_missing_parent
+description: 存在しない Project には Info を登録できない（404）。
+operation: putProjectInfo
+category: behavior
+requirements: ['4.7']
+steps:
+- request:
+    method: PUT
+    path: /v1/projects/prj_does_not_exist/info/k?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: v}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: project_info_key_path_encoding
+description: 日本語の key は、パーセントエンコードしたパスでも、しないパスでも、同じ key として扱う（Project）。
+operation: getProjectInfo
+category: behavior
+requirements: ['4.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/%E4%BC%9A%E5%A0%B4?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.key: 会場, $.value: 中央公園}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.key: 会場}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/%E5%8F%82%E5%8A%A0%20%E8%B2%BB?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 無料}
+  expect:
+    status: 201
+    json: {$.key: 参加 費}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/参加%20費?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: 無料}
+---
+name: project_info_get_normal
+description: 登録した Project の Info を key で取得できる。
+operation: getProjectInfo
+category: normal
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.key: 会場
+      $.value: 中央公園
+      $.updated_at: {type: string}
+---
+name: project_info_get_invalid_input
+description: 存在しない key の Project の Info は 404 になる。
+operation: getProjectInfo
+category: invalid_input
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/ない?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: project_info_get_repeat_same_result
+description: 同じ Project の Info の取得を繰り返すと、同じ内容を返す。
+operation: getProjectInfo
+category: idempotent_retry
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 200}
+  capture: {updated_at: $.updated_at}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: 中央公園, $.updated_at: '{updated_at}'}
+---
+name: project_info_list_normal
+description: Project の Info の一覧は key の昇順で返る。
+operation: listProjectInfo
+category: normal
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/b?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: '2'}
+  expect: {status: 201}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/a?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: '1'}
+  expect: {status: 201}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/c?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: '3'}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items[*].key: [a, b, c]
+---
+name: project_info_list_invalid_input
+description: 存在しない親の Info の一覧は 404 になる。
+operation: listProjectInfo
+category: invalid_input
+requirements: ['4.7']
+steps:
+- request:
+    method: GET
+    path: /v1/projects/prj_does_not_exist/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: project_info_list_repeat_same_result
+description: Project の Info の一覧を繰り返し取得しても、同じ件数になる。
+operation: listProjectInfo
+category: idempotent_retry
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {type: array, count: 0}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/a?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: '1'}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+---
+name: project_info_delete_normal
+description: Project の Info を削除すると 204 を返し、再度の取得は 404 になる。
+operation: deleteProjectInfo
+category: normal
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: project_info_delete_invalid_input
+description: 存在しない key の Project の Info の削除は 404 になる。
+operation: deleteProjectInfo
+category: invalid_input
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/info/ない?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: project_info_delete_repeat
+description: 削除済みの Project の Info をもう一度削除すると 404 になる。
+operation: deleteProjectInfo
+category: idempotent_retry
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect: {status: 201}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: event_info_put_normal
+description: Event の Info を登録すると、新規は 201、同じ key の上書きは 200 になる。created_at は変わらない。
+operation: putEventInfo
+category: normal
+requirements: ['4.6']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect:
+    status: 201
+    json:
+      $.key: 会場
+      $.value: 中央公園
+      $.created_at: {type: string}
+  capture: {created_at: $.created_at}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 市民広場}
+  expect:
+    status: 200
+    json: {$.value: 市民広場, $.created_at: '{created_at}'}
+---
+name: event_info_put_invalid_input
+description: Event の Info の value が空・未指定、key が不正、未知の項目は 400 になる。
+operation: putEventInfo
+category: invalid_input
+requirements: ['4.3']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: ''}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: value}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: value}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: null}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: value}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x, extra: 1}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: extra}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/a%25b?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/%20会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: key}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+---
+name: event_info_put_repeat_same_result
+description: 同じ Event の Info を同じ値で 2 回登録しても、値は同じで 201 のあとは 200 になる。
+operation: putEventInfo
+category: idempotent_retry
+requirements: ['4.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/参加費?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 無料}
+  expect: {status: 201}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/参加費?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 無料}
+  expect:
+    status: 200
+    json: {$.value: 無料}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+---
+name: event_info_put_missing_parent
+description: 存在しない Event には Info を登録できない（404）。
+operation: putEventInfo
+category: behavior
+requirements: ['4.7']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/evt_does_not_exist/info/k?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: v}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: event_info_key_path_encoding
+description: 日本語の key は、パーセントエンコードしたパスでも、しないパスでも、同じ key として扱う（Event）。
+operation: getEventInfo
+category: behavior
+requirements: ['4.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/%E4%BC%9A%E5%A0%B4?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.key: 会場, $.value: 中央公園}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.key: 会場}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/%E5%8F%82%E5%8A%A0%20%E8%B2%BB?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 無料}
+  expect:
+    status: 201
+    json: {$.key: 参加 費}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/参加%20費?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: 無料}
+---
+name: event_info_get_normal
+description: 登録した Event の Info を key で取得できる。
+operation: getEventInfo
+category: normal
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.key: 会場
+      $.value: 中央公園
+      $.updated_at: {type: string}
+---
+name: event_info_get_invalid_input
+description: 存在しない key の Event の Info は 404 になる。
+operation: getEventInfo
+category: invalid_input
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/ない?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: event_info_get_repeat_same_result
+description: 同じ Event の Info の取得を繰り返すと、同じ内容を返す。
+operation: getEventInfo
+category: idempotent_retry
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 200}
+  capture: {updated_at: $.updated_at}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: 中央公園, $.updated_at: '{updated_at}'}
+---
+name: event_info_list_normal
+description: Event の Info の一覧は key の昇順で返る。
+operation: listEventInfo
+category: normal
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/b?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: '2'}
+  expect: {status: 201}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/a?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: '1'}
+  expect: {status: 201}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/c?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: '3'}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items[*].key: [a, b, c]
+---
+name: event_info_list_invalid_input
+description: 存在しない親の Info の一覧は 404 になる。
+operation: listEventInfo
+category: invalid_input
+requirements: ['4.7']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/evt_does_not_exist/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: event_info_list_repeat_same_result
+description: Event の Info の一覧を繰り返し取得しても、同じ件数になる。
+operation: listEventInfo
+category: idempotent_retry
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {type: array, count: 0}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/a?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: '1'}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+---
+name: event_info_delete_normal
+description: Event の Info を削除すると 204 を返し、再度の取得は 404 になる。
+operation: deleteEventInfo
+category: normal
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: event_info_delete_invalid_input
+description: 存在しない key の Event の Info の削除は 404 になる。
+operation: deleteEventInfo
+category: invalid_input
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/events/{event_id}/info/ない?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: event_info_delete_repeat
+description: 削除済みの Event の Info をもう一度削除すると 404 になる。
+operation: deleteEventInfo
+category: idempotent_retry
+requirements: ['4.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: x}
+  expect: {status: 201}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: event_info_is_separate_from_project_info
+description: Project と Event の Info は別に保存される。同じ key でも混ざらない。
+operation: putEventInfo
+category: behavior
+requirements: ['4.6']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: Project の会場}
+  expect: {status: 201}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: Event の会場}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: Project の会場}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: Event の会場}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}

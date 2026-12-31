@@ -1,4 +1,4 @@
-"""Test_Scenario（verification/scenarios/*.yaml）の静的な確認（要件 26.7）。
+"""Test_Scenario（verification/scenarios/*.yaml）の静的な確認（要件 20.1）。
 
 Message_API を動かさずに、シナリオの形式と OpenAPI との整合、区分の網羅を確かめる。
 形式は verification/scenarios/SCHEMA.md に定めた。
@@ -19,7 +19,7 @@ SCENARIO_DIR = ROOT / "verification" / "scenarios"
 OPENAPI_PATH = ROOT / "openapi" / "message-api-v1.yaml"
 
 CATEGORIES = {"normal", "invalid_input", "idempotent_retry", "auth_failure", "behavior"}
-METHODS = {"GET", "POST", "DELETE"}
+METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 OPERATORS = {
     "eq",
     "ne",
@@ -50,13 +50,40 @@ CAPTURE_REF = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
 REQUIREMENT_NUMBER = re.compile(r"^\d+\.\d+$")
 
 # 操作ごとに当てはまる区分（SCHEMA.md の「区分の網羅」）。
-# GET の idempotent_retry は同じ操作の繰り返し。/health は認証が不要なので auth_failure は除く。
-# 入力のない一覧の取得は invalid_input を除く。
+# GET の idempotent_retry は同じ操作の繰り返し、PUT・PATCH・DELETE は同じ結果になることの確認。
+# /health は認証が不要なので auth_failure は除く。
+# Project・Event・Document の作成は Idempotency-Key を使わず、再送の判定をしないので、
+# idempotent_retry は除く
+# （再送しても別のリソースができることは behavior のシナリオで確かめる）。
 ALL_FOUR = {"normal", "invalid_input", "idempotent_retry", "auth_failure"}
+NO_RETRY = {"normal", "invalid_input", "auth_failure"}
 REQUIRED_CATEGORIES: dict[str, set[str]] = {
     "getHealth": {"normal", "idempotent_retry"},
     "listPlatforms": {"normal", "idempotent_retry", "auth_failure"},
     "listStylePresets": {"normal", "idempotent_retry", "auth_failure"},
+    "createProject": NO_RETRY,
+    "listProjects": ALL_FOUR,
+    "getProject": ALL_FOUR,
+    "updateProject": ALL_FOUR,
+    "deleteProject": ALL_FOUR,
+    "searchEvents": ALL_FOUR,
+    "createEvent": NO_RETRY,
+    "listEvents": ALL_FOUR,
+    "getEvent": ALL_FOUR,
+    "updateEvent": ALL_FOUR,
+    "deleteEvent": ALL_FOUR,
+    **{
+        f"{verb}{who}Info": ALL_FOUR
+        for verb in ("list", "get", "put", "delete")
+        for who in ("Project", "Event")
+    },
+    **{
+        f"{verb}{who}Document{'s' if verb == 'list' else ''}": NO_RETRY
+        if verb == "create"
+        else ALL_FOUR
+        for verb in ("create", "list", "get", "update", "delete")
+        for who in ("Project", "Event")
+    },
     "createGenerationJob": ALL_FOUR,
     "getGenerationJob": ALL_FOUR,
     "createRegeneration": ALL_FOUR,
@@ -64,7 +91,6 @@ REQUIRED_CATEGORIES: dict[str, set[str]] = {
     "getCandidate": ALL_FOUR,
     "deleteOwnerData": ALL_FOUR,
 }
-
 # Mock_Model のしるしと、そのしるしを使うステップが期待するエラーコード
 MOCK_MARKS = {
     "[mock:too_long]": "length_limit_unmet",
@@ -183,10 +209,10 @@ def test_scenario_names_are_unique() -> None:
     assert len(names) == len(set(names))
 
 
-def test_all_nine_operations_are_known_to_openapi() -> None:
+def test_all_operations_are_known_to_openapi() -> None:
     operation_ids = {op_id for _, _, op_id, _ in OPERATIONS}
     assert set(REQUIRED_CATEGORIES) == operation_ids
-    assert len(operation_ids) == 9
+    assert len(operation_ids) == 38  # /health と、/v1 の 37 操作
 
 
 # ---- シナリオごと ----
@@ -279,21 +305,25 @@ def test_placeholders_and_captures_resolve(file: str, doc: dict[str, Any]) -> No
         for text in _strings(step["request"]) + _strings(step["expect"]):
             for ref in _dollar_refs(text):
                 if ref.startswith("IDEMPOTENCY_KEY:"):
-                    assert ref.split(":", 1)[1], "Idempotency_Key の名前が空です"
+                    assert ref.split(":", 1)[1], "Idempotency-Key の名前が空です"
                 else:
                     assert ref in ENV_NAMES, f"未知の置き換え: ${{{ref}}}"
             for ref in _capture_refs(text):
                 assert ref in captured, f"前のステップにない capture の参照: {{{ref}}}"
-        for text in _strings(step["request"].get("body")):
+        for text in _strings(step["request"].get("headers")):
             for ref in _dollar_refs(text):
                 if ref.startswith("IDEMPOTENCY_KEY:"):
                     issued_keys.add(ref.split(":", 1)[1])
         reused = step.get("reuse_idempotency_key")
         if reused is not None:
-            assert reused in issued_keys, f"採番されていない Idempotency_Key の再利用: {reused}"
-            body = step["request"].get("body") or {}
-            assert "idempotency_key" not in body, (
-                "再利用のステップは本文に idempotency_key を書かない"
+            assert reused in issued_keys, f"採番されていない Idempotency-Key の再利用: {reused}"
+            headers = step["request"].get("headers") or {}
+            assert "Idempotency-Key" not in headers, (
+                "再利用のステップはヘッダに Idempotency-Key を書かない（実行器が付ける）"
+            )
+        if step["expect"]["status"] < 400:
+            assert "idempotency_key" not in _strings(step["request"].get("body")), (
+                "Idempotency-Key は本文ではなくヘッダで渡す（廃止した項目の確認だけが本文に書ける）"
             )
         captured |= set(step.get("capture") or {})
 
@@ -353,9 +383,44 @@ def test_create_generation_job_normal_covers_all_modes() -> None:
         if doc["operation"] == "createGenerationJob" and doc["category"] == "normal":
             for step in doc["steps"]:
                 body = step["request"].get("body") or {}
-                if "generation_mode" in body:
-                    modes.add(body["generation_mode"])
+                if (
+                    "/generation-jobs" not in step["request"]["path"]
+                    or "/regenerations" in step["request"]["path"]
+                ):
+                    continue
+                if "draft_message" in body:
+                    modes.add("proofread")
+                elif "bullet_points" in body:
+                    modes.add("from_bullets")
+                elif "instruction" in body:
+                    modes.add("generate")
     assert modes == {"generate", "from_bullets", "proofread"}
+
+
+def test_idempotency_key_is_sent_in_the_header_by_generation_scenarios() -> None:
+    """生成と再生成の再送のシナリオが、Idempotency-Key ヘッダで再送を確かめる。"""
+    reused_operations = {
+        doc["operation"]
+        for _, doc in SCENARIOS
+        if any(step.get("reuse_idempotency_key") for step in doc["steps"])
+    }
+    assert {"createGenerationJob", "createRegeneration"} <= reused_operations
+
+
+def test_every_v1_scenario_request_has_owner_id_except_for_validation() -> None:
+    """/v1 の操作のリクエストには owner_id が付く。付けないのは 400 を確かめるステップだけ。"""
+    no_owner_ok = {"/v1/platforms", "/v1/style-presets"}
+    for _, doc in SCENARIOS:
+        for step in doc["steps"]:
+            request = step["request"]
+            path = request["path"]
+            if not path.startswith("/v1/") or path in no_owner_ok or path.startswith("/v1/owners/"):
+                continue
+            if "owner_id=" in path:
+                continue
+            assert step["expect"]["status"] == 400, (
+                f"owner_id がありません: {request['method']} {path}"
+            )
 
 
 def test_health_is_requested_without_authorization() -> None:

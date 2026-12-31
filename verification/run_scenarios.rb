@@ -47,6 +47,7 @@ module ScenarioRunner
   TOKEN_VARS = %w[TOKEN TOKEN_NO_PERMISSION TOKEN_OTHER].freeze
   CATEGORIES = %w[normal invalid_input idempotent_retry auth_failure behavior].freeze
   REAL_MODEL_VALUES = %w[skip].freeze
+  METHODS = %w[GET POST PUT PATCH DELETE].freeze
 
   # JSONPath の小さな部分集合（$、.名前、[添字]、[*]）
   module JsonPath
@@ -253,7 +254,10 @@ module ScenarioRunner
     end
 
     def call(verb, uri, headers, payload)
-      klass = { "GET" => Net::HTTP::Get, "POST" => Net::HTTP::Post, "DELETE" => Net::HTTP::Delete }.fetch(verb)
+      klass = {
+        "GET" => Net::HTTP::Get, "POST" => Net::HTTP::Post, "PUT" => Net::HTTP::Put,
+        "PATCH" => Net::HTTP::Patch, "DELETE" => Net::HTTP::Delete
+      }.fetch(verb)
       req = klass.new(uri.request_uri, headers)
       req.body = payload if payload
       http = Net::HTTP.new(uri.host, uri.port)
@@ -320,21 +324,18 @@ module ScenarioRunner
     def build_request(step)
       req = step.request
       verb = req["method"].to_s.upcase
-      raise ConfigError, "#{@scenario.name}: method が不正です: #{verb}" unless %w[GET POST DELETE].include?(verb)
+      raise ConfigError, "#{@scenario.name}: method が不正です: #{verb}" unless METHODS.include?(verb)
 
       body = req["body"]
       body = deep_copy(body)
-      if step.reuse_key
-        raise ConfigError, "#{@scenario.name}: reuse_idempotency_key には本文が必要です" unless body.is_a?(Hash)
-
-        body["idempotency_key"] = "${IDEMPOTENCY_KEY:#{step.reuse_key}}"
-      end
       path = substitute(req["path"].to_s, encode: true)
       raise ConfigError, "#{@scenario.name}: path は / で始めてください" unless path.start_with?("/")
 
       path = path.gsub(/[^\x21-\x7e]/) { |c| c.bytes.map { |b| format("%%%02X", b) }.join }
       headers = { "Accept" => "application/json" }
       (req["headers"] || {}).each { |k, v| headers[k.to_s] = substitute(v.to_s) }
+      # 再送: 前のステップと同じ名前の Idempotency-Key ヘッダを付ける
+      headers["Idempotency-Key"] = substitute("${IDEMPOTENCY_KEY:#{step.reuse_key}}") if step.reuse_key
       payload = nil
       unless body.nil?
         headers["Content-Type"] ||= "application/json"

@@ -1,0 +1,556 @@
+# 再生成（POST /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations）。
+name: regenerate_empty_body
+description: 本文なし（{}）でも再生成できる。新しい Job の parent_job_id に元の job_id が入り、指示などを引き継ぐ。
+operation: createRegeneration
+category: normal
+requirements: ['12.1', '12.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 2, platform: x, correlation_id: c-1}
+  expect: {status: 200}
+  capture: {job_id: $.job_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 200
+    json:
+      $.job_id: {ne: '{job_id}'}
+      $.parent_job_id: '{job_id}'
+      $.status: succeeded
+      $.instruction: 音楽祭の開催を告知する
+      $.platform: x
+      $.candidates: {count: 2}
+      $.project_id: '{project_id}'
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.status: succeeded
+      $.candidates: {count: 2}
+      $.parent_job_id: null
+---
+name: regenerate_with_instruction_and_options
+description: 追加の指示、candidate_count、style_parameters、candidate_id を渡せる。
+operation: createRegeneration
+category: normal
+requirements: ['12.2', '12.3', '12.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 2}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, cand_1: '$.candidates[0].candidate_id', cand_2: '$.candidates[1].candidate_id'}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      instruction: もう少し短く
+      candidate_count: 1
+      candidate_id: '{cand_1}'
+      style_parameters: {hashtag_count: 1}
+      correlation_id: regen-${RANDOM_ID}
+  expect:
+    status: 200
+    json:
+      $.parent_job_id: '{job_id}'
+      $.candidates: {count: 1}
+      $.style_parameters.hashtag_count: 1
+      $.correlation_id: regen-${RANDOM_ID}
+---
+name: regenerate_does_not_change_parent
+description: 再生成しても、元の Job と Candidate は変わらない。
+operation: createRegeneration
+category: behavior
+requirements: ['12.6']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 2}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, cand_1: '$.candidates[0].candidate_id', cand_2: '$.candidates[1].candidate_id'}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: もう少し短く}
+  expect: {status: 200}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.candidates: {count: 2}
+      $.candidates[0].candidate_id: '{cand_1}'
+      $.candidates[1].candidate_id: '{cand_2}'
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 4}
+---
+name: regenerate_chain_keeps_adding_instructions
+description: 再生成の再生成もできる。追加の指示は積み上がり、各 Job の parent_job_id は 1 つ前の Job になる。
+operation: createRegeneration
+category: behavior
+requirements: ['12.3']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 1}
+  expect: {status: 200}
+  capture: {job_id: $.job_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 短く}
+  expect: {status: 200}
+  capture: {child_id: $.job_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{child_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: くだけた言い方で}
+  expect:
+    status: 200
+    json: {$.parent_job_id: '{child_id}', $.status: succeeded}
+---
+name: regenerate_proofread_and_bullets_keep_their_method
+description: 校正と要点からの生成の再生成は、元の方法を引き継ぐ。
+operation: createRegeneration
+category: behavior
+requirements: ['12.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      instruction: 告知
+      bullet_points: [春, 音楽]
+      candidate_count: 1
+  expect: {status: 200}
+  capture: {bullets_job: $.job_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: お知らせ　　です}
+  expect: {status: 200}
+  capture: {proof_job: $.job_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{bullets_job}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 200
+    json:
+      $.generation_mode: from_bullets
+      $.candidates[0].bullet_reflections: {count: 2}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{proof_job}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 200
+    json:
+      $.generation_mode: proofread
+      $.candidates: {count: 1}
+---
+name: regenerate_invalid_input
+description: 未知の項目、candidate_count の範囲外、存在しない元の Job は 400 または 404 になる。
+operation: createRegeneration
+category: invalid_input
+requirements: ['12.1', '12.4', '16.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 2}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, cand_1: '$.candidates[0].candidate_id', cand_2: '$.candidates[1].candidate_id'}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {unknown: 1}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: unknown}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {candidate_count: 6}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: candidate_count}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: ''}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: instruction}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      event_info: {}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: event_info}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {style_preset_id: nope}
+  expect:
+    status: 400
+    json: {$.error_code: unknown_style_preset, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/job_does_not_exist/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/prj_does_not_exist/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+---
+name: regenerate_candidate_must_belong_to_parent
+description: candidate_id が元の Job の Candidate でなければ、400 candidate_not_in_parent_job になる。
+operation: createRegeneration
+category: invalid_input
+requirements: ['12.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 2}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, cand_1: '$.candidates[0].candidate_id', cand_2: '$.candidates[1].candidate_id'}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 1}
+  expect: {status: 200}
+  capture: {other_cand: '$.candidates[0].candidate_id'}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {candidate_id: '{other_cand}'}
+  expect:
+    status: 400
+    json: {$.error_code: candidate_not_in_parent_job, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {candidate_id: cand_does_not_exist}
+  expect:
+    status: 400
+    json: {$.error_code: candidate_not_in_parent_job, $.retryable: false}
+---
+name: regenerate_mock_parent_must_be_succeeded
+description: 元の Job が failed なら、409 parent_job_not_succeeded（retryable=false）になる。
+operation: createRegeneration
+category: invalid_input
+requirements: ['12.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: '[mock:too_long] 告知する'}
+  expect:
+    status: 422
+    json: {$.error_code: length_limit_unmet}
+  capture: {job_id: $.job_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 409
+    json: {$.error_code: parent_job_not_succeeded, $.retryable: false}
+---
+name: regenerate_event_deleted_is_reference_not_found
+description: 元の Job が指定した Event がすでに削除されているときは、400 reference_not_found になる。
+operation: createRegeneration
+category: invalid_input
+requirements: ['12.7']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, event_id: '{event_id}', candidate_count: 1}
+  expect: {status: 200}
+  capture: {job_id: $.job_id}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/events/{event_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 400
+    json: {$.error_code: reference_not_found, $.retryable: false}
+---
+name: regenerate_replay_same_key
+description: 再生成も、同じ Idempotency-Key と同じ本文の再送は、同じ Job を返す。内容が違うと 409。
+operation: createRegeneration
+category: idempotent_retry
+requirements: ['15.2', '15.3']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 2}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, cand_1: '$.candidates[0].candidate_id', cand_2: '$.candidates[1].candidate_id'}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}', Idempotency-Key: '${IDEMPOTENCY_KEY:r}'}
+    body: {instruction: 短く}
+  expect: {status: 200}
+  capture: {child: $.job_id}
+- reuse_idempotency_key: r
+  request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 短く}
+  expect:
+    status: 200
+    json: {$.job_id: '{child}', $.parent_job_id: '{job_id}'}
+- reuse_idempotency_key: r
+  request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 長く}
+  expect:
+    status: 409
+    json: {$.error_code: idempotency_key_conflict, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 4}
+---
+name: regenerate_mock_duplicate
+description: Mock_Model がこれまでの案と同じ本文だけを返すと、422 の no_new_candidate で failed になる。
+operation: createRegeneration
+category: behavior
+requirements: ['13.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 告知する, candidate_count: 2}
+  expect: {status: 200}
+  capture: {job_id: $.job_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: '[mock:duplicate] もう一度'}
+  expect:
+    status: 422
+    json:
+      $.error_code: no_new_candidate
+      $.retryable: false
+      $.job_id: {type: string}
+---
+name: regenerate_is_isolated_by_owner_and_client
+description: 別の Owner、別の API_Client からは、元の Job が見えず 404 になる。
+operation: createRegeneration
+category: behavior
+requirements: ['1.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 2}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, cand_1: '$.candidates[0].candidate_id', cand_2: '$.candidates[1].candidate_id'}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=other-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
