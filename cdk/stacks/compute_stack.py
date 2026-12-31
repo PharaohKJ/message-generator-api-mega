@@ -58,18 +58,55 @@ INTEGRATION_TIMEOUT = Duration.seconds(60)
 # オーソライザーの結果のキャッシュ TTL（要件 1.9）
 AUTHORIZER_CACHE_TTL = Duration.seconds(60)
 
-# (パス, HTTP メソッド) の一覧。openapi/message-api-v1.yaml の 9 操作と一致させる。
-# /health だけが認証なし。
+# (パス, HTTP メソッド) の一覧。openapi/message-api-v1.yaml の paths（操作 37 + /health）と
+# 一致させる（cdk/tests/test_compute_stack.py が確かめる）。/health だけが認証なし。
 HEALTH_PATH = "health"
+_PROJECT = "v1/projects/{project_id}"
+_EVENT = f"{_PROJECT}/events/{{event_id}}"
 OPERATIONS: list[tuple[str, str]] = [
     ("health", "GET"),
     ("v1/platforms", "GET"),
     ("v1/style-presets", "GET"),
-    ("v1/generation-jobs", "POST"),
-    ("v1/generation-jobs/{job_id}", "GET"),
-    ("v1/generation-jobs/{job_id}/regenerations", "POST"),
-    ("v1/candidates", "GET"),
-    ("v1/candidates/{candidate_id}", "GET"),
+    # Project
+    ("v1/projects", "POST"),
+    ("v1/projects", "GET"),
+    (_PROJECT, "GET"),
+    (_PROJECT, "PATCH"),
+    (_PROJECT, "DELETE"),
+    # Event
+    ("v1/events", "GET"),
+    (f"{_PROJECT}/events", "POST"),
+    (f"{_PROJECT}/events", "GET"),
+    (_EVENT, "GET"),
+    (_EVENT, "PATCH"),
+    (_EVENT, "DELETE"),
+    # Info（Project と Event のそれぞれ 4 操作）
+    (f"{_PROJECT}/info", "GET"),
+    (f"{_PROJECT}/info/{{key}}", "GET"),
+    (f"{_PROJECT}/info/{{key}}", "PUT"),
+    (f"{_PROJECT}/info/{{key}}", "DELETE"),
+    (f"{_EVENT}/info", "GET"),
+    (f"{_EVENT}/info/{{key}}", "GET"),
+    (f"{_EVENT}/info/{{key}}", "PUT"),
+    (f"{_EVENT}/info/{{key}}", "DELETE"),
+    # Document（Project と Event のそれぞれ 5 操作）
+    (f"{_PROJECT}/documents", "POST"),
+    (f"{_PROJECT}/documents", "GET"),
+    (f"{_PROJECT}/documents/{{document_id}}", "GET"),
+    (f"{_PROJECT}/documents/{{document_id}}", "PATCH"),
+    (f"{_PROJECT}/documents/{{document_id}}", "DELETE"),
+    (f"{_EVENT}/documents", "POST"),
+    (f"{_EVENT}/documents", "GET"),
+    (f"{_EVENT}/documents/{{document_id}}", "GET"),
+    (f"{_EVENT}/documents/{{document_id}}", "PATCH"),
+    (f"{_EVENT}/documents/{{document_id}}", "DELETE"),
+    # 生成・校正・再生成・履歴
+    (f"{_PROJECT}/generation-jobs", "POST"),
+    (f"{_PROJECT}/generation-jobs/{{job_id}}", "GET"),
+    (f"{_PROJECT}/generation-jobs/{{job_id}}/regenerations", "POST"),
+    (f"{_PROJECT}/candidates", "GET"),
+    (f"{_PROJECT}/candidates/{{candidate_id}}", "GET"),
+    # Owner 単位の削除
     ("v1/owners/{owner_id}", "DELETE"),
 ]
 
