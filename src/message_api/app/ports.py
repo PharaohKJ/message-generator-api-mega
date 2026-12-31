@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -154,7 +154,24 @@ class LimitExceededError(Exception):
 
 
 class ConcurrentUpdateError(Exception):
-    """version の競合が 3 回続いた。API 層が 409 concurrent_update にする。"""
+    """同時の書き込みとの競合（version の競合、DynamoDB の TransactionConflict）が、やり直しても
+    続いた。API 層が 409 concurrent_update にする。"""
+
+
+class IncompleteDeletionError(Exception):
+    """Owner の削除で、すべての Project に印を付け終える前に止めた。
+
+    Lambda の残り時間が少なくなったとき、または同時の書き込みとの競合が続いたときに送出する。
+    付けた印はそのまま残り、再度の呼び出しで残りに印を付ける。API 層が 503 service_unavailable
+    （retryable=true）にする。
+    """
+
+    def __init__(self, marked: int, remaining: int) -> None:
+        super().__init__(
+            f"Owner の削除を終えられませんでした（印 {marked} 件、残り {remaining} 件）"
+        )
+        self.marked = marked
+        self.remaining = remaining
 
 
 class ProjectRepository(Protocol):
@@ -267,11 +284,19 @@ class ProjectRepository(Protocol):
 
     def delete_document(self, scope: Scope, target: Target, document_id: str) -> bool: ...
 
-    def mark_owner_deleted(self, scope: Scope, deleted_at: datetime) -> int:
+    def mark_owner_deleted(
+        self,
+        scope: Scope,
+        deleted_at: datetime,
+        *,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> int:
         """Owner の Project の根に ``deleted_at`` を立て、印を付けた件数を返す。
         配下（Event、Info、Document、Job、Candidate）は、Project の根の確認を経由しないと
         届かないので、受付の時点から見えなくなる。すでに印のある Project は数えず、印も
         上書きしない。対象がなくても例外にせず 0 を返す。
+        ``should_stop`` が真を返したとき、または同時の書き込みとの競合が続いたときは、
+        印を付け終える前に IncompleteDeletionError を送出する。
         """
         ...
 

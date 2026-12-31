@@ -1,7 +1,8 @@
 """ルートが共有する部品（観測、本文・呼び出し元・クエリの読み取り、エラー応答）。
 
 ``app.py`` と ``routes/*.py`` が使う。認証と権限の判定は API Gateway とオーソライザーの担当で、
-ここでは ``requestContext.authorizer`` の context を読むだけにする。
+ここでは ``requestContext.authorizer`` の context を読む。あわせて、ルートの操作が context の
+``allowed_operations`` にないときは 403 にする（``observed``）。
 
 入力の検証は Powertools の ``enable_validation`` ではなく ``validation.py`` と
 ``validation_resources.py`` で行う。複数の問題の集約、unsupported_value と invalid_request の
@@ -28,6 +29,7 @@ from message_api.api.validation_resources import (
     validate_info_key,
     validate_owner_id,
 )
+from message_api.app.resource_common import translate_repository_errors
 from message_api.domain.enums import ErrorCode
 from message_api.domain.errors import ApiError, build_error, error_body_to_dict
 from message_api.domain.models import ErrorItem
@@ -178,6 +180,20 @@ def _optional_positive_int(value: Any) -> int | None:
     return number if number >= 1 else None
 
 
+def ensure_operation_allowed(event: Mapping[str, Any], operation: str) -> None:
+    """オーソライザーの context の ``allowed_operations`` に操作がなければ 403 にする。
+
+    許可の判定は API Gateway がオーソライザーのポリシーで行う。ポリシーは呼ばれた経路 1 つだけを
+    対象にするので、オーソライザーのキャッシュが経路をまたいで共有されると、上位の経路の Allow
+    （例 ``GET /v1/projects/*``）が配下の経路にも一致してしまう。ここで同じ判定をもう一度行い、
+    キャッシュの設定によらず、許可していない操作を通さないようにする。
+    """
+    authorizer = (event.get("requestContext") or {}).get("authorizer") or {}
+    operations = str(authorizer.get("allowed_operations") or "").split(",")
+    if operation not in operations:
+        raise ApiError(build_error(ErrorCode.FORBIDDEN, "この操作は許可されていません"))
+
+
 def authorizer_client_id(event: Mapping[str, Any]) -> str | None:
     """観測用に、認証済みの API_Client の識別子を読む（なければ None）。"""
     authorizer = (event.get("requestContext") or {}).get("authorizer") or {}
@@ -264,16 +280,26 @@ def read_info_key(raw: str) -> str:
 
 
 def observed(app: APIGatewayRestResolver, operation: str) -> Callable[[_F], _F]:
-    """ルートをログとメトリクスの記録で囲む（ヘルスチェックには付けない。要件 23.1、23.4）。"""
+    """ルートをログとメトリクスの記録で囲む（ヘルスチェックには付けない。要件 23.1、23.4）。
+
+    認証済みの呼び出し（context に ``api_client_id`` がある）では、操作が ``allowed_operations``
+    にあることを確かめる（``ensure_operation_allowed``）。context がなければ、ルートが
+    ``read_caller`` で 401 にする。ユースケースが変換しなかった repository の例外は、
+    ``translate_repository_errors`` で共通のエラー形式にする。
+    """
 
     def decorator(func: _F) -> _F:
         @functools.wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
             with request_observability(operation) as obs:
-                obs.api_client_id = authorizer_client_id(app.current_event.raw_event)
+                raw_event = app.current_event.raw_event
+                obs.api_client_id = authorizer_client_id(raw_event)
                 token = _CURRENT_OBSERVATION.set(obs)
                 try:
-                    return func(*args, **kwargs)
+                    if obs.api_client_id is not None:
+                        ensure_operation_allowed(raw_event, operation)
+                    with translate_repository_errors():
+                        return func(*args, **kwargs)
                 except ApiError as exc:
                     job_id = exc.error.job_id
                     obs.set_result(

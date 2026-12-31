@@ -15,7 +15,7 @@ import pytest
 from message_api.api.app import create_app
 from tests.integration.job_support import table  # noqa: F401
 from tests.integration.test_generation_flow import make_dispatcher
-from tests.unit.test_api_routing import make_event
+from tests.unit.test_api_routing import ALL_ALLOWED, make_event
 
 OWNER = "owner-1"
 
@@ -42,7 +42,7 @@ class Client:
             path,
             body=body,
             query=params,
-            authorizer={"api_client_id": self.client_id, "allowed_operations": ""},
+            authorizer={"api_client_id": self.client_id, "allowed_operations": ALL_ALLOWED},
         )
         if multi is not None:
             event["multiValueQueryStringParameters"] = {"owner_id": [self.owner], **multi}
@@ -316,7 +316,9 @@ def test_別の_owner_と別の_api_client_からは届かない(table: Any) -> 
 
 def test_owner_id_がなければ_400(client: Client) -> None:
     event = make_event(
-        "GET", "/v1/projects", authorizer={"api_client_id": "client-1", "allowed_operations": ""}
+        "GET",
+        "/v1/projects",
+        authorizer={"api_client_id": "client-1", "allowed_operations": ALL_ALLOWED},
     )
     result = client.app.resolve(event, None)
     assert result["statusCode"] == 400

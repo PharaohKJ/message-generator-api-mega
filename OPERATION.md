@@ -521,6 +521,8 @@ token は再表示できません。安全な場所に記録してください�
 
 API は 202 を返し、その時点で、その Owner の Project（配下の Event、Info、Document を含む）、Job、Candidate は、検索結果や取得から見えなくなる（論理削除）。物理削除は、削除ワーカーが 1 時間ごとに行う。すぐ消す必要があるときは、削除ワーカーを手動で起動する。
 
+Project が非常に多く、Lambda の残り時間が 5 秒を切ったとき、または同じ Project への同時の書き込みとの競合がやり直しても続いたときは、API は途中で止めて 503（`service_unavailable`、`retryable` は true）を返す。API のログに `Owner の削除で、印を付け終える前に止めた: marked=<印を付けた件数> remaining=<残りの件数>` が ERROR で出る。それまでに見えなくした Project は戻らないので、利用者に同じ要求を送り直してもらえば、残りを受け付ける。
+
 ```sh
 aws lambda invoke --function-name message-api-<env>-deletion-worker --region ap-northeast-1 /tmp/deletion-worker.json
 cat /tmp/deletion-worker.json
@@ -615,8 +617,9 @@ aws logs get-query-results --region ap-northeast-1 --query-id "$QID"
 | 504（`timeout`） | 2 つの出どころがある。API ハンドラが Sync_Timeout（既定 25 秒）以内に完了しなかったときと、API Gateway の統合タイムアウト（60 秒）を超えたとき。2.0.0 より前の dev の生成の応答時間は、中央値 0.88 秒、95 パーセンタイル 2.0 秒、最大 5.5 秒だった。多発するなら、メトリクス `ProcessingTime` と、Bedrock の状況を見る。処理が止まったままの Job は、回収ワーカーが 5 分ごとに `timeout` で終了させる。 |
 | 503（`model_unavailable`） | Bedrock を一時的に呼べない。`verify_model_access.py --env <env>` で確かめる。モデルのアクセス権限、リージョン、スロットリングを見る。`retryable` は true。 |
 | 503（`service_unavailable`）で、`/health` も 503 | 起動時の読み込みに失敗している。ログに `起動時に必要な項目を読み込めなかった: <項目名>` が出る。項目名は `model_id`、`platforms`、`style_presets`（SSM パラメータ）、`client_credentials_secret`（Secrets Manager）、`model`、`sync_timeout`（Lambda の環境変数）のどれか。値はログに出ない。該当の SSM パラメータやシークレットがあるか、Lambda の実行ロールに読む権限があるかを確かめる。起動時にだけ読み込むので、直したあとは、デプロイし直すなどして、新しい実行環境で試す【未検証】。 |
-| 422（`resource_limit_exceeded`） | 件数の上限を超えた（Tag は 1 つにつき 20 個、Info は 100 件、Document は 20 件など）。利用者に、不要なものを消してもらう。 |
-| 409（`concurrent_update`） | 同じ Project や Event を同時に更新して、3 回の再試行でも競合が解けなかった。`retryable` は true。少し待って送り直す。 |
+| 422（`resource_limit_exceeded`） | Info（100 件）か Document（20 件）の件数の上限を超えた。利用者に、不要なものを消してもらう。Tag の 20 個の上限を超えたときは、入力の誤りとして 400（`invalid_request`）になる。 |
+| 409（`concurrent_update`） | 同じ Project や Event への同時の書き込み（更新、Info の登録、Event や Document の作成、削除）が競合して、3 回のやり直しでも解けなかった。DynamoDB のトランザクションの競合（`TransactionConflict`）も含む。`retryable` は true。少し待って送り直す。 |
+| 503（`service_unavailable`）で、`/health` は 200 | DynamoDB が一時的に使えない（スロットリングなど）か、Owner の削除を途中で止めた（「Owner 単位の削除の依頼に応える」）。`retryable` は true。少し待って送り直す。多発するなら、テーブルのメトリクス（スロットリング）を見る。 |
 | 404 | 存在しないパスか、存在しない（または削除済みの）Project、Event、Job、Candidate。API Gateway は存在しないパスも 404 にそろえている。 |
 
 利用者から問い合わせがあったときは、Correlation_ID か `job_id` を聞いて、`search-by-correlation-id` か `search-by-job-id` で、どの操作で何が起きたかを探す。
@@ -639,8 +642,7 @@ aws logs get-query-results --region ap-northeast-1 --query-id "$QID"
 ---
 
 # 既知の制限
-- オーソライザーのキャッシュのキーに `context.resourcePath` を使っている（経路ごとに許可の判定を分けるため）。API Gateway がこの値をキャッシュのキーに使えることは、AWS 上で確かめていない【要確認】。dev に初めてデプロイしたときに、部分的な権限の API_Client で、許可した操作が通り、許可していない操作が 403 になることを確かめる。通らないときは `cdk/stacks/compute_stack.py` の `IdentitySource` を `context.path` に変える。
-- `DELETE /v1/owners/{owner_id}` は、Project が非常に多い Owner で、Lambda の残り時間が足りなくなる場合がある（残り 5 秒での打ち切りは未実装）。
+- オーソライザーのキャッシュのキーに `context.resourcePath` を使っている（経路ごとに許可の判定を分けるため）。API Gateway がこの値をキャッシュのキーに使えることは、AWS 上で確かめていない【要確認】。dev に初めてデプロイしたときに、部分的な権限の API_Client で、許可した操作が通り、許可していない操作が 403 になることを確かめる。通らないときは `cdk/stacks/compute_stack.py` の `IdentitySource` を `context.path` に変える。キャッシュが経路をまたいで共有されても、API が context の許可した操作の一覧を見て 403 にするので、許可していない操作は通らない。ただしその場合は、別の経路の判定がキャッシュされているあいだ（60 秒まで）、許可した操作も 403 になることがある。
 - Event 検索（`GET /v1/events`）の並びは、Project をまたぐと、厳密な作成の新しい順にならない。
 
 - コールバック、PubSub、Content_Policy の本番実装（Guardrails）は、初版にない。Content_Policy は素通りの実装で、エラーコードだけを予約している。

@@ -1,5 +1,5 @@
 # ユースケース
-Message_API（2.0.0）の使い方を、ユースケースごとにまとめる。仕様は `.kiro/specs/message-generator-api/requirements.md`、呼び出しのコードは [TUTORIAL.html](../TUTORIAL.html)。
+Message_API（2.1.0）の使い方を、ユースケースごとにまとめる。仕様は `.kiro/specs/message-generator-api/requirements.md`、呼び出しのコードは [TUTORIAL.html](../TUTORIAL.html)。
 2.0.0 は、旧い構造（イベント情報を依頼のたびに渡す形）から作り直した。旧版との互換はない。
 ## 1. 基本の考え方
 - 企画（Project）とイベント（Event）に、情報（key と value）と説明文を、あらかじめ登録しておく。
@@ -32,4 +32,4 @@ Message_API（2.0.0）の使い方を、ユースケースごとにまとめる�
 ## 4. 既知の限界
 - 日付・時刻の抽出は、正規表現による。`19:00:00-21:00` のように、時間帯と UTC オフセットの区別が付かない表記は、オフセットを除く規則を優先する場合がある。
 - `GET /v1/events` の並びは、Project をまたぐと、厳密な作成の新しい順にならない。
-- 件数の上限がある（Tag は 1 つにつき 20 個、Info は 100 件、Document は 20 件）。超えると 422（`resource_limit_exceeded`）になる。
+- 件数の上限がある（Tag は 1 つにつき 20 個、Info は 100 件、Document は 20 件）。Info と Document の上限を超えると 422（`resource_limit_exceeded`）、Tag の上限を超えると 400（`invalid_request`）になる。

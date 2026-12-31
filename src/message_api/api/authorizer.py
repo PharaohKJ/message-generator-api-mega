@@ -11,9 +11,11 @@
   1 経路ずつ判定すれば、許可した操作は通り、許可していない操作は拒否される。
 - キャッシュは API Gateway のオーソライザーのキャッシュ（TTL 60 秒）で行う。IdentitySource は
   Authorization ヘッダ、``context.httpMethod``、``context.resourcePath``（CDK で設定）で、経路の
-  テンプレートごとに別のキャッシュになる。そのため、ポリシーが対象にする経路のテンプレートだけを
-  許可・拒否すればよい。設定が漏れてキャッシュが共有されても、別の経路には一致せず、
-  暗黙の拒否（403）になる（許可の方向には誤らない）。
+  テンプレートごとに別のキャッシュになる。ポリシーが正しく働くのは、この前提が成り立つときだけ。
+  キャッシュのキーが Authorization ヘッダだけになると、上位の経路の Allow が配下の経路にも一致する
+  （例: ``GET /v1/projects/*`` の Allow は ``GET /v1/projects/{id}/info/{key}`` にも一致し、
+  許可していない操作が通る）。そのため IdentitySource を変えてはならない。API 層も、context の
+  ``allowed_operations`` にない操作を 403 にして、同じ判定を重ねる（``route_support.observed``）。
   失効・権限変更の反映は最大 60 秒遅れる（要件 1.9）。
 """
 

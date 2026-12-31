@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Message_API
-  version: 2.0.0
+  version: 2.1.0
   description: |
     プロジェクト・イベントの情報と、呼び出し側の指示文から、シェア用の文章（初版は SNS 投稿文）を
     生成・校正する API。
@@ -284,6 +284,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "503":
@@ -495,6 +497,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "503":
@@ -634,6 +638,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "503":
@@ -777,6 +783,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "503":
@@ -1343,6 +1351,9 @@ paths:
       description: |
         呼び出し元の API_Client に属する、指定した Owner_ID のデータだけを削除の対象にする。
         受け付けた時点で取得・検索・参照の対象から外し、物理削除は受付から 24 時間以内に行う。
+        受付の処理を最後まで終えられなかったとき（処理の時間切れ、同時の書き込みとの競合が続いたとき）は
+        503 service_unavailable（retryable=true）を返す。それまでに受け付けた分は取り消さないので、
+        同じ要求を送り直すと残りを受け付ける。
         必要な権限は owners:delete。
       parameters:
         - name: owner_id
@@ -1589,7 +1600,7 @@ components:
         parent_job_not_succeeded（元の Generation_Job が succeeded でない。元が queued / processing なら
         retryable=true、failed なら false）、
         idempotency_key_conflict（同じ Idempotency-Key で操作の種類か本文が違う。retryable=false）、
-        concurrent_update（同時の更新が競合し、3 回やり直しても解消しなかった。retryable=true）。
+        concurrent_update（同時の書き込みと競合し、3 回やり直しても解消しなかった。retryable=true）。
       content:
         application/json:
           schema:
@@ -1668,9 +1679,9 @@ components:
         content_policy_violation と content_check_unavailable は、現状では発生しない（予約）。
         あとで Content_Policy による検査を有効にしたときに使う。
         resource_limit_exceeded は Info と Document の件数の上限（HTTP 422、retryable=false）、
-        concurrent_update は同時の更新の競合（HTTP 409、retryable=true）。
+        concurrent_update は同時の書き込みとの競合（HTTP 409、retryable=true）。
         internal_error は予期しない障害（HTTP 500、retryable=false）、
-        service_unavailable はサービスが一時的に使えない状態（HTTP 503、retryable=true。ヘルスチェックの異常など）。
+        service_unavailable はサービスが一時的に使えない状態（HTTP 503、retryable=true。ヘルスチェックの異常、保存先の一時的な障害、Owner の削除の受付の途中など）。
       enum:
         - unauthorized
         - forbidden
@@ -2243,7 +2254,7 @@ components:
           minimum: 0
         sources:
           type: array
-          description: 根拠の出どころ（例 `event.starts_at`、`info:会場`、`document:説明文`、`instruction`）。expected_values と同じ順。
+          description: 根拠の出どころ（例 `event.starts_at`、`info:会場`、`document:説明文`、`instruction`、`today`）。`today` は今日の日付（日本時間）で、ほかに日付の根拠があるときだけ照合に使う。expected_values と同じ順。
           items:
             type: string
         expected_values:

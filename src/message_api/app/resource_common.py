@@ -15,6 +15,7 @@ from message_api.app.ports import (
     InvalidCursorError,
     LimitExceededError,
     Page,
+    StorageUnavailableError,
 )
 from message_api.domain.enums import ErrorCode
 from message_api.domain.errors import ApiError, build_error
@@ -68,6 +69,10 @@ def translate_repository_errors() -> Iterator[None]:
         ) from None
     except InvalidCursorError:
         raise invalid_request("cursor", "cursor が正しくありません") from None
+    except StorageUnavailableError:
+        raise ApiError(
+            build_error(ErrorCode.SERVICE_UNAVAILABLE, "サービスを一時的に利用できません")
+        ) from None
 
 
 def page_body[T](page: Page[T], view: Callable[[T], dict[str, Any]]) -> dict[str, Any]:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 
 import pytest
 
@@ -292,6 +292,23 @@ def test_reference_text_values_are_also_basis() -> None:
     assert ws[0].sources == ("info:締切",)
     assert ws[1].sources == ("document:概要",)
     assert has_datetime_mismatch(ws)
+
+
+def test_today_is_a_date_basis_only_when_other_date_basis_exists() -> None:
+    """今日の日付（system プロンプトに入れた日付）は、ほかの日付の根拠と並べて照合する。"""
+    today = date(2025, 5, 1)  # 木曜日
+    assert _types(_find("本日 5/1（木）から受付、5/10 開催")) == [ConsistencyValueType.DATE]
+    assert _find("本日 5/1（木）から受付、5/10 開催", today=today) == []
+    assert _types(_find("5/1（金）から受付", today=today)) == [ConsistencyValueType.DATE]
+    # 今日の日付だけを根拠にして警告を出さない
+    assert _find("5月2日に開催", None, today=today) == []
+
+
+def test_today_appears_in_mismatch_sources() -> None:
+    ws = _find("5月12日", today=date(2025, 5, 1))
+    assert ws[0].sources == ("event.starts_at", "today")
+    assert ws[0].expected_values == ("2025-05-10 (土) 14:00 (+09:00)", "2025-05-01 (木)")
+    assert "今日の日付（2025-05-01 (木)）" in ws[0].message
 
 
 def test_url_mismatch_is_not_datetime_mismatch() -> None:

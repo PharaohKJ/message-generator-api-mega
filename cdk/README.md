@@ -22,7 +22,7 @@ AWS CDK（Python）の定義を置くディレクトリ。依存は `requirement
 
 ## オーソライザーのキャッシュ
 オーソライザーは、リクエストごとの許可を、呼ばれた経路 1 つだけについて判定して返す（部分的な権限の API_Client が、許可した操作を拒否されないようにするため）。キャッシュ（60 秒）のキーは、トークンに加えて `context.httpMethod` と `context.resourcePath` にしている（`compute_stack.py` の `IdentitySource`）。同じトークンでも、経路ごとにオーソライザーが呼ばれるので、呼び出しは増える。
-`context.resourcePath` を `IdentitySource` に使えることは、AWS 上で確かめていない【要確認】。dev に初めてデプロイしたときに確かめる。通らないときは `context.path` に変える。
+`context.resourcePath` を `IdentitySource` に使えることは、AWS 上で確かめていない【要確認】。dev に初めてデプロイしたときに確かめる。通らないときは `context.path` に変える。この 3 つを `IdentitySource` から外してはならない。キャッシュのキーがトークンだけになると、上位の経路の Allow（例 `GET /v1/projects/*`）が配下の経路にも一致する。API 側も、オーソライザーの context の許可した操作の一覧にない操作を 403 にして、同じ判定を重ねている。
 ## 旧いデータの削除
 2.0.0 の前に作った Job と Candidate は、キーの形が違うので読めない。新しいコードを dev にデプロイする前に、`scripts/purge_legacy_items.py --env dev --dry-run` で件数を見て、`--dry-run` を外して削除する。`dev` だけを受け付ける。手順は [OPERATION.md](../OPERATION.md) の「旧い構造のデータを dev から消す」。
 ## デプロイ前の手順

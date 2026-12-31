@@ -17,7 +17,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 
-from message_api.domain.datetime_format import format_datetime_with_weekday
+from message_api.domain.datetime_format import (
+    format_date_with_weekday,
+    format_datetime_with_weekday,
+)
 from message_api.domain.enums import ConsistencyTarget, ConsistencyValueType
 from message_api.domain.models import ConsistencyWarning
 
@@ -343,6 +346,7 @@ _SOURCE_LABELS = {
     "draft_message": "下書き",
     "project.name": "Project 名",
     "event.name": "Event 名",
+    "today": "今日の日付",
 }
 
 
@@ -405,21 +409,36 @@ def _reference_mismatch(
     )
 
 
+def _today_value(today: date) -> _EventValue:
+    """今日の日付を、照合の根拠の値 1 件にする。"""
+    shown = format_date_with_weekday(today)
+    return _EventValue(
+        field="today",
+        text=shown,
+        date=ExtractedDate(today.year, today.month, today.day, today.weekday(), shown, 0, 0),
+    )
+
+
 def find_consistency_warnings(
     body: str,
     event_range: tuple[datetime | None, datetime | None],
     reference_texts: Sequence[ReferenceText],
     *,
     target: ConsistencyTarget = ConsistencyTarget.CANDIDATE,
+    today: date | None = None,
 ) -> list[ConsistencyWarning]:
     """本文の日付・時刻・URL を根拠の値と照合して、不一致の警告を本文中の位置の順に返す。
     根拠の値は、Event の開始・終了日時（``event_range``）と、``reference_texts`` から取り出した
     日付・時刻・URL。同じ種類の根拠の値が 1 つもなければ、その種類の警告は出さない。
+    ``today``（system プロンプトに入れた今日の日付）は、ほかに日付の根拠があるときだけ、
+    日付の根拠に加える。今日の日付だけを根拠にして警告を出すことはしない。
     曜日つきの日付は、暦と一致しなければ不一致になる。記載漏れの警告は出さない。
     """
     extracted = extract_values(body)
     values = _expected_values(event_range, reference_texts)
     event_dates = [v for v in values if v.date is not None]
+    if event_dates and today is not None:
+        event_dates.append(_today_value(today))
     event_times = [v for v in values if v.time is not None]
     event_urls = [v for v in values if v.url is not None]
     warnings: list[ConsistencyWarning] = []

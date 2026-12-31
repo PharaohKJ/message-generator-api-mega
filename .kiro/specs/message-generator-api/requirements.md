@@ -112,7 +112,7 @@ erDiagram
 | `candidates:read` | Candidate の一覧・取得（生成履歴） |
 | `owners:delete` | Owner 単位のデータ削除 |
 
-- `/v1` 配下のすべての操作で、`owner_id` をクエリパラメータとして必須にする（`DELETE /v1/owners/{owner_id}` はパスで受ける）。Project は (API_Client, Owner_ID) の組に属し、別の組のデータは存在しないものとして扱う（404）。
+- `/v1` 配下の操作で、`owner_id` をクエリパラメータとして必須にする（`DELETE /v1/owners/{owner_id}` はパスで受ける）。ただし、Owner に依らない一覧の `GET /v1/platforms` と `GET /v1/style-presets` では不要。Project は (API_Client, Owner_ID) の組に属し、別の組のデータは存在しないものとして扱う（404）。
 
 #### FR-2 Project
 
@@ -147,7 +147,7 @@ erDiagram
 - Project の削除は、配下の Event、Info、Document、Tag、Generation_Job、Candidate を含めて行う。受付の時点から、どの操作からも見えなくなる。物理削除は 24 時間以内に行う。
 - Event の削除は、その Event の Info、Document、Tag を含めて行う。Event を指定して作った Generation_Job と Candidate は、Project の生成履歴として残す。
 - Info と Document の削除は、その場で物理削除する。
-- Owner 単位の削除（`DELETE /v1/owners/{owner_id}`）は、受付の時点にある Owner のすべての Project を、上と同じ扱いで削除する。
+- Owner 単位の削除（`DELETE /v1/owners/{owner_id}`）は、受付の時点にある Owner のすべての Project を、上と同じ扱いで削除する。受付の処理を最後まで終えられないとき（時間切れ、同時の書き込みとの競合が続いたとき）は 503 にし、送り直すと残りを受け付ける。
 
 #### FR-8 生成（共通）
 
@@ -192,7 +192,7 @@ erDiagram
 
 #### FR-14 整合性の警告
 
-- 本文の日付・時刻・URL を、Event の開始・終了日時と、Context、Instruction、箇条書き、下書きに書かれた値と照合し、どれとも一致しないものを警告にする。
+- 本文の日付・時刻・URL を、Event の開始・終了日時と、Context、Instruction、箇条書き、下書きに書かれた値と照合し、どれとも一致しないものを警告にする。system プロンプトに入れた今日の日付は、ほかに日付の根拠があるときだけ、日付の根拠に加える。
 - 日付・曜日・時刻の不一致がある案は、案に数えず、作り直す（最大 2 回の再呼び出し）。URL の不一致は警告だけにする。
 
 #### FR-15 再送・数の制限・流量
@@ -263,7 +263,7 @@ erDiagram
 
 1.1 トークンなし、または無効なトークンで `/health` 以外を呼ぶと、401 `unauthorized` になる。
 1.2 許可されていない操作を呼ぶと、403 `forbidden` になる。新規登録の API_Client は、どの操作も許可されない。
-1.3 `/v1` 配下の操作で `owner_id` がない、129 文字以上、または `#` か制御文字を含むと、400 `invalid_request` になる。
+1.3 `/v1` 配下の操作（`GET /v1/platforms`、`GET /v1/style-presets`、`DELETE /v1/owners/{owner_id}` を除く）で `owner_id` がない、129 文字以上、または `#` か制御文字を含むと、400 `invalid_request` になる。`DELETE /v1/owners/{owner_id}` のパスの `owner_id` も、129 文字以上なら 400 になる。
 1.4 API_Client A の Owner `o1` が作った Project は、同じ API_Client の Owner `o2`、または別の API_Client の Owner `o1` からは、取得・更新・削除・生成のどれでも 404 `not_found` になる。
 1.5 一覧と検索の結果に、別の (API_Client, Owner_ID) の組のデータは現れない。
 
@@ -320,7 +320,7 @@ erDiagram
 7.1 Project を削除すると 204 を返す。直後から、その Project、配下の Event、Info、Document、Generation_Job、Candidate の取得・一覧・検索は、すべて 404 または結果なしになる。
 7.2 削除した Project の配下のデータは、削除の受付から 24 時間以内に物理削除される（削除ワーカーのテストで、1 回の実行で消えることを確かめる）。
 7.3 Event を削除すると、その Event と Info、Document、Tag が見えなくなる。その Event を指定した Candidate は、Project の履歴に残り、`event_id` つきで取得できる。
-7.4 `DELETE /v1/owners/{owner_id}` は、受付の時点のすべての Project を削除済みにし、202 を返す。Project がない Owner でも、同じ形の 202 を返す。受付より後に作った Project は削除されない。
+7.4 `DELETE /v1/owners/{owner_id}` は、受付の時点のすべての Project を削除済みにし、202 を返す。Project がない Owner でも、同じ形の 202 を返す。受付より後に作った Project は削除されない。Lambda の残り時間が 5 秒を切ったとき、または同時の書き込みとの競合がやり直しても続いたときは、そこで止めて 503 `service_unavailable`（retryable=true）を返す。それまでに削除済みにした Project は戻さず、同じ要求を送り直すと、残りを削除済みにする。
 7.5 すでに削除済みの Project を再度削除すると、404 になる。
 
 ### 8 生成（共通）
@@ -382,7 +382,7 @@ erDiagram
 
 ### 14 整合性の警告
 
-14.1 本文に、Event の `starts_at` または `ends_at`、Context、Instruction に書かれたどの日付とも一致しない日付があると、不一致の警告が付く。警告には、本文の該当箇所と、照合に使った値が入る。
+14.1 本文に、Event の `starts_at` または `ends_at`、Context、Instruction に書かれたどの日付とも、今日の日付（日本時間。system プロンプトに入れた日付）とも一致しない日付があると、不一致の警告が付く。警告には、本文の該当箇所と、照合に使った値が入る。今日の日付は、ほかに日付の根拠があるときだけ照合に使い、今日の日付だけを根拠にした警告は出さない。
 14.2 本文の曜日つきの日付で、曜日が暦と合わないものは、不一致になる。
 14.3 照合に使える同種の値（日付、時刻、URL）が 1 つもないときは、その種類では警告を出さない。Event を指定せず、Context にも日付がなければ、日付の警告は出ない。
 14.4 日付・曜日・時刻の不一致がある案は、案に数えず、作り直す。作り直しは、追加のモデル呼び出し 2 回までに収める。ラウンドを使い切っても不足するときは、不一致の案を、警告つきで補う。
@@ -404,7 +404,7 @@ erDiagram
 16.3 本文が 256 KB を超えると、413 `request_too_large`。JSON として読めない本文は、400。
 16.4 文字数の上限・下限は、バイト数や書記素ではなく、Unicode コードポイントで数える。
 16.5 未知の項目を含む本文は、400（`errors` に項目名）。
-16.6 同じ Project の同時の更新で競合したときは、内部で最大 3 回やり直し、それでも競合するなら 409 `concurrent_update`（retryable=true）。
+16.6 同じ Project や Event への同時の書き込みで競合したとき（`version` の食い違い、DynamoDB のトランザクションの競合）は、内部で最大 3 回やり直し、それでも競合するなら 409 `concurrent_update`（retryable=true）。保存先が一時的に使えないとき（スロットリングなど）は、503 `service_unavailable`（retryable=true）。
 16.7 生成モデルが一時的に使えないとき、503 `model_unavailable`（retryable=true）。同期のタイムアウトは、504 `timeout`（retryable=true）。
 
 ### 17 保存期間
@@ -432,7 +432,7 @@ erDiagram
 
 ### 21 契約とバージョン
 
-21.1 OpenAPI の定義は、`/health` と、本書のすべての操作を持ち、`info.version` は `2.0.0`。
+21.1 OpenAPI の定義は、`/health` と、本書のすべての操作を持ち、`info.version` のメジャーバージョンは 2（2.0.0 から始め、現在は 2.1.0）。
 21.2 契約テストが、実際の応答を OpenAPI の定義と照らし、リクエストの検証が定義の制約と一致することを確かめる。
 21.3 基準のスナップショット（`tests/contract/snapshots`）は、新しい定義から作り直す。以後、同じメジャーバージョン（2.x）の中では、項目と値の選択肢の追加だけを許す。
 

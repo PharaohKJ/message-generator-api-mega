@@ -233,6 +233,19 @@ def test_作成と削除と_info_の成功ステータス(spec: dict) -> None:
     assert "202" in paths["/v1/owners/{owner_id}"]["delete"]["responses"]
 
 
+def test_同時の書き込みと競合しうる削除は_409_を持つ(spec: dict) -> None:
+    """Project・Event・Info の削除は、同じ項目を含むトランザクションと競合しうる（要件 16.6）。"""
+    paths = spec["paths"]
+    for path in (
+        "/v1/projects/{project_id}",
+        "/v1/projects/{project_id}/events/{event_id}",
+        "/v1/projects/{project_id}/info/{key}",
+        "/v1/projects/{project_id}/events/{event_id}/info/{key}",
+    ):
+        assert "409" in paths[path]["delete"]["responses"], path
+    assert "503" in paths["/v1/owners/{owner_id}"]["delete"]["responses"]
+
+
 def test_入力の上限と下限が設計の値になっている(spec: dict) -> None:
     schemas = spec["components"]["schemas"]
     request = schemas["GenerationRequest"]["properties"]

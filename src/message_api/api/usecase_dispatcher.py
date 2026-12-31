@@ -165,9 +165,17 @@ class UseCaseDispatcher:
             self._repo, self._projects, self._scope(caller, owner_id), project_id, candidate_id
         )
 
-    def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
+    def delete_owner(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        *,
+        remaining_time_ms: Callable[[], int] | None = None,
+    ) -> ApiResponse:
         self._guard("delete_owner")
-        return owner_deletion.delete_owner_data(self._projects, self._scope(caller, owner_id))
+        return owner_deletion.delete_owner_data(
+            self._projects, self._scope(caller, owner_id), remaining_time_ms=remaining_time_ms
+        )
 
     # ---- リソース（Project・Event・Info・Document・Tag 検索）----
 

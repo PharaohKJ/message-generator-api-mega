@@ -1,5 +1,5 @@
 # message-generator-api
-プロジェクトとイベントに登録した情報から、シェア用の文章（初版は SNS の投稿文）を生成・校正する API（Message_API）。生成には Amazon Bedrock を使う。仕様は `.kiro/specs/message-generator-api/` にある。API の定義は [openapi/message-api-v1.yaml](openapi/message-api-v1.yaml)（`info.version` は 2.0.0）。
+プロジェクトとイベントに登録した情報から、シェア用の文章（初版は SNS の投稿文）を生成・校正する API（Message_API）。生成には Amazon Bedrock を使う。仕様は `.kiro/specs/message-generator-api/` にある。API の定義は [openapi/message-api-v1.yaml](openapi/message-api-v1.yaml)（`info.version` は 2.1.0）。
 ## 何ができるか
 - Project（企画やシリーズ）と、その下の Event を作る・読む・更新する・消す。Project と Event は 1 対 n。
 - Project と Event のそれぞれに、情報（key と value）、説明文（Document）、検索用の Tag を付ける。Tag で Project と Event を探せる。

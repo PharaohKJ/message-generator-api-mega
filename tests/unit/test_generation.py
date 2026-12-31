@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -273,6 +273,14 @@ def test_url_mismatch_does_not_trigger_regeneration() -> None:
     model = ScriptedModel(["詳細 https://example.com/b https://example.com/a"])
     generate_candidates(model, _sat_prompt(context=context), 1, new_id=counter())
     assert len(model.calls) == 1
+
+
+def test_today_in_system_prompt_is_not_a_mismatch() -> None:
+    """system プロンプトの「今日」の日付を本文に書いても、作り直さず、警告も付けない。"""
+    model = ScriptedModel(["本日1月4日(月)から受付、1月9日(土)に開催"])
+    result = generate_candidates(model, _sat_prompt(today=date(2027, 1, 4)), 1, new_id=counter())
+    assert len(model.calls) == 1
+    assert result.candidates[0].warnings == ()
 
 
 def test_english_weekday_mismatch_is_regenerated() -> None:

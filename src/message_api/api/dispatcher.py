@@ -10,7 +10,7 @@ Dispatcher の各メソッドは、成功の応答（200、202 など）を ``Ap
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NoReturn, Protocol
 
@@ -34,7 +34,8 @@ class CallerContext:
     Attributes:
         api_client_id: API_Client の識別子。
         allowed_operations: 運用者が許可した操作の集合。許可の判定は API Gateway と
-            オーソライザーの担当で、API 層は判定せず、ユースケース層に渡すだけにする。
+            オーソライザーの担当。API 層は、ルートの操作がこの集合にないときに 403 にする
+            （``route_support.observed``。オーソライザーのキャッシュが経路をまたいだときの備え）。
         retention_days: API_Client の保持期間（日）。オーソライザーの context にあるときだけ持つ。
         daily_job_limit: 1 日あたりの作成数の上限。オーソライザーの context にあるときだけ持つ。
     """
@@ -126,8 +127,14 @@ class Dispatcher(Protocol):
         """GET /v1/projects/{project_id}/candidates/{candidate_id}。"""
         ...
 
-    def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
-        """DELETE /v1/owners/{owner_id}。"""
+    def delete_owner(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        *,
+        remaining_time_ms: Callable[[], int] | None = None,
+    ) -> ApiResponse:
+        """DELETE /v1/owners/{owner_id}。``remaining_time_ms`` は Lambda の残り時間（ミリ秒）。"""
         ...
 
     # ---- リソース（Project・Event・Info・Document・Tag 検索）----
@@ -310,7 +317,13 @@ class UnconnectedDispatcher:
     ) -> ApiResponse:
         self._not_connected("get_candidate")
 
-    def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
+    def delete_owner(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        *,
+        remaining_time_ms: Callable[[], int] | None = None,
+    ) -> ApiResponse:
         self._not_connected("delete_owner")
 
     def create_project(

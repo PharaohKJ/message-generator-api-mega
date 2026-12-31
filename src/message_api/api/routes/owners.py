@@ -14,4 +14,10 @@ def register(app: APIGatewayRestResolver, dispatcher: Dispatcher) -> None:
     @observed(app, OWNERS_DELETE)
     def delete_owner(owner_id: str) -> Response:
         caller = read_caller(app.current_event.raw_event)
-        return respond(dispatcher.delete_owner(caller, check_path_id("owner_id", owner_id)))
+        # Lambda の残り時間。印付けを途中で止めて 503 にする判定に使う（ないときは止めない）
+        remaining = getattr(app.lambda_context, "get_remaining_time_in_millis", None)
+        return respond(
+            dispatcher.delete_owner(
+                caller, check_path_id("owner_id", owner_id), remaining_time_ms=remaining
+            )
+        )

@@ -150,9 +150,14 @@ def reference_texts(prompt: Prompt, *, include_draft: bool = True) -> tuple[Refe
 def check_consistency(
     body: str, prompt: Prompt, *, target: ConsistencyTarget = ConsistencyTarget.CANDIDATE
 ) -> list[ConsistencyWarning]:
-    """本文（または下書き）を、Event の日時と入力・Context の値と照合する。"""
+    """本文（または下書き）を、Event の日時と入力・Context の値と照合する。
+
+    system プロンプトに入れた今日の日付（``prompt.today``）も、日付の根拠に加える。
+    """
     texts = reference_texts(prompt, include_draft=target is not ConsistencyTarget.DRAFT_MESSAGE)
-    return find_consistency_warnings(body, prompt.event_range, texts, target=target)
+    return find_consistency_warnings(
+        body, prompt.event_range, texts, target=target, today=prompt.today
+    )
 
 
 def consistency_warning(item: ConsistencyWarning) -> Warning:

@@ -8,10 +8,15 @@
 - 削除は根に ``deleted_at`` を立てる論理削除。配下は、根が削除済みなら到達しない。
 - Tag の検索は、最初の Tag の索引を Query し、残りを ``contains`` で AND にして、根を
   BatchGetItem で読み、削除済みを除く。
+- 同時の書き込みとの競合（TransactionConflict）で取り消されたトランザクションは、短く待って
+  やり直し、続けば ConcurrentUpdateError（409）。boto3 の再試行を使い切ったスロットリングなどの
+  一時的な障害は StorageUnavailableError（503）にする（design「操作ごとの失敗の扱い」）。
 """
 
 from __future__ import annotations
 
+import functools
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any
@@ -21,6 +26,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from message_api.app.ports import (
     ConcurrentUpdateError,
+    IncompleteDeletionError,
     LimitExceededError,
     Page,
     StorageUnavailableError,
@@ -49,6 +55,20 @@ _MIN_READ_SIZE = 50
 _BATCH_GET_MAX = 100
 # TransactWriteItems の 1 回あたりの最大項目数
 _TRANSACT_MAX = 100
+# 同時の書き込みとの競合（TransactionConflict）でやり直す前の待ち（秒）。やり直すたびに倍にする
+_CONFLICT_BACKOFF_SECONDS = 0.05
+# boto3 の再試行を使い切った後も一時的な障害として扱うエラーコード（design「操作ごとの失敗の扱い」）
+_UNAVAILABLE_CODES = frozenset(
+    {
+        "ProvisionedThroughputExceededException",
+        "ThrottlingException",
+        "RequestLimitExceeded",
+        "InternalServerError",
+        "ServiceUnavailable",
+    }
+)
+# トランザクションの取り消しの理由のうち、スロットリングを示すもの
+_THROTTLED_REASONS = frozenset({"ProvisionedThroughputExceeded", "ThrottlingError"})
 
 _EVENT_UPDATABLE = frozenset({"name", "starts_at", "ends_at", "tags"})
 
@@ -124,17 +144,58 @@ def _cancel_codes(error: ClientError) -> list[str] | None:
     return [str(reason.get("Code", "None")) for reason in reasons]
 
 
+def _translate_storage_errors[**P, R](method: Callable[P, R]) -> Callable[P, R]:
+    """公開メソッドから出る DynamoDB の一時的な障害と競合を、port の例外にする。
+
+    スロットリングなど（``_UNAVAILABLE_CODES``）は StorageUnavailableError、トランザクションの外の
+    書き込みが進行中のトランザクションと競合した ``TransactionConflictException`` は
+    ConcurrentUpdateError。それ以外の例外はそのまま送出する。
+    """
+
+    @functools.wraps(method)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return method(*args, **kwargs)
+        except ClientError as error:
+            code = error.response.get("Error", {}).get("Code")
+            if code in _UNAVAILABLE_CODES:
+                raise StorageUnavailableError("保存先が一時的に使えません") from error
+            if code == "TransactionConflictException":
+                raise ConcurrentUpdateError("同時の書き込みと競合しました") from error
+            raise
+
+    return wrapper
+
+
+def _storage_errors[T](cls: type[T]) -> type[T]:
+    """クラスの公開メソッド（名前が ``_`` で始まらないもの）を、``_translate_storage_errors`` で
+    包む。"""
+    for name, member in list(vars(cls).items()):
+        if not name.startswith("_") and callable(member):
+            setattr(cls, name, _translate_storage_errors(member))
+    return cls
+
+
+@_storage_errors
 class DynamoProjectRepository:
     """ProjectRepository の DynamoDB 実装。
 
     ``cursor_secret`` は一覧と検索のカーソルの署名鍵（SSM の署名用シークレット）。
+    ``sleep`` は、競合でやり直す前の待ちに使う（テストで差し替える）。
     """
 
-    def __init__(self, table: Any, *, cursor_secret: bytes | None = None) -> None:
+    def __init__(
+        self,
+        table: Any,
+        *,
+        cursor_secret: bytes | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
         self._table = table
         self._client = table.meta.client
         self._table_name: str = table.name
         self._cursor_secret = cursor_secret or b""
+        self._sleep = sleep
 
     # ------------------------------------------------------------------ 共通
 
@@ -175,15 +236,31 @@ class DynamoProjectRepository:
         return checks
 
     def _transact(self, items: list[dict[str, Any]]) -> list[str] | None:
-        """TransactWriteItems を実行する。成功なら None、取り消されたら理由の一覧を返す。"""
-        try:
-            self._client.transact_write_items(TransactItems=items)
-        except ClientError as error:
-            codes = _cancel_codes(error)
-            if codes is None:
-                raise
-            return codes
-        return None
+        """TransactWriteItems を実行する。成功なら None、取り消されたら理由の一覧を項目の順で返す。
+
+        条件の失敗（``ConditionalCheckFailed``）を含まず、同時の書き込みとの競合
+        （``TransactionConflict``）で取り消されたときは、待ちを倍にしながら合わせて
+        ``_UPDATE_ATTEMPTS`` 回まで実行し、続けば ConcurrentUpdateError を送出する。
+        スロットリングで取り消されたときは StorageUnavailableError を送出する。
+        """
+        for attempt in range(_UPDATE_ATTEMPTS):
+            try:
+                self._client.transact_write_items(TransactItems=items)
+            except ClientError as error:
+                codes = _cancel_codes(error)
+                if codes is None:
+                    raise
+                if "ConditionalCheckFailed" in codes:
+                    return codes
+                if _THROTTLED_REASONS.intersection(codes):
+                    raise StorageUnavailableError("保存先が一時的に使えません") from error
+                if "TransactionConflict" not in codes:
+                    return codes
+                if attempt + 1 < _UPDATE_ATTEMPTS:
+                    self._sleep(_CONFLICT_BACKOFF_SECONDS * 2**attempt)
+                continue
+            return None
+        raise ConcurrentUpdateError("同時の書き込みとの競合が続いたため、書き込めませんでした")
 
     def _count(self, scope: Scope, prefix: str) -> int:
         """接頭辞に合う項目の数を数える。"""
@@ -443,7 +520,8 @@ class DynamoProjectRepository:
         """根を version の楽観ロックで更新する。Tag を変えるときは、索引も同じ transaction で直す。
 
         根が存在しない、または親が存在しなければ None。version の競合は読み直して 3 回まで
-        やり直し、収まらなければ ConcurrentUpdateError。
+        やり直し、収まらなければ ConcurrentUpdateError。同時の書き込みとの競合
+        （TransactionConflict）は ``_transact`` の中でやり直す。
         """
         pk = self._pk(scope)
         for _ in range(_UPDATE_ATTEMPTS):
@@ -890,15 +968,51 @@ class DynamoProjectRepository:
         return self._delete_existing(scope, sk)
 
     # ------------------------------------------------------------------ Owner の削除と履歴の非表示
-    def mark_owner_deleted(self, scope: Scope, deleted_at: datetime) -> int:
+    def mark_owner_deleted(
+        self,
+        scope: Scope,
+        deleted_at: datetime,
+        *,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> int:
         """Owner の Project の根に ``deleted_at`` を立てる。
 
         ``deleted_at``（受付の時点）までに作られた Project だけが対象で、それより後に作られた
         Project には触れない（``created_at`` で判定する）。
         すでに印のある Project は数えず、印も上書きしない。100 件ずつ 1 つのトランザクションで
         書く。印を付けた件数を返す。
+        条件に失敗した項目（根がもうない）は除いて、同じトランザクションをやり直す
+        （``if_not_exists`` なので、何度書いても結果は同じ）。同時の書き込みとの競合が続いたとき
+        と、トランザクションの前に ``should_stop`` が真を返したときは、IncompleteDeletionError を
+        送出する。付けた印は残るので、再度の呼び出しで残りに印を付ける。
         """
+        stop = should_stop or (lambda: False)
         cutoff = _iso(deleted_at)
+        targets = self._owner_deletion_targets(scope, deleted_at)
+        marked = 0
+        for start in range(0, len(targets), _TRANSACT_MAX):
+            chunk = targets[start : start + _TRANSACT_MAX]
+            while chunk:
+                if stop():
+                    raise IncompleteDeletionError(marked, len(targets) - start)
+                try:
+                    codes = self._transact(self._owner_marks(scope, chunk, cutoff))
+                except ConcurrentUpdateError:
+                    raise IncompleteDeletionError(marked, len(targets) - start) from None
+                if codes is None:
+                    marked += len(chunk)
+                    break
+                if "ConditionalCheckFailed" not in codes:
+                    raise RuntimeError(f"Owner の Project に印を付けられませんでした: {codes}")
+                chunk = [
+                    sk
+                    for sk, code in zip(chunk, codes, strict=True)
+                    if code != "ConditionalCheckFailed"
+                ]
+        return marked
+
+    def _owner_deletion_targets(self, scope: Scope, deleted_at: datetime) -> list[str]:
+        """印のない、``deleted_at`` までに作られた Project の根の SK を集める。"""
         targets: list[str] = []
         kwargs: dict[str, Any] = {
             "KeyConditionExpression": Key("PK").eq(self._pk(scope))
@@ -916,26 +1030,23 @@ class DynamoProjectRepository:
                 targets.append(str(item["SK"]))
             last_key = response.get("LastEvaluatedKey")
             if not last_key:
-                break
+                return targets
             kwargs["ExclusiveStartKey"] = last_key
-        marked = 0
-        for start in range(0, len(targets), _TRANSACT_MAX):
-            chunk = targets[start : start + _TRANSACT_MAX]
-            updates = [
-                {
-                    "Update": {
-                        "TableName": self._table_name,
-                        "Key": {"PK": self._pk(scope), "SK": sk},
-                        "UpdateExpression": "SET deleted_at = if_not_exists(deleted_at, :d)",
-                        "ConditionExpression": "attribute_exists(PK)",
-                        "ExpressionAttributeValues": {":d": cutoff},
-                    }
+
+    def _owner_marks(self, scope: Scope, sks: Sequence[str], cutoff: str) -> list[dict[str, Any]]:
+        """Project の根に削除の印を付ける Update の一覧（印があれば上書きしない）。"""
+        return [
+            {
+                "Update": {
+                    "TableName": self._table_name,
+                    "Key": {"PK": self._pk(scope), "SK": sk},
+                    "UpdateExpression": "SET deleted_at = if_not_exists(deleted_at, :d)",
+                    "ConditionExpression": "attribute_exists(PK)",
+                    "ExpressionAttributeValues": {":d": cutoff},
                 }
-                for sk in chunk
-            ]
-            if self._transact(updates) is None:
-                marked += len(chunk)
-        return marked
+            }
+            for sk in sks
+        ]
 
     def mark_candidates_hidden(
         self, scope: Scope, project_id: str, candidate_ids: Sequence[str], *, hidden_at: datetime

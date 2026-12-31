@@ -25,11 +25,14 @@ from message_api.api.validation import (
     RegenerationRequest,
     ValidationContext,
 )
-from message_api.domain.api_client import ROUTES
+from message_api.app.ports import ConcurrentUpdateError, StorageUnavailableError
+from message_api.domain.api_client import ALL_OPERATIONS, ROUTES
 from message_api.domain.enums import ErrorCode, GenerationMode
 from message_api.domain.errors import ApiError, build_error
 
-AUTHORIZER = {"api_client_id": "client-1", "allowed_operations": "jobs:create,jobs:read"}
+# オーソライザーが context に入れる、すべての操作を許可した API_Client の allowed_operations
+ALL_ALLOWED = ",".join(sorted(ALL_OPERATIONS))
+AUTHORIZER = {"api_client_id": "client-1", "allowed_operations": ALL_ALLOWED}
 
 
 class FakeDispatcher:
@@ -98,7 +101,10 @@ class FakeDispatcher:
     ) -> ApiResponse:
         return self._record("get_candidate", caller, owner_id, project_id, candidate_id)
 
-    def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
+    def delete_owner(
+        self, caller: CallerContext, owner_id: str, *, remaining_time_ms: Any = None
+    ) -> ApiResponse:
+        self.remaining_time_ms = remaining_time_ms
         return self._record("delete_owner", caller, owner_id)
 
     def __getattr__(self, name: str) -> Any:
@@ -192,7 +198,7 @@ def test_simple_routes_reach_dispatcher(
     name, params = dispatcher.calls[-1]
     assert name == operation
     assert len(params) == args
-    assert params[0] == CallerContext("client-1", frozenset({"jobs:create", "jobs:read"}))
+    assert params[0] == CallerContext("client-1", ALL_OPERATIONS)
     if args == 2:
         assert params[1] == path.rsplit("/", 1)[1]
 
@@ -300,6 +306,55 @@ def test_missing_authorizer_context_is_401(app: Any, dispatcher: FakeDispatcher)
     status, body, _ = call(app, make_event("GET", "/v1/platforms", authorizer=None))
     assert (status, body["error_code"], body["retryable"]) == (401, "unauthorized", False)
     assert dispatcher.calls == []
+
+
+def test_allowed_operations_にない操作は_403_でユースケースを呼ばない(
+    app: Any, dispatcher: FakeDispatcher
+) -> None:
+    """オーソライザーのキャッシュが経路をまたいで共有されたときの備え（API 層の重ねた判定）。"""
+    only_projects = {"api_client_id": "client-1", "allowed_operations": "projects:read"}
+    for path in ("/v1/projects/prj_1/info/k", "/v1/projects/prj_1/events/evt_1/documents"):
+        status, body, _ = call(
+            app, make_event("GET", path, query=OWNER_QUERY, authorizer=only_projects)
+        )
+        assert (status, body["error_code"], body["retryable"]) == (403, "forbidden", False)
+        assert body["message"] == "この操作は許可されていません"
+    assert dispatcher.calls == []
+    status, _, _ = call(
+        app, make_event("GET", "/v1/projects/prj_1", query=OWNER_QUERY, authorizer=only_projects)
+    )
+    assert status == 200
+    assert [name for name, _ in dispatcher.calls] == ["get_project"]
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "code"),
+    [
+        (StorageUnavailableError("throttled"), 503, "service_unavailable"),
+        (ConcurrentUpdateError("conflict"), 409, "concurrent_update"),
+    ],
+)
+def test_ユースケースが変換しなかった_repository_の例外も共通の形にする(
+    app: Any, dispatcher: FakeDispatcher, error: Exception, status: int, code: str
+) -> None:
+    def fail(*args: Any) -> ApiResponse:
+        raise error
+
+    dispatcher.delete_project = fail  # type: ignore[attr-defined]
+    got, body, _ = call(app, make_event("DELETE", "/v1/projects/prj_1", query=OWNER_QUERY))
+    assert (got, body["error_code"], body["retryable"]) == (status, code, True)
+
+
+def test_owner_の削除に_lambda_の残り時間を渡す(app: Any, dispatcher: FakeDispatcher) -> None:
+    class Context:
+        def get_remaining_time_in_millis(self) -> int:
+            return 12_345
+
+    result = app.resolve(make_event("DELETE", "/v1/owners/owner-1"), Context())
+    assert result["statusCode"] == 200
+    assert dispatcher.remaining_time_ms() == 12_345
+    call(app, make_event("DELETE", "/v1/owners/owner-1"))
+    assert dispatcher.remaining_time_ms is None
 
 
 # ---- 共通のエラー形式 ----

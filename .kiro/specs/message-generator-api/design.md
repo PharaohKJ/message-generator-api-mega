@@ -115,7 +115,11 @@ flowchart TD
 | Candidate の取得 | `GET /v1/projects/{project_id}/candidates/{candidate_id}` | `candidates:read` | 200 |
 | Owner 単位の削除 | `DELETE /v1/owners/{owner_id}` | `owners:delete` | 202 |
 
-合計で 37 の操作（`/health` を除く）。この表を `domain/api_client.py` の `ROUTES` に、そのまま写す。オーソライザーは `ROUTES` から許可と拒否のリソースを組み立てる旧版の仕組みを使うので、変更は表だけで足りる。`ALL_OPERATIONS` に、新しい 8 つの操作名（`projects:*`、`events:*`、`info:*`、`documents:*`）を足し、`jobs:*`、`candidates:read`、`platforms:read`、`style_presets:read`、`owners:delete` は残す。オーソライザーが返すポリシーは、許可と拒否のリソースを、それぞれ 1 つのステートメントにまとめる。リソース 37 件で約 4 KB になり、8 KB の上限に収まる。テストで、すべての操作を許可した場合と、すべて拒否した場合の大きさを、6 KB 以下で確かめる。
+合計で 37 の操作（`/health` を除く）。この表を `domain/api_client.py` の `ROUTES` に、そのまま写す。`ALL_OPERATIONS` に、新しい 8 つの操作名（`projects:*`、`events:*`、`info:*`、`documents:*`）を足し、`jobs:*`、`candidates:read`、`platforms:read`、`style_presets:read`、`owners:delete` は残す。
+
+オーソライザーが返すポリシーは、呼ばれた経路 1 つだけを対象にする。`methodArn` から `ROUTES` の経路を求め、その操作を許可していれば Allow、していなければ Deny のステートメントを 1 つ返す（`ROUTES` にない経路は、`methodArn` そのものを Deny）。旧版のように全経路の許可と拒否をまとめると、IAM の Resource の `*` が `/` もまたぐため、`GET /v1/projects/*` の Deny が `GET /v1/projects/{id}/info/{key}` にも一致し、info だけを許可された API_Client が拒否される。
+
+この方式は、オーソライザーのキャッシュ（60 秒）が経路のテンプレートごとに分かれることを前提にする。CDK の `IdentitySource` を、Authorization ヘッダ、`context.httpMethod`、`context.resourcePath` にする。キャッシュのキーが Authorization ヘッダだけになると、上位の経路の Allow（例 `GET /v1/projects/*`）が配下の経路にも一致し、許可していない操作が通る。そのため API 層も、オーソライザーが context に入れた `allowed_operations` にルートの操作がないときは 403 `forbidden` にする（`route_support.observed`）。`context.resourcePath` を `IdentitySource` に使えることは、dev へのデプロイで確かめる。テストで、部分的な権限の組み合わせについて、許可した操作が通り、許可していない操作が拒否されることを、IAM の一致の規則を模して確かめる。
 
 `{key}` のパスの扱い。API Gateway は、パスの一部をパーセントエンコードのまま渡すことも、復号して渡すこともある。ハンドラは、パスから取り出した key を `urllib.parse.unquote` で 1 回復号する。key は `%` を含められない規則なので、復号済みの値にもう一度かけても結果は変わらない。テストで、エンコードあり・なしの両方の形を、日本語の key で確かめる。
 
@@ -257,7 +261,7 @@ SK の接頭辞の使い分け（`PROJECT#`、`PD#<pid>#EV#`、`PD#<pid>#EVD#` �
 | Document の作成 | 親の根を読む。`Select=COUNT` の Query で件数を数え、上限なら 422。`TransactWriteItems`: 親の根の `ConditionCheck`、Document の Put |
 | Document の取得・一覧・更新・削除 | Info と同様。更新は Update（条件 `attribute_exists(PK)`） |
 | 生成 | 後述 |
-| Owner の削除 | `<opk>` の `PROJECT#` を Query（`PK`、`SK`、`deleted_at` だけを射影）し、100 件ずつの `TransactWriteItems`（各項目 `SET deleted_at = if_not_exists(deleted_at, :t)`、条件 `attribute_exists(PK)`）で印を付ける。受付の時刻 `:t` より後に作られた Project は、一覧に現れないので影響を受けない。Lambda の残り時間が 5 秒を切ったときは、途中で止めて 503 `service_unavailable`（retryable=true）を返す。再度の呼び出しは、印のあるものを飛ばして続きを行う |
+| Owner の削除 | `<opk>` の `PROJECT#` を Query（`PK`、`SK`、`deleted_at` だけを射影）し、100 件ずつの `TransactWriteItems`（各項目 `SET deleted_at = if_not_exists(deleted_at, :t)`、条件 `attribute_exists(PK)`）で印を付ける。受付の時刻 `:t` より後に作られた Project は、一覧に現れないので影響を受けない。トランザクションが取り消されたときは、条件に失敗した項目（根がもうない）を除いて、同じ 100 件をやり直す（同時の書き込みとの競合は、ほかの書き込みと同じく待ってやり直す）。Lambda の残り時間が 5 秒を切ったとき（次のトランザクションの前に確かめる）と、競合がやり直しても続いたときは、途中で止めて 503 `service_unavailable`（retryable=true）を返し、件数を ERROR のログに出す。再度の呼び出しは、印のあるものを飛ばして続きを行う |
 
 「Info の件数の上限」と「Document の件数の上限」は、数えてから書くまでの間に、同時の登録で数件超えることがある。この件数の制限は、保存の安全のためではなく、プロンプトの大きさと、削除の範囲を抑えるためなので、原子的にはしない（requirements の Assumptions）。
 
@@ -390,7 +394,7 @@ Context は、生成のたびに、最新の Info と Document から組み立�
 
 旧版の日付・時刻・URL の抽出と比較（`extract_values`、`dates_match`、`times_match`、`urls_match`）は、そのまま使う。照合の根拠と、出力を変える。
 
-- 照合の根拠の値は、次のとおり。(1) 指定した Event の `starts_at` と `ends_at`。(2) 次の文字列から取り出した日付・時刻・URL: Instruction（再生成では追加の指示を含む）、`bullet_points`、`draft_message`、Context に実際に入れた Info の value と Document の本文（切り詰めで除いた部分は含めない）、Project 名と Event 名。参考文は根拠にしない。
+- 照合の根拠の値は、次のとおり。(1) 指定した Event の `starts_at` と `ends_at`。(2) 次の文字列から取り出した日付・時刻・URL: Instruction（再生成では追加の指示を含む）、`bullet_points`、`draft_message`、Context に実際に入れた Info の value と Document の本文（切り詰めで除いた部分は含めない）、Project 名と Event 名。(3) system プロンプトに入れた今日の日付（日本時間。`sources` は `today`）。(3) は、(1) か (2) に日付があるときだけ日付の根拠に加え、今日の日付だけでは日付を照合しない。モデルが「本日 5/1 から受付」のように今日の日付を書いたときに、作り直しを使わないため。参考文は根拠にしない。
 - 不一致の判定は旧版と同じ。同種の根拠の値が 1 つもなければ、その種類の警告は出さない。曜日つきの日付は、暦と一致しなければ不一致になる。
 - 記載漏れの警告は廃止する。`UrlPolicy`、`include_event_url`、`related_urls` は廃止する。
 - `ConsistencyWarning` は、`value_type`、`matched_text`、`start`、`end`、`target`、`sources`（根拠の出どころ。例 `event.starts_at`、`info:会場`、`document:説明文`、`instruction`）、`expected_values`、`message` を持つ。`kind`、`event_field`、`event_fields`、`event_values` は廃止する。
@@ -410,6 +414,7 @@ def find_consistency_warnings(
     reference_texts: Sequence[ReferenceText],
     *,
     target: ConsistencyTarget = ConsistencyTarget.CANDIDATE,
+    today: date | None = None,
 ) -> list[ConsistencyWarning]: ...
 ```
 
@@ -450,7 +455,7 @@ def find_consistency_warnings(
 | 本文が 256 KB 超 | 413 | `request_too_large` | false | INFO |
 | 親の Job が succeeded でない | 409 | `parent_job_not_succeeded` | 元が queued か processing のとき true | INFO |
 | Idempotency-Key の衝突 | 409 | `idempotency_key_conflict` | false | INFO |
-| 同時の更新の競合（3 回やり直した後） | 409 | `concurrent_update` | true | WARNING |
+| 同時の書き込みとの競合（3 回やり直した後） | 409 | `concurrent_update` | true | WARNING |
 | Info・Document の件数の上限 | 422 | `resource_limit_exceeded` | false | INFO |
 | 文字数の上限を満たせない | 422 | `length_limit_unmet` | false | INFO |
 | 新しい案が作れない | 422 | `no_new_candidate` | false | INFO |
@@ -470,12 +475,13 @@ def find_consistency_warnings(
 | 作成のトランザクション | 項目の Put の条件の失敗（ID の衝突。ULID なので事実上起きない） | 致命的 | 500 `internal_error` |
 | 作成のトランザクション | 親の `ConditionCheck` の失敗 | 致命的 | 404 `not_found` |
 | 更新のトランザクション | `version` の条件の失敗 | 回復可能。再読み込みして最大 3 回やり直す | 3 回失敗で 409 `concurrent_update` |
-| すべての DynamoDB の呼び出し | `ProvisionedThroughputExceededException`、`ThrottlingException`、`RequestLimitExceeded`、`InternalServerError`、`ServiceUnavailable` | boto3 の標準の再試行（最大 3 回、既定のモード）に任せる。なお失敗するときは回復不能として扱う | 503 `service_unavailable`（retryable=true） |
-| `TransactionCanceledException` の理由が `TransactionConflict` | 回復可能。更新と同じやり直しに入る | 同上 |
+| すべての DynamoDB の呼び出し | `ProvisionedThroughputExceededException`、`ThrottlingException`、`RequestLimitExceeded`、`InternalServerError`、`ServiceUnavailable`、トランザクションの取り消しの理由の `ProvisionedThroughputExceeded`、`ThrottlingError` | boto3 の標準の再試行（最大 3 回、既定のモード）に任せる。なお失敗するときは回復不能として扱う（`ProjectRepository` が `StorageUnavailableError` にする） | 503 `service_unavailable`（retryable=true） |
+| すべての書き込みのトランザクション | `TransactionCanceledException` の理由が `TransactionConflict`（同じ項目を含むトランザクションとの競合。ConditionCheck だけの項目も対象） | 回復可能。0.05 秒、0.1 秒と待って、合わせて 3 回まで実行する | 3 回とも競合なら 409 `concurrent_update`（retryable=true） |
+| トランザクションの外の書き込み（DeleteItem など） | `TransactionConflictException` | やり直さない | 409 `concurrent_update`（retryable=true） |
 | 生成モデルの呼び出し | Bedrock の一時的な障害 | Rails_Job の再試行に任せる。Generation_Job は failed | 503 `model_unavailable` |
 | 生成モデルの出力が不正 | JSON を解析できない | 解析のやり直しを 1 回。なお不正なら致命的 | 500 `internal_error`。Generation_Job は failed |
 | Info・Document・Tag の読み込み（生成の手順 7） | DynamoDB の障害 | 回復不能 | 503 `service_unavailable`。Generation_Job は failed |
-| Owner の削除 | 時間切れ | 再度の呼び出しで続きを行える | 503 `service_unavailable` |
+| Owner の削除 | 時間切れ（Lambda の残り時間が 5 秒未満）、競合が続いた | 再度の呼び出しで続きを行える | 503 `service_unavailable` |
 | 削除ワーカー | 時間切れ、一部の失敗 | 次の起動で続ける（物理削除は冪等）。根を最後に消すので、再実行で残りを見つけられる | 戻り値の `complete=false`、ログ ERROR（24 時間を過ぎたとき） |
 
 生成の手順 6 以降で失敗した Generation_Job は、同期の応答と同じエラーを保存し、`GET` で取得できる。
@@ -578,7 +584,7 @@ class ProjectRepository(Protocol):
 
 ### オーソライザー、日次カウンタ、冪等性
 
-構造は変えない。変更は、`domain/api_client.py` の操作名と `ROUTES` だけ。冪等性は、`Idempotency-Key` がないときは `IdempotencyStore` を呼ばない。ハッシュの入力は、`project_id`、`event_id`、およびヘッダ以外のリクエストの内容（項目の並びと空白は正規化）。
+日次カウンタの構造は変えない。オーソライザーは、`domain/api_client.py` の操作名と `ROUTES` に加えて、ポリシーを呼ばれた経路 1 つだけにする（「操作の一覧」の表の後の説明）。冪等性は、`Idempotency-Key` がないときは `IdempotencyStore` を呼ばない。ハッシュの入力は、`project_id`、`event_id`、およびヘッダ以外のリクエストの内容（項目の並びと空白は正規化）。
 
 ### 観測
 
@@ -664,7 +670,7 @@ class ProjectRepository(Protocol):
 
 ## OpenAPI とバージョン
 
-- ファイルは `openapi/message-api-v1.yaml` のまま。`info.version` を `2.0.0` に上げる。`info.description` に、パスの `/v1` は URL の世代で、`info.version` のメジャーと一致するとは限らないことを書く。
+- ファイルは `openapi/message-api-v1.yaml` のまま。`info.version` を `2.0.0` に上げる（最終レビューの指摘で、DELETE の 409 と Owner の削除の 503 の説明、照合の根拠の `today` を足して 2.1.0 にした）。`info.description` に、パスの `/v1` は URL の世代で、`info.version` のメジャーと一致するとは限らないことを書く。
 - 以後、インタフェースを変えるときは、同じ変更の中で `info.version` を更新する（追加は minor、既存の入出力を壊す変更は major。major を上げるときに、旧版と併存させるなら `/v2` を使う）。
 - 定義の主な部分: 操作 37 + `/health`、`owner_id` のクエリパラメータ、`Idempotency-Key` のヘッダ、各リソースのスキーマ、`ErrorCode` の列挙（`resource_limit_exceeded`、`concurrent_update` を加え、2 つを除く）、`WarningKind`（`context_truncated` を加え、固定ハッシュタグ関連を除く）、`Context` のスキーマ。
 - `tests/contract/snapshots/message-api-v1.baseline.yaml` は、新しい定義の写しに置き換える。契約テストは、新しい操作を通して、応答を定義と照らす。
