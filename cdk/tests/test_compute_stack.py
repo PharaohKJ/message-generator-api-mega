@@ -135,6 +135,34 @@ def test_rest_api_is_regional_with_long_integration_timeout() -> None:
         assert method["Properties"]["Integration"]["TimeoutInMillis"] > 29000
 
 
+def test_api_handler_has_one_permission_scoped_to_the_rest_api() -> None:
+    # メソッドごとの許可（既定）に戻すと、Lambda のリソースポリシーが上限の 20 KB を超えて
+    # デプロイが失敗する（38 経路 × 2 文）。API ハンドラへの許可が 1 つで、
+    # この REST API の全ステージ・全メソッド・全経路（/*/*/*）に限られることを確かめる。
+    template = _template()
+    permissions = template.find_resources("AWS::Lambda::Permission")
+    api_function_ids = [
+        logical_id
+        for logical_id, resource in template.find_resources("AWS::Lambda::Function").items()
+        if resource["Properties"]["Handler"] == "message_api.api.handler.lambda_handler"
+    ]
+    assert len(api_function_ids) == 1
+    to_api = [
+        p["Properties"]
+        for p in permissions.values()
+        if p["Properties"]["FunctionName"] == {"Fn::GetAtt": [api_function_ids[0], "Arn"]}
+    ]
+    assert len(to_api) == 1
+    assert to_api[0]["Principal"] == "apigateway.amazonaws.com"
+    source = json.dumps(to_api[0]["SourceArn"])
+    rest_api_ids = list(template.find_resources("AWS::ApiGateway::RestApi"))
+    assert len(rest_api_ids) == 1
+    assert rest_api_ids[0] in source
+    assert source.endswith('"/*/*/*"]]}')
+    # オーソライザーの分を合わせても、許可は 2 つだけ
+    assert len(permissions) == 2
+
+
 def test_authorizer_is_attached_except_health() -> None:
     template = _template()
     template.has_resource_properties(
