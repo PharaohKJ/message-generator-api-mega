@@ -21,7 +21,6 @@ from message_api.domain.enums import (
     ErrorCode,
     GenerationMode,
     JobStatus,
-    MessageType,
     can_transition,
 )
 from message_api.domain.job_state import (
@@ -64,7 +63,7 @@ def _new_job(now: datetime = BASE_TIME) -> GenerationJob:
     return create_job(
         api_client_id="client-1",
         owner_id="owner-1",
-        message_type=MessageType.SNS_POST,
+        project_id="prj_1",
         generation_mode=GenerationMode.GENERATE,
         platform="x",
         job_input=JobInput(),

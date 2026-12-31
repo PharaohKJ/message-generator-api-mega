@@ -17,12 +17,13 @@ from datetime import datetime
 from typing import Any
 
 from boto3.dynamodb.conditions import Attr, Key
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from message_api.app.ports import (
     ConcurrentUpdateError,
     LimitExceededError,
     Page,
+    StorageUnavailableError,
 )
 from message_api.domain.models import (
     DOCUMENT_COUNT_MAX,
@@ -46,6 +47,8 @@ _MAX_QUERIES = 5
 _MIN_READ_SIZE = 50
 # BatchGetItem の 1 回あたりの最大キー数
 _BATCH_GET_MAX = 100
+# TransactWriteItems の 1 回あたりの最大項目数
+_TRANSACT_MAX = 100
 
 _EVENT_UPDATABLE = frozenset({"name", "starts_at", "ends_at", "tags"})
 
@@ -886,9 +889,99 @@ class DynamoProjectRepository:
         sk = keys.document_sk(target.project_id, document_id, target.event_id)
         return self._delete_existing(scope, sk)
 
+    # ------------------------------------------------------------------ Owner の削除と履歴の非表示
+    def mark_owner_deleted(self, scope: Scope, deleted_at: datetime) -> int:
+        """Owner の Project の根に ``deleted_at`` を立てる。
+
+        ``deleted_at``（受付の時点）までに作られた Project だけが対象で、それより後に作られた
+        Project には触れない（``created_at`` で判定する）。
+        すでに印のある Project は数えず、印も上書きしない。100 件ずつ 1 つのトランザクションで
+        書く。印を付けた件数を返す。
+        """
+        cutoff = _iso(deleted_at)
+        targets: list[str] = []
+        kwargs: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(self._pk(scope))
+            & Key("SK").begins_with(keys.PROJECT_SK_PREFIX),
+            "ProjectionExpression": "PK, SK, deleted_at, created_at",
+        }
+        while True:
+            response = self._table.query(**kwargs)
+            for item in response.get("Items", []):
+                if "deleted_at" in item:
+                    continue
+                created = _opt_dt(item.get("created_at"))
+                if created is not None and created > deleted_at:
+                    continue
+                targets.append(str(item["SK"]))
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                break
+            kwargs["ExclusiveStartKey"] = last_key
+        marked = 0
+        for start in range(0, len(targets), _TRANSACT_MAX):
+            chunk = targets[start : start + _TRANSACT_MAX]
+            updates = [
+                {
+                    "Update": {
+                        "TableName": self._table_name,
+                        "Key": {"PK": self._pk(scope), "SK": sk},
+                        "UpdateExpression": "SET deleted_at = if_not_exists(deleted_at, :d)",
+                        "ConditionExpression": "attribute_exists(PK)",
+                        "ExpressionAttributeValues": {":d": cutoff},
+                    }
+                }
+                for sk in chunk
+            ]
+            if self._transact(updates) is None:
+                marked += len(chunk)
+        return marked
+
+    def mark_candidates_hidden(
+        self, scope: Scope, project_id: str, candidate_ids: Sequence[str], *, hidden_at: datetime
+    ) -> int:
+        """Content_Policy の違反で除いた Candidate に、論理削除と同じ ``deleted_at`` を立てる。
+        別の API_Client・Owner・Project の Candidate と、存在しない Candidate は無視する。
+        """
+        marked = 0
+        for candidate_id in candidate_ids:
+            response = self._table.query(
+                IndexName=keys.GSI1_NAME,
+                KeyConditionExpression=Key("GSI1PK").eq(keys.candidate_gsi1_pk(candidate_id)),
+            )
+            for item in response.get("Items", []):
+                if item.get("PK") != self._pk(scope) or item.get("project_id") != project_id:
+                    continue
+                if "deleted_at" in item:
+                    continue
+                try:
+                    self._table.update_item(
+                        Key={"PK": item["PK"], "SK": item["SK"]},
+                        UpdateExpression="SET deleted_at = :d",
+                        ConditionExpression=_ALIVE,
+                        ExpressionAttributeValues={":d": _iso(hidden_at)},
+                    )
+                except ClientError as error:
+                    if (
+                        error.response.get("Error", {}).get("Code")
+                        != "ConditionalCheckFailedException"
+                    ):
+                        raise
+                    continue
+                marked += 1
+        return marked
+
     # ------------------------------------------------------------------ 生成の材料
 
     def load_context_sources(
+        self, scope: Scope, project_id: str, event_id: str | None
+    ) -> ContextSources | None:
+        try:
+            return self._load_context_sources(scope, project_id, event_id)
+        except (ClientError, BotoCoreError) as error:
+            raise StorageUnavailableError("Info と Document を読めませんでした") from error
+
+    def _load_context_sources(
         self, scope: Scope, project_id: str, event_id: str | None
     ) -> ContextSources | None:
         project_root = self._get_root(scope, keys.project_sk(project_id))

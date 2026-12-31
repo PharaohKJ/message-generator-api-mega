@@ -371,7 +371,13 @@ class ComputeStack(Stack):
             self,
             "Authorizer",
             handler=self.authorizer_function,
-            identity_sources=[apigw.IdentitySource.header("Authorization")],
+            # 経路のテンプレートごとにキャッシュを分ける。オーソライザーは呼ばれた経路 1 つだけを
+            # 許可・拒否するポリシーを返す（IAM の * が / をまたぐため、全経路をまとめられない）。
+            identity_sources=[
+                apigw.IdentitySource.header("Authorization"),
+                apigw.IdentitySource.context("httpMethod"),
+                apigw.IdentitySource.context("resourcePath"),
+            ],
             # キャッシュは 60 秒。失効、権限変更の反映は最大 60 秒遅れる（要件 1.9）。
             results_cache_ttl=AUTHORIZER_CACHE_TTL,
         )

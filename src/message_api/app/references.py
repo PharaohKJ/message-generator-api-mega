@@ -5,8 +5,8 @@
 そのまま記録する。AWS には依存せず、Message_History の参照は ``JobRepository`` port 経由で行う。
 
 Consistency_Warning は ``generation`` と ``proofreading`` の後処理が付ける。その照合は
-Event_Info、Bullet_Points、Draft_Message だけを根拠にし、Reference_Message の本文は
-照合にも Prompt の素材（``Prompt.reference_bodies``）にしか使わない（要件 12.1）。
+Event の日時と入力・Context の値だけを根拠にし、Reference_Message の本文は
+Prompt の素材（``Prompt.reference_bodies``）にしか使わない（要件 12.1）。
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from message_api.api.validation import REFERENCE_BODY_MAX, REFERENCE_MESSAGES_MA
 from message_api.app.ports import JobRepository
 from message_api.domain.enums import ErrorCode, ReferenceMethod
 from message_api.domain.errors import ApiError, build_error
-from message_api.domain.models import ErrorItem, ReferenceMessage
+from message_api.domain.models import ErrorItem, ReferenceMessage, Scope
 
 
 def validate_reference_inputs(inputs: Sequence[ReferenceInput]) -> None:
@@ -63,9 +63,9 @@ def validate_reference_inputs(inputs: Sequence[ReferenceInput]) -> None:
 
 def resolve_references(
     repo: JobRepository,
+    scope: Scope,
+    project_id: str,
     *,
-    client_id: str,
-    owner_id: str,
     inputs: Sequence[ReferenceInput],
 ) -> tuple[ReferenceMessage, ...]:
     """Reference_Input の一覧を、使う ReferenceMessage の一覧に解決する。
@@ -73,7 +73,7 @@ def resolve_references(
     - Candidate_ID の指定: 該当 Candidate の本文を使う。Platform は問わない（要件 9.1）。
     - 本文の直接指定: 指定された本文をそのまま使う（要件 9.2）。
     - 入力の順序を保つ。0 件なら空のタプル（要件 9.7）。
-    - 存在しない、論理削除済み、Content_Policy 違反で除いた、他の API_Client や Owner_ID の
+    - 存在しない、論理削除済み、Content_Policy 違反で除いた、他の API_Client・Owner_ID・Project の
       Candidate_ID が 1 件でもあれば、reference_not_found（HTTP 400）の ApiError にし、
       該当する Candidate_ID をすべて ``errors`` に並べる。理由の違いは応答に出さない
       （要件 9.5）。呼び出し側は Generation_Job を作る前に呼ぶ。
@@ -87,8 +87,8 @@ def resolve_references(
             resolved.append(ReferenceMessage(method=ReferenceMethod.DIRECT, body=ref.body))
             continue
         assert ref.candidate_id is not None  # validate_reference_inputs で保証
-        stored = repo.get_candidate(ref.candidate_id, client_id)
-        if stored is None or stored.client_id != client_id or stored.owner_id != owner_id:
+        stored = repo.get_candidate(scope, project_id, ref.candidate_id)
+        if stored is None:
             missing.append(
                 ErrorItem(
                     field=f"reference_messages[{i}].candidate_id",

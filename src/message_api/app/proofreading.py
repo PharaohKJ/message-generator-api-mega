@@ -7,7 +7,7 @@
 2. minimal では範囲外の種別の変更を戻す（要件 5.8）。
 3. 文字数・ハッシュタグ数の上限を確かめ、standard と rewrite はやり直し・失敗、
    minimal は警告にする（要件 7.6、7.7、7.12、7.14）。
-4. Event_Info があれば校正後の本文と Draft_Message を照合する（要件 12.6）。
+4. 校正後の本文と Draft_Message を、Event の日時と入力・Context の値に照合する（要件 12.6）。
 """
 
 from __future__ import annotations
@@ -17,12 +17,11 @@ from dataclasses import dataclass, replace
 
 from message_api.app.generation import (
     MAX_RETRY_ROUNDS,
-    _consistency_warning,
-    _context_texts,
+    check_consistency,
+    consistency_warning,
     extract_hashtags,
 )
 from message_api.app.model_ports import GenerationModel, Prompt
-from message_api.domain.consistency import find_event_info_warnings
 from message_api.domain.counting import count_text_length
 from message_api.domain.enums import (
     ChangeKind,
@@ -118,9 +117,9 @@ def proofread_message(
       なお minimal ではモデルが文字数調整などの範囲外の種別で本文を延ばしても、その変更は
       戻されるので、超過になるのは許された種別の変更や Draft_Message 自体による場合に限る。
 
-    Event_Info があれば、校正後の本文を照合して Candidate の警告にし、Draft_Message への
-    照合結果は ``ProofreadResult.warnings`` に分けて返す（要件 12.6）。警告があっても
-    Candidate を除かず失敗にしない（要件 12.7）。Event_Info がなければ警告を付けない（要件 12.10）。
+    校正後の本文を照合して Candidate の警告にし、Draft_Message への照合結果は
+    ``ProofreadResult.warnings`` に分けて返す（要件 12.6）。警告があっても Candidate を除かず
+    失敗にしない（要件 12.7）。同種の根拠の値がなければ、その種類の警告は付けない。
 
     モデルの ModelUnavailableError は握りつぶさず、そのまま呼び出し側に伝える。
     """
@@ -182,27 +181,12 @@ def proofread_message(
                 )
             )
 
-    # Event_Info がなければ find_event_info_warnings は空を返す（要件 12.10）
-    warnings.extend(
-        _consistency_warning(w)
-        for w in find_event_info_warnings(
-            body,
-            prompt.event_info,
-            url_policy=prompt.include_event_url,
-            context_texts=_context_texts(prompt),
-        )
-    )
+    # 警告があっても Candidate を除かず、失敗にしない（要件 12.7）
+    warnings.extend(consistency_warning(w) for w in check_consistency(body, prompt))
     draft_warnings = tuple(
-        _consistency_warning(w)
-        for w in find_event_info_warnings(
-            draft,
-            prompt.event_info,
-            target=ConsistencyTarget.DRAFT_MESSAGE,
-            url_policy=prompt.include_event_url,
-            context_texts=_context_texts(prompt),
-        )
+        consistency_warning(w)
+        for w in check_consistency(draft, prompt, target=ConsistencyTarget.DRAFT_MESSAGE)
     )
-
     candidate = Candidate(
         candidate_id=new_id(),
         body=body,

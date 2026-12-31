@@ -11,7 +11,7 @@ API 層（``routes/*.py``）が呼ぶ操作を、ユースケース層の関数�
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import TypeVar
 
 from message_api.api.bootstrap import Bootstrap, guard_request
@@ -109,32 +109,65 @@ class UseCaseDispatcher:
         return self._with_catalog(lambda: catalog.list_style_presets(self._catalog))
 
     def create_generation_job(
-        self, caller: CallerContext, request: GenerationRequest
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        idempotency_key: str | None,
+        request: GenerationRequest,
     ) -> ApiResponse:
         self._guard("create_generation_job")
-        return self._with_catalog(lambda: self._jobs.create(caller, request))
+        return self._with_catalog(
+            lambda: self._jobs.create(caller, owner_id, project_id, idempotency_key, request)
+        )
 
-    def get_generation_job(self, caller: CallerContext, job_id: str) -> ApiResponse:
+    def get_generation_job(
+        self, caller: CallerContext, owner_id: str, project_id: str, job_id: str
+    ) -> ApiResponse:
         self._guard("get_generation_job")
-        return job_query.get_generation_job(self._repo, caller, job_id)
+        return job_query.get_generation_job(
+            self._repo, self._projects, self._scope(caller, owner_id), project_id, job_id
+        )
 
     def create_regeneration(
-        self, caller: CallerContext, job_id: str, request: RegenerationRequest
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        job_id: str,
+        idempotency_key: str | None,
+        request: RegenerationRequest,
     ) -> ApiResponse:
         self._guard("create_regeneration")
-        return self._with_catalog(lambda: self._jobs.regenerate(caller, job_id, request))
+        return self._with_catalog(
+            lambda: self._jobs.regenerate(
+                caller, owner_id, project_id, job_id, idempotency_key, request
+            )
+        )
 
-    def search_candidates(self, caller: CallerContext, query: Mapping[str, str]) -> ApiResponse:
+    def search_candidates(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        query: Mapping[str, Sequence[str]],
+    ) -> ApiResponse:
         self._guard("search_candidates")
-        return candidate_query.search_candidates(self._repo, caller, query)
+        return candidate_query.search_candidates(
+            self._repo, self._projects, self._scope(caller, owner_id), project_id, query
+        )
 
-    def get_candidate(self, caller: CallerContext, candidate_id: str) -> ApiResponse:
+    def get_candidate(
+        self, caller: CallerContext, owner_id: str, project_id: str, candidate_id: str
+    ) -> ApiResponse:
         self._guard("get_candidate")
-        return candidate_query.get_candidate(self._repo, caller, candidate_id)
+        return candidate_query.get_candidate(
+            self._repo, self._projects, self._scope(caller, owner_id), project_id, candidate_id
+        )
 
     def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
         self._guard("delete_owner")
-        return owner_deletion.delete_owner_data(self._repo, caller, owner_id)
+        return owner_deletion.delete_owner_data(self._projects, self._scope(caller, owner_id))
 
     # ---- リソース（Project・Event・Info・Document・Tag 検索）----
 

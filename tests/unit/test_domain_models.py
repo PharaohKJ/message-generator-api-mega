@@ -11,14 +11,11 @@ import pytest
 
 from message_api.domain.enums import (
     ChangeKind,
-    ConsistencyKind,
     ConsistencyTarget,
     ConsistencyValueType,
-    DeliveryMode,
     ErrorCode,
     GenerationMode,
     JobStatus,
-    MessageType,
     ProofreadLevel,
     ReferenceMethod,
     ReflectionStatus,
@@ -30,9 +27,9 @@ from message_api.domain.models import (
     Candidate,
     Change,
     ConsistencyWarning,
+    ContextSummary,
     ErrorBody,
     ErrorItem,
-    EventInfo,
     GenerationJob,
     JobInput,
     Platform,
@@ -60,13 +57,10 @@ def test_列挙の値は英語の識別子() -> None:
         "style",
         "length_adjustment",
     ]
-    assert [d.value for d in DeliveryMode] == ["sync", "callback", "pubsub"]
-    assert [k.value for k in ConsistencyKind] == ["mismatch", "missing"]
     assert [r.value for r in ReflectionStatus] == ["reflected", "not_reflected"]
-    assert [t.value for t in MessageType] == ["sns_post"]
     assert ErrorCode.CONTENT_POLICY_VIOLATION.value == "content_policy_violation"
     assert ErrorCode.CONTENT_CHECK_UNAVAILABLE.value == "content_check_unavailable"
-    assert {w.value for w in WarningKind} >= {"length_exceeded", "consistency"}
+    assert {w.value for w in WarningKind} >= {"length_exceeded", "consistency", "context_truncated"}
 
 
 ALLOWED = {
@@ -94,14 +88,14 @@ STYLE = StyleParameters("friendly", "polite", "medium", "few", 2, "ja")
 PROFILE = PlatformProfile(280, "weighted", 2, "fixed_23")
 WARNING_PLAIN = Warning(WarningKind.LENGTH_SHORTFALL, "不足", {"shortfall": 1})
 CONSISTENCY = ConsistencyWarning(
-    ConsistencyKind.MISMATCH,
     ConsistencyTarget.CANDIDATE,
-    "start_at",
-    ("2025-05-10", "14:00"),
     ConsistencyValueType.DATE,
     "5月11日",
     3,
     8,
+    ("event.starts_at", "info:締切"),
+    ("2025-05-10 (土) 14:00 (+09:00)", "2025-05-10"),
+    "本文の日付「5月11日」が根拠のどれとも一致しません",
 )
 CHANGE = Change("おはよう", "おはよー", 0, 4, ChangeKind.STYLE, "口調をそろえた")
 CANDIDATE_BULLETS = Candidate(
@@ -120,17 +114,17 @@ CANDIDATE_BULLETS = Candidate(
 )
 CANDIDATE_PROOF = Candidate("c2", "校正後", (), 3, changes=(CHANGE,))
 CANDIDATE_NO_CHANGE = Candidate("c3", "同じ", (), 2, changes=())
-EVENT = EventInfo(
-    "ev1",
-    "春祭り",
-    T0,
-    T1,
-    "公園",
-    "概要",
-    "https://example.com/a",
-    "どなたでも",
-    "実行委員会",
-    (("定員", "100"), ("料金", "無料")),
+CONTEXT = ContextSummary(
+    budget_chars=12_000,
+    used_chars=300,
+    included_counts={
+        "event_info": 1,
+        "project_info": 2,
+        "event_document": 0,
+        "project_document": 1,
+    },
+    truncated_items=({"kind": "project_document", "name": "説明文"},),
+    omitted_items=({"kind": "project_document", "name": "活動報告"},),
 )
 ERROR = ErrorBody(
     ErrorCode.INVALID_REQUEST,
@@ -151,24 +145,25 @@ def _job() -> GenerationJob:
         job_id="j1",
         api_client_id="client",
         owner_id="owner",
+        project_id="prj_1",
         status=JobStatus.FAILED,
-        message_type=MessageType.SNS_POST,
         generation_mode=GenerationMode.PROOFREAD,
         platform="x",
         input=JobInput(
-            event_info=EVENT,
+            instruction="告知する",
+            event_id="evt_1",
             bullet_points=("a", "b"),
             draft_message="下書き",
             style_preset_id="default",
-            style_instruction="明るく",
             additional_instruction="短く",
             candidate_count=3,
             target_candidate_id="c1",
+            max_length=100,
+            hashtag_count_explicit=True,
         ),
         style_parameters=STYLE,
         created_at=T0,
         updated_at=T1,
-        delivery_mode=DeliveryMode.SYNC,
         proofread_level=ProofreadLevel.STANDARD,
         reference_messages=(REF, REF_DIRECT),
         parent_job_id="j0",
@@ -177,6 +172,7 @@ def _job() -> GenerationJob:
         template_version="v1",
         compared_candidate_ids=("c0",),
         warnings=(WARNING_PLAIN,),
+        context=CONTEXT,
         error=ERROR,
     )
 
@@ -186,14 +182,17 @@ def _envelope() -> ResultEnvelope:
         job_id="j1",
         parent_job_id="j0",
         status=JobStatus.SUCCEEDED,
-        message_type=MessageType.SNS_POST,
+        project_id="prj_1",
+        event_id="evt_1",
         generation_mode=GenerationMode.FROM_BULLETS,
         platform="x",
+        instruction="告知する",
         style_parameters=STYLE,
         proofread_level=None,
         reference_messages=(REF,),
         candidates=(CANDIDATE_BULLETS, CANDIDATE_PROOF, CANDIDATE_NO_CHANGE),
         warnings=(WARNING_PLAIN,),
+        context=CONTEXT,
         error=None,
         correlation_id="corr",
         created_at=T0,
@@ -208,14 +207,10 @@ def _envelope() -> ResultEnvelope:
         StylePreset("default", "標準", "説明", STYLE, True),
         PROFILE,
         Platform("x", "X", PROFILE),
-        EVENT,
-        EventInfo(),
+        CONTEXT,
         CHANGE,
         BulletReflection(1, ReflectionStatus.REFLECTED),
         CONSISTENCY,
-        ConsistencyWarning(
-            ConsistencyKind.MISSING, ConsistencyTarget.DRAFT_MESSAGE, "url", ("https://e.com",)
-        ),
         WARNING_PLAIN,
         Warning(WarningKind.CONSISTENCY, "m", None, CONSISTENCY),
         CANDIDATE_BULLETS,
@@ -240,50 +235,46 @@ def test_to_dict_from_dict_の往復で元に戻り_json_にできる(obj: objec
 def test_日時は_iso8601_の文字列でオフセットを保つ() -> None:
     data = _envelope().to_dict()
     assert data["created_at"] == "2025-05-10T14:00:00+09:00"
-    assert EventInfo.from_dict(EVENT.to_dict()).start_at == T0
-    assert EventInfo.from_dict({"start_at": "2025-05-10T05:00:00Z"}).start_at == datetime(
-        2025, 5, 10, 5, tzinfo=UTC
-    )
+    assert GenerationJob.from_dict(_job().to_dict()).created_at == T0
+    restored = GenerationJob.from_dict({**_job().to_dict(), "created_at": "2025-05-10T05:00:00Z"})
+    assert restored.created_at == datetime(2025, 5, 10, 5, tzinfo=UTC)
 
 
 def test_タイムゾーンなしの日時は拒否する() -> None:
     naive = datetime(2025, 5, 10, 14, 0)
     with pytest.raises(ValueError):
-        EventInfo(start_at=naive).to_dict()
+        GenerationJob(**{**_job().__dict__, "created_at": naive}).to_dict()
     with pytest.raises(ValueError):
-        EventInfo.from_dict({"start_at": "2025-05-10T14:00:00"})
+        GenerationJob.from_dict({**_job().to_dict(), "created_at": "2025-05-10T14:00:00"})
 
 
 def test_result_envelope_の_to_dict_は項目を省かない固定の形() -> None:
     minimal = ResultEnvelope(
-        "j",
-        JobStatus.QUEUED,
-        MessageType.SNS_POST,
-        GenerationMode.GENERATE,
-        "x",
-        STYLE,
-        T0,
-        T0,
+        "j", JobStatus.QUEUED, "prj_1", GenerationMode.GENERATE, "x", STYLE, T0, T0
     )
     assert list(minimal.to_dict()) == list(_envelope().to_dict())
     assert list(minimal.to_dict()) == [
         "job_id",
         "parent_job_id",
+        "project_id",
+        "event_id",
         "status",
-        "message_type",
         "generation_mode",
         "platform",
+        "instruction",
         "style_parameters",
         "proofread_level",
         "reference_messages",
         "candidates",
         "warnings",
+        "context",
         "error",
         "correlation_id",
         "created_at",
         "updated_at",
     ]
     assert minimal.to_dict()["candidates"] == []
+    assert minimal.to_dict()["context"] is None
 
 
 def test_値オブジェクトは不変() -> None:
@@ -291,51 +282,15 @@ def test_値オブジェクトは不変() -> None:
         STYLE.tone = "x"  # type: ignore[misc]
 
 
-def test_event_info_related_urls_round_trip_and_default_for_old_data() -> None:
-    from message_api.domain.models import RelatedUrl
-
-    event = EventInfo(event_name="x", related_urls=(RelatedUrl("申込", "https://e.com", True),))
-    assert EventInfo.from_dict(event.to_dict()) == event
-    assert EventInfo.from_dict({"event_name": "x"}).related_urls == ()
-
-
-def test_event_info_schedule_tentative_round_trip_and_default_for_old_data() -> None:
-    event = EventInfo(event_name="x", schedule_tentative=True)
-    assert EventInfo.from_dict(event.to_dict()) == event
-    assert EventInfo.from_dict({"event_name": "x"}).schedule_tentative is False
+def test_context_summary_の_truncated_は切り詰めか省略があるときだけ真() -> None:
+    counts = {"event_info": 0, "project_info": 0, "event_document": 0, "project_document": 0}
+    assert ContextSummary(100, 10, counts).truncated is False
+    assert ContextSummary(100, 10, counts, truncated_items=({"kind": "k", "name": "n"},)).truncated
+    assert ContextSummary(100, 10, counts, omitted_items=({"kind": "k", "name": "n"},)).truncated
+    assert CONTEXT.to_dict()["truncated"] is True
 
 
-def test_job_input_content_instruction_round_trip_and_default_for_old_data() -> None:
-    from message_api.domain.models import JobInput
-
-    job_input = JobInput(content_instruction="案内")
-    assert JobInput.from_dict(job_input.to_dict()) == job_input
-    assert JobInput.from_dict({}).content_instruction is None
-
-
-def test_job_input_hashtag_settings_round_trip_and_default_for_old_data() -> None:
-    from message_api.domain.models import JobInput
-
-    job_input = JobInput(
-        fixed_hashtags=("#a", "#b"),
-        allow_additional_hashtags=True,
-        reserved_length=20,
-        hashtag_count_explicit=True,
-    )
-    assert JobInput.from_dict(job_input.to_dict()) == job_input
-    old = JobInput.from_dict({})
-    assert old.fixed_hashtags == () and old.reserved_length == 0
-
-
-def test_project_context_round_trip_and_default_for_old_data() -> None:
-    from message_api.domain.models import JobInput, ProjectContext, RelatedUrl
-
-    project = ProjectContext(
-        name="n",
-        description="d",
-        related_urls=(RelatedUrl("公式", "https://e.com"),),
-        hashtags=("#a",),
-    )
-    job_input = JobInput(project_context=project)
-    assert JobInput.from_dict(job_input.to_dict()) == job_input
-    assert JobInput.from_dict({}).project_context is None
+def test_job_input_は古い項目を持たないデータでも既定値で読める() -> None:
+    restored = JobInput.from_dict({})
+    assert restored == JobInput()
+    assert restored.instruction is None and restored.max_length is None

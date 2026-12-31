@@ -141,6 +141,7 @@ def build_dispatcher(
     catalog_source = SsmCatalogSource.from_env(ssm_client, environ=dict(environ))
     service = GenerationJobService(
         repo,
+        project_repo,
         catalog_source,
         model,
         DynamoIdempotencyStore(table),

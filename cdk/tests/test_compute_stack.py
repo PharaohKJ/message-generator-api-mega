@@ -139,7 +139,9 @@ def test_authorizer_is_attached_except_health() -> None:
         "AWS::ApiGateway::Authorizer",
         {
             "Type": "REQUEST",
-            "IdentitySource": "method.request.header.Authorization",
+            "IdentitySource": (
+                "method.request.header.Authorization,context.httpMethod,context.resourcePath"
+            ),
             "AuthorizerResultTtlInSeconds": 60,
         },
     )

@@ -23,18 +23,16 @@ from message_api.domain.models import (
 
 # エラーコードごとの HTTP ステータス（design「HTTP ステータスとエラーコードの対応」）。
 # content_policy_violation と content_check_unavailable は予約で、初版では発生しない。
-# invalid_callback_url は次版（要件 18.8）、candidate_not_in_parent_job は要件 11.8 で 400。
+# candidate_not_in_parent_job は 400。
 HTTP_STATUS_BY_ERROR_CODE = MappingProxyType(
     {
         ErrorCode.UNAUTHORIZED: 401,
         ErrorCode.FORBIDDEN: 403,
         ErrorCode.INVALID_REQUEST: 400,
         ErrorCode.UNSUPPORTED_VALUE: 400,
-        ErrorCode.UNSUPPORTED_DELIVERY_MODE: 400,
         ErrorCode.UNKNOWN_STYLE_PRESET: 400,
         ErrorCode.REFERENCE_NOT_FOUND: 400,
         ErrorCode.CANDIDATE_NOT_IN_PARENT_JOB: 400,
-        ErrorCode.INVALID_CALLBACK_URL: 400,
         ErrorCode.REQUEST_TOO_LARGE: 413,
         ErrorCode.NOT_FOUND: 404,
         ErrorCode.PARENT_JOB_NOT_SUCCEEDED: 409,
@@ -205,9 +203,11 @@ def _envelope(
     return ResultEnvelope(
         job_id=job.job_id,
         status=status,
-        message_type=job.message_type,
+        project_id=job.project_id,
+        event_id=job.input.event_id,
         generation_mode=job.generation_mode,
         platform=job.platform,
+        instruction=job.input.instruction,
         style_parameters=job.style_parameters,
         created_at=job.created_at,
         updated_at=job.updated_at,
@@ -216,6 +216,7 @@ def _envelope(
         reference_messages=job.reference_messages,
         candidates=candidates,
         warnings=warnings,
+        context=job.context if status is JobStatus.SUCCEEDED else None,
         error=error,
         correlation_id=job.correlation_id,
     )

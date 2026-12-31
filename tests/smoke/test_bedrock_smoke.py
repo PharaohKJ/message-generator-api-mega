@@ -14,7 +14,6 @@ mock の外で、解決済みの認証情報を明示して作る。
 
 from __future__ import annotations
 
-import json
 import os
 from typing import Any
 
@@ -27,7 +26,7 @@ from message_api.api.handler import build_dispatcher
 from message_api.app.model_ports import Prompt
 from message_api.domain.counting import count_text_length
 from message_api.domain.enums import ChangeKind, GenerationMode, ProofreadLevel
-from message_api.domain.models import Change, EventInfo, PlatformProfile, StyleParameters
+from message_api.domain.models import Change, Document, InfoItem, PlatformProfile, StyleParameters
 from message_api.domain.proofread import apply_changes, validate_changes
 from message_api.infra.bedrock_model import (
     BEDROCK_REGION,
@@ -35,9 +34,16 @@ from message_api.infra.bedrock_model import (
     build_client_config,
 )
 from message_api.infra.model_factory import build_generation_model
-from tests.integration.test_generation_flow import ENVIRON, FakeSecrets, FakeSsm, authorizer
-from tests.integration.test_job_repository import table  # noqa: F401
-from tests.unit.test_api_routing import make_event
+from tests.integration.job_support import table  # noqa: F401
+from tests.integration.test_generation_flow import (
+    ENVIRON,
+    FakeSecrets,
+    FakeSsm,
+    call,
+    new_project,
+    put_info,
+)
+from tests.unit.prompt_support import NOW, make_context
 
 MODEL_ID = os.environ.get("MESSAGE_API_SMOKE_MODEL_ID", "amazon.nova-lite-v1:0")
 
@@ -64,8 +70,10 @@ PROFILE = PlatformProfile(
     max_length=140, count_method="code_points", max_hashtags=2, url_count_method="actual"
 )
 STYLE = StyleParameters("friendly", "polite", "short", "few", 1, "ja")
-EVENT = EventInfo(
-    event_name="春の音楽祭", venue="中央公園", summary="地元バンドが出演する無料の野外ライブ"
+CONTEXT = make_context(
+    project_name="春の音楽祭",
+    project_info=[InfoItem("会場", "中央公園", NOW, NOW), InfoItem("参加費", "無料", NOW, NOW)],
+    project_documents=[Document("doc_1", "概要", "地元バンドが出演する野外ライブです。", NOW, NOW)],
 )
 
 
@@ -101,8 +109,9 @@ def _prompt(**kwargs: Any) -> Prompt:
         "platform_id": "x",
         "platform_profile": PROFILE,
         "style_parameters": STYLE,
-        "template_version": "v1",
-        "event_info": EVENT,
+        "template_version": "v2",
+        "context": CONTEXT,
+        "instruction": "音楽祭の開催を告知する。会場と参加費を入れる",
     }
     base.update(kwargs)
     return Prompt(**base)
@@ -139,7 +148,6 @@ def test_from_bullets_は箇条書きの語を反映する(model: BedrockGenerat
     output = model.generate(
         _prompt(
             generation_mode=GenerationMode.FROM_BULLETS,
-            event_info=None,
             bullet_points=("新商品のコーヒー豆を発売", "価格は 980 円", "店頭で試飲できる"),
         ),
         2,
@@ -157,7 +165,6 @@ def test_proofread_は変更一覧が本文と整合する(model: BedrockGenerat
     output = model.generate(
         _prompt(
             generation_mode=GenerationMode.PROOFREAD,
-            event_info=None,
             draft_message=draft,
             proofread_level=ProofreadLevel.MINIMAL,
         ),
@@ -196,38 +203,29 @@ def _bedrock_app(table: Any, client: Any) -> Any:  # noqa: F811
     return create_app(dispatcher)
 
 
-def _post(app: Any, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    event = make_event("POST", "/v1/generation-jobs", body=body, authorizer=authorizer())
-    result = app.resolve(event, None)
-    return result["statusCode"], json.loads(result["body"])
-
-
 def test_api_全体で生成_箇条書き_校正が通る(table: Any, client: Any) -> None:  # noqa: F811
     app = _bedrock_app(table, client)
-    common = {"owner_id": "owner-1", "platform": "x"}
-
-    status, generated = _post(
+    pid = new_project(app, name="春の音楽祭")
+    put_info(app, pid, "会場", "中央公園")
+    path = f"/v1/projects/{pid}/generation-jobs"
+    status, generated = call(
         app,
-        {
-            **common,
-            "generation_mode": "generate",
-            "idempotency_key": "smoke-gen",
-            "event_info": {"event_name": "春の音楽祭", "venue": "中央公園"},
-            "candidate_count": 2,
-        },
+        "POST",
+        path,
+        {"instruction": "開催を告知する。会場を入れる", "candidate_count": 2},
+        key="smoke-gen",
     )
     _show("API generate", *[c["body"] for c in generated.get("candidates", [])])
     assert status == 200 and generated["status"] == "succeeded", generated
     assert len(generated["candidates"]) == 2
-    assert all("春の音楽祭" in c["body"] for c in generated["candidates"])
-    assert generated["warnings"] == []
-
-    status, bullets = _post(
+    assert all("中央公園" in c["body"] for c in generated["candidates"])
+    assert generated["context"]["included_counts"]["project_info"] == 1
+    status, bullets = call(
         app,
+        "POST",
+        path,
         {
-            **common,
-            "generation_mode": "from_bullets",
-            "idempotency_key": "smoke-bullets",
+            "instruction": "新商品を告知する",
             "bullet_points": ["新商品のコーヒー豆を発売", "価格は 980 円"],
             "candidate_count": 2,
         },
@@ -236,18 +234,8 @@ def test_api_全体で生成_箇条書き_校正が通る(table: Any, client: An
     assert status == 200, bullets
     assert len(bullets["candidates"]) == 2
     assert all(len(c["bullet_reflections"]) == 2 for c in bullets["candidates"])
-
     draft = "明日のイベントわ１０時から始まります。お気軽にご参加くださいませ。"
-    status, proof = _post(
-        app,
-        {
-            **common,
-            "generation_mode": "proofread",
-            "idempotency_key": "smoke-proof",
-            "draft_message": draft,
-            "proofread_level": "minimal",
-        },
-    )
+    status, proof = call(app, "POST", path, {"draft_message": draft, "proofread_level": "minimal"})
     assert status == 200, proof
     [candidate] = proof["candidates"]
     _show("API proofread", candidate["body"], *[str(c) for c in candidate["changes"]])

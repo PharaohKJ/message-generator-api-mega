@@ -2,16 +2,19 @@
 
 - ``Authorization: Bearer <token>`` のトークンを SHA-256 のハッシュで照合する。
   欠落・登録なし・失効のときは ``Exception("Unauthorized")`` を送出し、API Gateway が 401 にする。
-- 認証できたら、API_Client の許可した操作ごとに Allow、許可していない操作ごとに Deny の
-  IAM ポリシーを返す（403 の共通エラー形式はゲートウェイレスポンスの担当で、
-  タスク 6.2、11.2 で定義する）。
-- 約 60 秒のキャッシュは、API Gateway のオーソライザーのキャッシュ
-  （TTL 60 秒、IdentitySource は Authorization ヘッダ）で実現する。
-  ハンドラ内部にキャッシュは持たない。
-  失効・権限変更の反映は最大 60 秒遅れる（要件 1.9）。TTL の設定は CDK 側（タスク 11.2）で行う。
-- キャッシュは Authorization ヘッダだけをキーに、メソッドとパスをまたいで共有される。
-  そのため、呼び出された操作 1 つだけを判定せず、全経路について Allow と Deny を明示した
-  ポリシーを返し、キャッシュを共有しても他の操作を誤って許可しないようにする。
+- 認証できたら、呼ばれた経路（メソッドとパス）の操作を ``ROUTES`` から求め、その操作を API_Client が
+  許可していれば Allow、していなければ Deny の IAM ポリシーを返す（403 の共通エラー形式は
+  ゲートウェイレスポンスの担当）。
+- ポリシーは、呼ばれた経路 1 つだけを対象にする。IAM の Resource の ``*`` は ``/`` もまたぐので、
+  全経路をまとめた Allow と Deny を返すと、``GET /v1/projects/*`` の Deny が
+  ``GET /v1/projects/{id}/info/{key}`` にも一致し、info を許可された Client が拒否されてしまう。
+  1 経路ずつ判定すれば、許可した操作は通り、許可していない操作は拒否される。
+- キャッシュは API Gateway のオーソライザーのキャッシュ（TTL 60 秒）で行う。IdentitySource は
+  Authorization ヘッダ、``context.httpMethod``、``context.resourcePath``（CDK で設定）で、経路の
+  テンプレートごとに別のキャッシュになる。そのため、ポリシーが対象にする経路のテンプレートだけを
+  許可・拒否すればよい。設定が漏れてキャッシュが共有されても、別の経路には一致せず、
+  暗黙の拒否（403）になる（許可の方向には誤らない）。
+  失効・権限変更の反映は最大 60 秒遅れる（要件 1.9）。
 """
 
 from __future__ import annotations
@@ -79,20 +82,51 @@ def _resource_arn(base_arn: str, method: str, pattern: str) -> str:
     return f"{base_arn}/{method}{_PATH_PARAMETER.sub('*', pattern)}"
 
 
+def _called_route(method_arn: str) -> tuple[str, str | None, str]:
+    """``methodArn`` から、(基底の ARN、メソッド、パス) を取り出す。
+
+    ``arn:aws:execute-api:<region>:<account>:<api>/<stage>/<METHOD>/<path>`` の形。
+    """
+    parts = method_arn.split("/", 3)
+    base_arn = "/".join(parts[:2])
+    if len(parts) < 3:
+        return base_arn, None, ""
+    return base_arn, parts[2], "/" + parts[3] if len(parts) > 3 else "/"
+
+
+def _matching_pattern(method: str, path: str) -> tuple[str, str] | None:
+    """呼ばれた経路に一致する ``ROUTES`` の (パターン、操作名)。なければ None。"""
+    for route_method, pattern, operation in ROUTES:
+        if route_method == method.upper() and _same_shape(pattern, path):
+            return pattern, operation
+    return None
+
+
+def _same_shape(pattern: str, path: str) -> bool:
+    expected = pattern.strip("/").split("/")
+    actual = path.strip("/").split("/")
+    return len(expected) == len(actual) and all(
+        e.startswith("{") or e == a for e, a in zip(expected, actual, strict=True)
+    )
+
+
 def build_policy(client: ApiClientConfig, method_arn: str) -> dict[str, Any]:
-    """全経路について、許可した操作は Allow、それ以外は Deny の IAM ポリシーを作る。"""
-    base_arn = "/".join(method_arn.split("/")[:2])
-    allow: list[str] = []
-    deny: list[str] = []
-    for method, pattern, operation in ROUTES:
-        resource = _resource_arn(base_arn, method, pattern)
-        (allow if is_allowed(client, operation) else deny).append(resource)
-    statements: list[dict[str, Any]] = []
-    if allow:
-        statements.append({"Action": "execute-api:Invoke", "Effect": "Allow", "Resource": allow})
-    if deny:
-        statements.append({"Action": "execute-api:Invoke", "Effect": "Deny", "Resource": deny})
-    return {"Version": "2012-10-17", "Statement": statements}
+    """呼ばれた経路 1 つについて、許可した操作なら Allow、それ以外は Deny の IAM ポリシーを作る。
+
+    経路が ``ROUTES`` にないときは、呼ばれた ``methodArn`` そのものを Deny にする。
+    """
+    base_arn, method, path = _called_route(method_arn)
+    matched = None if method is None else _matching_pattern(method, path)
+    if matched is None or method is None:
+        effect, resource = "Deny", method_arn
+    else:
+        pattern, operation = matched
+        effect = "Allow" if is_allowed(client, operation) else "Deny"
+        resource = _resource_arn(base_arn, method.upper(), pattern)
+    return {
+        "Version": "2012-10-17",
+        "Statement": [{"Action": "execute-api:Invoke", "Effect": effect, "Resource": [resource]}],
+    }
 
 
 def authorize(event: dict[str, Any], store: ApiClientLookup) -> dict[str, Any]:

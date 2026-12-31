@@ -1,16 +1,16 @@
-"""Property 10: 論理削除後の Candidate と Job はどの操作からも見えない。
+"""Property 10: 論理削除後の Project の配下は、どの操作からも見えない。
+**Validates: Requirements 7.1, 13.8, 21.7**
 
-**Validates: Requirements 13.8, 21.7**
+Project の論理削除（``delete_project``）と Owner 単位の削除（``mark_owner_deleted``）の後は、
+その Project の Generation_Job と Candidate が、Job_ID による取得、履歴の検索、Candidate の取得、
+Job の Candidate 一覧のどれにも現れない（配下は Project の根の確認を経由して届くため）。
+受付より後に作った Project、他の Owner、他の API_Client のデータは見えたままである。
+Event の削除では、Event を指定して作った履歴は残る。Content_Policy 違反で除いた Candidate
+（``mark_candidates_hidden``）は、取得・検索・一覧のどれにも現れない。
 
-Owner 単位の論理削除（mark_owner_deleted）の受付時点までに作成された Job と Candidate、
-および Content_Policy 違反で除いた Candidate（mark_candidates_hidden）は、
-Job_ID による取得、Message_History の検索、Candidate の取得、Job の Candidate 一覧の
-どれにも現れない。受付より後に作成したデータ、他の Owner、他の API_Client のデータは
-見えたままである。削除済みの Job に対する冪等性の再送は DELETED になる。
-
-方式: moto のテーブルをモジュール単位で 1 つ作り、各例では例ごとに一意な
-client_id・owner_id を使うので、例どうしは干渉しない。moto への書き込みが多いため、
-このファイルに限り ``max_examples=50`` を個別に指定する（共通プロファイルの 200 例では遅い）。
+方式: moto のテーブルをモジュール単位で 1 つ作り、各例では例ごとに一意な client_id・owner_id を
+使うので、例どうしは干渉しない。moto への書き込みが多いため、このファイルに限り
+``max_examples=15`` を個別に指定する（共通プロファイルの 200 例では遅い）。
 """
 
 from __future__ import annotations
@@ -27,28 +27,22 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from moto import mock_aws
 
-from message_api.api.dispatcher import CallerContext
+from message_api.app.candidate_query import get_candidate, search_candidates
 from message_api.app.job_query import get_generation_job
-from message_api.domain.enums import GenerationMode, JobStatus, MessageType
+from message_api.domain.enums import JobStatus
 from message_api.domain.errors import ApiError
-from message_api.domain.idempotency import IdemOutcome, request_fingerprint
-from message_api.domain.models import (
-    Candidate,
-    GenerationJob,
-    JobInput,
-    StyleParameters,
-)
-from message_api.infra.idempotency_store import DynamoIdempotencyStore
+from message_api.domain.models import Event, Project, Scope
 from message_api.infra.job_repository import DynamoJobRepository
+from message_api.infra.project_repository import DynamoProjectRepository
+from tests.integration.job_support import make_candidate, make_job, put_candidates
 
 TABLE_NAME = "message-api-property-10"
 BASE = datetime(2025, 1, 1, 0, 0, 0, tzinfo=UTC)
-# 削除の受付時点。これまでに作成したデータが削除の対象になる
+# 削除の受付時点。これまでに作成した Project が削除の対象になる
 ACCEPTED_AT = BASE + timedelta(days=1)
-# 受付より後に作成するデータの時刻
 AFTER = BASE + timedelta(days=2)
-
 _counter = itertools.count()
+PBT = settings(max_examples=15, deadline=None)
 
 
 @pytest.fixture(scope="module")
@@ -84,279 +78,237 @@ def table() -> Iterator[Any]:
 
 @dataclass(frozen=True)
 class Stored:
-    """保存したデータの識別子（Job とその Candidate）。"""
+    """保存したデータの識別子（Project、Job、Candidate）。"""
 
+    project_id: str
     job_id: str
-    status: JobStatus
     candidate_ids: tuple[str, ...]
+    event_id: str | None
+
+
+@dataclass
+class Repos:
+    jobs: DynamoJobRepository
+    projects: DynamoProjectRepository
+
+
+def _repos(table: Any) -> Repos:
+    return Repos(
+        DynamoJobRepository(table, cursor_secret=b"s"),
+        DynamoProjectRepository(table, cursor_secret=b"s"),
+    )
+
+
+def _new_scope() -> Scope:
+    serial = next(_counter)
+    return Scope(f"client-{serial}", f"owner-{serial}")
 
 
 def _save(
-    repo: DynamoJobRepository,
-    client_id: str,
-    owner_id: str,
-    spec: tuple[JobStatus, int],
+    repos: Repos,
+    scope: Scope,
+    count: int,
     created_at: datetime,
-    index: int,
+    *,
+    with_event: bool = False,
+    status: JobStatus = JobStatus.SUCCEEDED,
 ) -> Stored:
-    """Job 1 件と Candidate n 件を保存する。ID は呼び出しごとに一意になる。"""
-    status, count = spec
+    """Project 1 件と、その Job 1 件、Candidate n 件を保存する。ID は呼び出しごとに一意。"""
     serial = next(_counter)
-    job_id = f"job-{serial}-{index}"
-    job = GenerationJob(
+    project_id = f"prj_{serial}"
+    event_id = f"evt_{serial}" if with_event else None
+    repos.projects.create_project(
+        scope, Project(project_id, "企画", (), 1, created_at, created_at), []
+    )
+    if event_id is not None:
+        repos.projects.create_event(
+            scope,
+            Event(event_id, project_id, "前夜祭", None, None, (), 1, created_at, created_at),
+            [],
+        )
+    job_id = f"job-{serial}"
+    repos.jobs.put_job(
+        scope, make_job(job_id, created_at, project_id, scope, status, event_id), ttl_days=30
+    )
+    ids = tuple(f"cand-{serial}-{n}" for n in range(count))
+    put_candidates(
+        repos.jobs,
+        [make_candidate(cid) for cid in ids],
         job_id=job_id,
-        api_client_id=client_id,
-        owner_id=owner_id,
-        status=status,
-        message_type=MessageType.SNS_POST,
-        generation_mode=GenerationMode.GENERATE,
-        platform="x",
-        input=JobInput(candidate_count=count),
-        style_parameters=StyleParameters("casual", "polite", "short", "few", count, "ja"),
+        project_id=project_id,
+        event_id=event_id,
         created_at=created_at,
-        updated_at=created_at,
+        scope=scope,
     )
-    repo.put_job(client_id, owner_id, job, ttl_days=30)
-    candidate_ids = tuple(f"cand-{serial}-{index}-{n}" for n in range(count))
-    candidates = [
-        Candidate(candidate_id=cid, body=f"本文{cid}", hashtags=(), length=10, warnings=())
-        for cid in candidate_ids
-    ]
-    repo.put_candidates(
-        client_id,
-        owner_id,
-        job_id,
-        candidates,
-        event_ref=None,
-        platform="x",
-        created_at=created_at,
-        ttl_days=30,
-    )
-    return Stored(job_id, status, candidate_ids)
+    return Stored(project_id, job_id, ids, event_id)
 
 
-def _save_all(
-    repo: DynamoJobRepository,
-    client_id: str,
-    owner_id: str,
-    specs: list[tuple[JobStatus, int]],
-    base: datetime,
-) -> list[Stored]:
-    # 同時刻にならないよう、Job ごとに 1 分ずつずらす
-    return [
-        _save(repo, client_id, owner_id, spec, base + timedelta(minutes=i), i)
-        for i, spec in enumerate(specs)
-    ]
+def _history(repos: Repos, scope: Scope, project_id: str) -> set[str] | None:
+    """履歴の検索（アプリの入口）。Project が見えなければ None。"""
+    try:
+        response = search_candidates(repos.jobs, repos.projects, scope, project_id, {})
+    except ApiError as error:
+        assert error.http_status == 404
+        return None
+    return {item["candidate_id"] for item in response.body["items"]}  # type: ignore[attr-defined]
 
 
-def _searched_ids(repo: DynamoJobRepository, client_id: str, owner_id: str) -> set[str]:
-    page = repo.search_candidates(client_id, owner_id, limit=100)
-    return {record.candidate_id for record in page.items}
-
-
-def _listed_ids(repo: DynamoJobRepository, client_id: str, owner_id: str, job_id: str) -> set[str]:
-    return {s.candidate.candidate_id for s in repo.list_job_candidates(client_id, owner_id, job_id)}
-
-
-def _assert_job_hidden(
-    repo: DynamoJobRepository, client_id: str, owner_id: str, stored: Stored
-) -> None:
-    """Job と Candidate が、取得・検索・一覧のどれにも現れないことを確かめる。"""
-    caller = CallerContext(api_client_id=client_id)
-    assert repo.get_job(stored.job_id, client_id) is None
+def _assert_hidden(repos: Repos, scope: Scope, stored: Stored) -> None:
+    """Project の配下が、アプリの入口のどれからも見えない。"""
+    pid = stored.project_id
+    assert repos.projects.get_project(scope, pid) is None
     with pytest.raises(ApiError) as info:
-        get_generation_job(repo, caller, stored.job_id)
+        get_generation_job(repos.jobs, repos.projects, scope, pid, stored.job_id)
     assert info.value.http_status == 404
-    assert repo.list_job_candidates(client_id, owner_id, stored.job_id) == []
-    searched = _searched_ids(repo, client_id, owner_id)
+    assert _history(repos, scope, pid) is None
     for candidate_id in stored.candidate_ids:
-        assert repo.get_candidate(candidate_id, client_id) is None
-        assert candidate_id not in searched
+        with pytest.raises(ApiError) as cand:
+            get_candidate(repos.jobs, repos.projects, scope, pid, candidate_id)
+        assert cand.value.http_status == 404
 
 
-def _assert_job_visible(
-    repo: DynamoJobRepository, client_id: str, owner_id: str, stored: Stored
-) -> None:
-    """Job と Candidate が、取得・検索・一覧のすべてで見えることを確かめる。"""
-    job = repo.get_job(stored.job_id, client_id)
-    assert job is not None
-    assert job.status is stored.status
-    if stored.status is not JobStatus.FAILED:
-        # failed の Result_Envelope は error が必要で、このテストの Job は error を持たない
-        response = get_generation_job(repo, CallerContext(api_client_id=client_id), stored.job_id)
-        assert response.status == 200
-    assert _listed_ids(repo, client_id, owner_id, stored.job_id) == set(stored.candidate_ids)
-    searched = _searched_ids(repo, client_id, owner_id)
+def _assert_visible(repos: Repos, scope: Scope, stored: Stored) -> None:
+    pid = stored.project_id
+    assert repos.projects.get_project(scope, pid) is not None
+    response = get_generation_job(repos.jobs, repos.projects, scope, pid, stored.job_id)
+    assert response.status == 200
+    assert _history(repos, scope, pid) == set(stored.candidate_ids)
     for candidate_id in stored.candidate_ids:
-        assert repo.get_candidate(candidate_id, client_id) is not None
-        assert candidate_id in searched
+        assert get_candidate(repos.jobs, repos.projects, scope, pid, candidate_id).status == 200
 
 
-# Job の状態と Candidate の件数の組（queued/processing/succeeded/failed を含む）
-job_specs = st.lists(
-    st.tuples(st.sampled_from(list(JobStatus)), st.integers(min_value=1, max_value=3)),
-    min_size=1,
-    max_size=4,
-)
+counts = st.lists(st.integers(min_value=1, max_value=3), min_size=1, max_size=3)
 
 
-def _new_ids() -> tuple[str, str]:
-    serial = next(_counter)
-    return f"client-{serial}", f"owner-{serial}"
-
-
-@settings(max_examples=50, deadline=None)
-@given(before=job_specs, after=job_specs)
-def test_owner_deletion_hides_accepted_data_only(
-    table: Any, before: list[tuple[JobStatus, int]], after: list[tuple[JobStatus, int]]
+@PBT
+@given(before=counts, after=counts)
+def test_owner_deletion_hides_accepted_projects_only(
+    table: Any, before: list[int], after: list[int]
 ) -> None:
-    """Property 10: 論理削除後の Candidate と Job はどの操作からも見えない。
-
+    """Property 10: 論理削除後の Project の配下は、どの操作からも見えない。
     **Validates: Requirements 13.8, 21.7**
-
-    受付までに作成したデータは見えなくなり、受付より後のデータ、他の Owner、
+    受付までに作成した Project の配下は見えなくなり、受付より後の Project、他の Owner、
     他の API_Client のデータは見えたまま。同じ Owner の再削除は 0 件で、結果は変わらない。
     """
-    repo = DynamoJobRepository(table)
-    client_id, owner_id = _new_ids()
-    other_owner = f"{owner_id}-other"
-    other_client = f"{client_id}-other"
-
-    deleted = _save_all(repo, client_id, owner_id, before, BASE)
-    # 他の Owner と他の API_Client は、同じ時期に作ったデータでも削除の対象外
-    others = _save_all(repo, client_id, other_owner, before, BASE)
-    foreign = _save_all(repo, other_client, owner_id, before, BASE)
+    repos = _repos(table)
+    scope = _new_scope()
+    other_owner = Scope(scope.client_id, f"{scope.owner_id}-other")
+    other_client = Scope(f"{scope.client_id}-other", scope.owner_id)
+    deleted = [_save(repos, scope, n, BASE + timedelta(minutes=i)) for i, n in enumerate(before)]
+    others = [_save(repos, other_owner, n, BASE) for n in before]
+    foreign = [_save(repos, other_client, n, BASE) for n in before]
     for stored in deleted:
-        _assert_job_visible(repo, client_id, owner_id, stored)
-
-    expected = len(deleted) + sum(len(s.candidate_ids) for s in deleted)
-    marked = repo.mark_owner_deleted(client_id, owner_id, deleted_at=ACCEPTED_AT)
-    assert marked == expected
-
-    # 受付より後に作成したデータは、削除の対象にならない
-    later = _save_all(repo, client_id, owner_id, after, AFTER)
-
+        _assert_visible(repos, scope, stored)
+    assert repos.projects.mark_owner_deleted(scope, ACCEPTED_AT) == len(deleted)
+    # 受付より後に作成した Project は、削除の対象にならない
+    later = [_save(repos, scope, n, AFTER + timedelta(minutes=i)) for i, n in enumerate(after)]
     for stored in deleted:
-        _assert_job_hidden(repo, client_id, owner_id, stored)
+        _assert_hidden(repos, scope, stored)
     for stored in later:
-        _assert_job_visible(repo, client_id, owner_id, stored)
+        _assert_visible(repos, scope, stored)
     for stored in others:
-        _assert_job_visible(repo, client_id, other_owner, stored)
+        _assert_visible(repos, other_owner, stored)
     for stored in foreign:
-        _assert_job_visible(repo, other_client, owner_id, stored)
-
+        _assert_visible(repos, other_client, stored)
     # 削除は冪等: 同じ受付時点でもう一度削除しても、件数は 0 で結果は変わらない
-    assert repo.mark_owner_deleted(client_id, owner_id, deleted_at=ACCEPTED_AT) == 0
+    assert repos.projects.mark_owner_deleted(scope, ACCEPTED_AT) == 0
     for stored in deleted:
-        _assert_job_hidden(repo, client_id, owner_id, stored)
+        _assert_hidden(repos, scope, stored)
     for stored in later:
-        _assert_job_visible(repo, client_id, owner_id, stored)
-    # 検索結果は、削除後に作成した分だけになる
-    expected_visible = {cid for s in later for cid in s.candidate_ids}
-    assert _searched_ids(repo, client_id, owner_id) == expected_visible
+        _assert_visible(repos, scope, stored)
+    assert repos.projects.list_projects(scope, [], 100, None).items[0].project_id in {
+        s.project_id for s in later
+    }
 
 
-@settings(max_examples=50, deadline=None)
-@given(specs=job_specs, data=st.data())
-def test_hidden_candidates_are_invisible(
-    table: Any, specs: list[tuple[JobStatus, int]], data: st.DataObject
+@PBT
+@given(counts=counts, data=st.data())
+def test_project_deletion_hides_only_that_project(
+    table: Any, counts: list[int], data: st.DataObject
 ) -> None:
-    """Property 10: 論理削除後の Candidate と Job はどの操作からも見えない。
+    """Property 10: 論理削除後の Project の配下は、どの操作からも見えない。
+    **Validates: Requirements 7.1, 21.7**
+    1 つの Project を削除すると、その Job と Candidate が見えなくなり、同じ Owner の
+    別の Project は見えたまま。
+    """
+    repos = _repos(table)
+    scope = _new_scope()
+    stored = [_save(repos, scope, n, BASE + timedelta(minutes=i)) for i, n in enumerate(counts)]
+    target = data.draw(st.sampled_from(stored))
+    assert repos.projects.delete_project(scope, target.project_id, ACCEPTED_AT)
+    for item in stored:
+        if item is target:
+            _assert_hidden(repos, scope, item)
+        else:
+            _assert_visible(repos, scope, item)
+    assert not repos.projects.delete_project(scope, target.project_id, ACCEPTED_AT)
 
-    **Validates: Requirements 13.8, 21.7**
 
+@PBT
+@given(count=st.integers(min_value=1, max_value=3))
+def test_event_deletion_keeps_history(table: Any, count: int) -> None:
+    """Property 10: 論理削除後の Project の配下は、どの操作からも見えない。
+    **Validates: Requirements 7.3**
+    Event を削除しても、その Event を指定して作った Job と Candidate は、Project の履歴として
+    取得・検索できる（``event_id`` で絞り込める）。
+    """
+    repos = _repos(table)
+    scope = _new_scope()
+    stored = _save(repos, scope, count, BASE, with_event=True)
+    assert stored.event_id is not None
+    assert repos.projects.delete_event(scope, stored.project_id, stored.event_id, ACCEPTED_AT)
+    assert repos.projects.get_event(scope, stored.project_id, stored.event_id) is None
+    _assert_visible(repos, scope, stored)
+    page = repos.jobs.search_candidates(scope, stored.project_id, event_id=stored.event_id)
+    assert {r.candidate_id for r in page.items} == set(stored.candidate_ids)
+
+
+@PBT
+@given(specs=counts, data=st.data())
+def test_hidden_candidates_are_invisible(table: Any, specs: list[int], data: st.DataObject) -> None:
+    """Property 10: 論理削除後の Project の配下は、どの操作からも見えない。
+    **Validates: Requirements 13.8**
     Content_Policy 違反で除いた Candidate（mark_candidates_hidden）は、取得・検索・
     Job の Candidate 一覧のどれにも現れない。除いていない Candidate と Job は見えたまま。
     """
-    repo = DynamoJobRepository(table)
-    client_id, owner_id = _new_ids()
-    stored_jobs = _save_all(repo, client_id, owner_id, specs, BASE)
-    all_ids = [cid for s in stored_jobs for cid in s.candidate_ids]
-    hidden = data.draw(st.lists(st.sampled_from(all_ids), min_size=1, unique=True))
-
-    marked = repo.mark_candidates_hidden(client_id, owner_id, hidden, hidden_at=ACCEPTED_AT)
-    assert marked == len(hidden)
-    # 別の API_Client や Owner を指定しても何も起きず、再実行も 0 件
-    assert repo.mark_candidates_hidden(client_id, owner_id, hidden, hidden_at=ACCEPTED_AT) == 0
-    assert repo.mark_candidates_hidden(client_id, f"{owner_id}-x", all_ids, hidden_at=BASE) == 0
-
-    searched = _searched_ids(repo, client_id, owner_id)
-    for cid in all_ids:
-        if cid in hidden:
-            assert repo.get_candidate(cid, client_id) is None
-            assert cid not in searched
-        else:
-            assert repo.get_candidate(cid, client_id) is not None
-            assert cid in searched
-    for stored in stored_jobs:
-        listed = _listed_ids(repo, client_id, owner_id, stored.job_id)
-        assert listed == set(stored.candidate_ids) - set(hidden)
-        # Job 自体は削除していないので見える
-        assert repo.get_job(stored.job_id, client_id) is not None
-
-
-@settings(max_examples=50, deadline=None)
-@given(
-    kind=st.sampled_from(["succeeded", "failed", "in_progress"]),
-    status=st.sampled_from(list(JobStatus)),
-)
-def test_idempotent_resend_after_deletion_is_deleted(
-    table: Any, kind: str, status: JobStatus
-) -> None:
-    """Property 10: 論理削除後の Candidate と Job はどの操作からも見えない。
-
-    **Validates: Requirements 13.8, 21.7**
-
-    削除済みの Job に対する冪等性の再送は、記録の状態（succeeded、retryable=false の
-    failed、処理中）にかかわらず DELETED になる。削除前は DELETED にならない。
-    """
-    repo = DynamoJobRepository(table)
-    store = DynamoIdempotencyStore(table)
-    client_id, owner_id = _new_ids()
-    key = f"idem-{client_id}"
-    operation = "generate"
-    request_hash = request_fingerprint(operation, {"owner_id": owner_id})
-    now = BASE + timedelta(hours=1)
-
-    stored = _save(repo, client_id, owner_id, (status, 1), BASE, 0)
-    assert store.begin(client_id, key, operation, request_hash, now=now).outcome is (
-        IdemOutcome.PROCEED
+    repos = _repos(table)
+    scope = _new_scope()
+    stored = _save(repos, scope, sum(specs) + 1, BASE)
+    pid = stored.project_id
+    hidden = data.draw(st.lists(st.sampled_from(stored.candidate_ids), min_size=1, unique=True))
+    assert repos.projects.mark_candidates_hidden(scope, pid, hidden, hidden_at=ACCEPTED_AT) == len(
+        hidden
     )
-    store.attach_job(client_id, key, stored.job_id, now=now)
-    if kind == "succeeded":
-        store.record_result(client_id, key, stored.job_id, "succeeded")
-    elif kind == "failed":
-        store.record_result(
-            client_id,
-            key,
-            stored.job_id,
-            "failed",
-            http_status=500,
-            error_code="internal_error",
-            retryable=False,
+    # 再実行と、別の Owner・Project の指定は何も起きない
+    assert repos.projects.mark_candidates_hidden(scope, pid, hidden, hidden_at=ACCEPTED_AT) == 0
+    other = Scope(scope.client_id, f"{scope.owner_id}-x")
+    assert (
+        repos.projects.mark_candidates_hidden(
+            other, pid, list(stored.candidate_ids), hidden_at=BASE
         )
-
-    def is_deleted(job_id: str) -> bool:
-        return repo.get_job(job_id, client_id) is None
-
-    before = store.begin(
-        client_id, key, operation, request_hash, now=now, is_job_deleted=is_deleted
+        == 0
     )
-    assert before.outcome is not IdemOutcome.DELETED
-
-    repo.mark_owner_deleted(client_id, owner_id, deleted_at=ACCEPTED_AT, as_of=ACCEPTED_AT)
-    after = store.begin(client_id, key, operation, request_hash, now=now, is_job_deleted=is_deleted)
-    assert after.outcome is IdemOutcome.DELETED
-    assert after.job_id == stored.job_id
+    assert (
+        repos.projects.mark_candidates_hidden(
+            scope, "prj_other", list(stored.candidate_ids), hidden_at=BASE
+        )
+        == 0
+    )
+    searched = _history(repos, scope, pid)
+    assert searched == set(stored.candidate_ids) - set(hidden)
+    for cid in stored.candidate_ids:
+        found = repos.jobs.get_candidate(scope, pid, cid)
+        assert (found is None) is (cid in hidden)
+    listed = {
+        s.candidate.candidate_id for s in repos.jobs.list_job_candidates(scope, pid, stored.job_id)
+    }
+    assert listed == set(stored.candidate_ids) - set(hidden)
+    assert repos.jobs.get_job(scope, pid, stored.job_id) is not None
 
 
 def test_deleting_owner_without_data_is_noop(table: Any) -> None:
-    """Property 10: 論理削除後の Candidate と Job はどの操作からも見えない。
-
-    **Validates: Requirements 13.8, 21.7**
-
-    対象のデータがない Owner の削除は例外にならず、0 件を返す（要件 21.9）。
+    """Property 10: 論理削除後の Project の配下は、どの操作からも見えない。
+    **Validates: Requirements 21.9**
+    対象のデータがない Owner の削除は例外にならず、0 件を返す。
     """
-    repo = DynamoJobRepository(table)
-    client_id, owner_id = _new_ids()
-    assert repo.mark_owner_deleted(client_id, owner_id, deleted_at=ACCEPTED_AT) == 0
+    assert _repos(table).projects.mark_owner_deleted(_new_scope(), ACCEPTED_AT) == 0

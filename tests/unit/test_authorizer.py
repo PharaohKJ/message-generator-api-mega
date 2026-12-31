@@ -7,9 +7,10 @@ from typing import Any
 import pytest
 
 from message_api.api.authorizer import authorize, extract_token
-from message_api.domain.api_client import ROUTES, ApiClientConfig, hash_token
+from message_api.domain.api_client import ApiClientConfig, hash_token
 
-ARN = "arn:aws:execute-api:ap-northeast-1:123456789012:api123/prod/POST/v1/generation-jobs"
+BASE = "arn:aws:execute-api:ap-northeast-1:123456789012:api123/prod"
+ARN = f"{BASE}/POST/v1/projects/p1/generation-jobs"
 BASE = "arn:aws:execute-api:ap-northeast-1:123456789012:api123/prod"
 
 
@@ -75,22 +76,17 @@ def test_header_name_and_scheme_are_case_insensitive() -> None:
     assert extract_token({"headers": {"Authorization": "bearer tok"}}) == "tok"
 
 
-def test_policy_allows_permitted_and_denies_others() -> None:
+def test_policy_allows_the_called_permitted_route() -> None:
     response = authorize(make_event("Bearer new"), FakeStore(CLIENT))
-    allowed = statements(response, "Allow")
-    denied = statements(response, "Deny")
-    assert f"{BASE}/POST/v1/generation-jobs" in allowed
-    assert f"{BASE}/GET/v1/generation-jobs/*" in allowed
-    assert f"{BASE}/DELETE/v1/owners/*" in denied
-    assert f"{BASE}/POST/v1/generation-jobs/*/regenerations" in denied
-    assert not set(allowed) & set(denied)
+    assert statements(response, "Allow") == [f"{BASE}/POST/v1/projects/*/generation-jobs"]
+    assert statements(response, "Deny") == []
 
 
 def test_client_with_no_permission_gets_only_deny() -> None:
     client = ApiClientConfig("c", token_hashes=(hash_token("t"),))
     response = authorize(make_event("Bearer t"), FakeStore(client))
     assert statements(response, "Allow") == []
-    assert len(statements(response, "Deny")) == len(ROUTES)
+    assert len(statements(response, "Deny")) == 1
 
 
 def test_context_and_usage_identifier_key() -> None:

@@ -7,11 +7,13 @@ import pytest
 from message_api.app.model_ports import ModelUnavailableError, Prompt
 from message_api.domain.counting import count_text_length
 from message_api.domain.enums import ErrorCode, GenerationMode, ProofreadLevel
-from message_api.domain.models import EventInfo, PlatformProfile, StyleParameters
+from message_api.domain.models import PlatformProfile, StyleParameters
 from message_api.domain.proofread import apply_changes, validate_changes
 from message_api.infra.bedrock_model import BedrockGenerationModel
 from message_api.infra.mock_model import MockGenerationModel
 from message_api.infra.model_factory import build_generation_model
+from tests.unit.prompt_support import make_context
+from tests.unit.prompt_support import make_prompt as make_context_prompt
 
 PROFILE = PlatformProfile(
     max_length=140, count_method="code_points", max_hashtags=2, url_count_method="actual"
@@ -20,16 +22,9 @@ STYLE = StyleParameters("friendly", "polite", "short", "few", 2, "ja")
 
 
 def make_prompt(**kwargs) -> Prompt:
-    base = {
-        "generation_mode": GenerationMode.GENERATE,
-        "platform_id": "x",
-        "platform_profile": PROFILE,
-        "style_parameters": STYLE,
-        "template_version": "v1",
-        "event_info": EventInfo(event_name="春の祭り"),
-    }
+    base = {"platform_profile": PROFILE, "style_parameters": STYLE}
     base.update(kwargs)
-    return Prompt(**base)
+    return make_context_prompt(**base)
 
 
 def test_default_output_is_deterministic_distinct_and_within_limit() -> None:
@@ -40,7 +35,7 @@ def test_default_output_is_deterministic_distinct_and_within_limit() -> None:
     assert len(first.candidates) == 3
     assert len(set(first.candidates)) == 3
     for body in first.candidates:
-        assert "春の祭り" in body
+        assert "春の祭り" in body  # Project 名
         assert count_text_length(body, PROFILE) <= PROFILE.max_length
         assert body.count("#") <= PROFILE.max_hashtags
     assert first.model_id == "mock-model"
@@ -66,7 +61,7 @@ def test_duplicate_returns_previous_bodies() -> None:
 
 
 def test_unavailable_raises_model_unavailable() -> None:
-    prompt = make_prompt(event_info=EventInfo(event_name="[mock:unavailable]"))
+    prompt = make_prompt(context=make_context(project_name="[mock:unavailable]"))
     with pytest.raises(ModelUnavailableError) as info:
         MockGenerationModel().generate(prompt, 1)
     assert info.value.error.error_code is ErrorCode.MODEL_UNAVAILABLE
@@ -76,8 +71,8 @@ def test_unavailable_raises_model_unavailable() -> None:
 def test_timeout_sleeps_without_real_time() -> None:
     waited: list[float] = []
     model = MockGenerationModel(sleep=waited.append)
-    model.generate(make_prompt(style_instruction="[mock:timeout:7]"), 1)
-    model.generate(make_prompt(style_instruction="[mock:timeout]"), 1)
+    model.generate(make_prompt(instruction="[mock:timeout:7]"), 1)
+    model.generate(make_prompt(instruction="[mock:timeout]"), 1)
     assert waited == [7, 30]
 
 

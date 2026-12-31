@@ -18,7 +18,8 @@ from message_api.app.model_ports import ModelOutput, Prompt
 from message_api.domain.counting import count_text_length
 from message_api.domain.enums import ErrorCode, GenerationMode
 from message_api.domain.errors import ApiError
-from message_api.domain.models import EventInfo, PlatformProfile, StyleParameters
+from message_api.domain.models import InfoItem, PlatformProfile, StyleParameters
+from tests.unit.prompt_support import NOW, make_context
 
 MAX_LENGTH = 20
 
@@ -72,7 +73,7 @@ def _build_prompt(
     profile: PlatformProfile,
     style: StyleParameters,
     bullets: tuple[str, ...] | None,
-    event_info: EventInfo | None,
+    url_basis: str | None,
 ) -> Prompt:
     return Prompt(
         generation_mode=mode,
@@ -80,8 +81,11 @@ def _build_prompt(
         platform_profile=profile,
         style_parameters=style,
         template_version="v1",
+        context=make_context(
+            project_info=[] if url_basis is None else [InfoItem("URL", url_basis, NOW, NOW)]
+        ),
+        instruction="告知する",
         bullet_points=bullets,
-        event_info=event_info,
     )
 
 
@@ -111,7 +115,7 @@ def test_returned_candidates_satisfy_invariants(
 
     文字数・ハッシュタグ数・重複なし・反映状況・Candidate_ID の一意性を、
     返した全件について確かめる。
-    Event_Info があっても Candidate は除かれない（要件 12.7）。
+    根拠の値があっても Candidate は除かれない（要件 12.7）。
     """
     bullets = (
         tuple(f"項目{i}" for i in range(1, bullet_count + 1))
@@ -119,8 +123,8 @@ def test_returned_candidates_satisfy_invariants(
         else None
     )
     profile = _profile(max_hashtags)
-    event = EventInfo(url="https://example.com/e") if with_event else None
-    prompt = _build_prompt(mode, profile, _style(hashtag_count), bullets, event)
+    basis = "https://example.com/e" if with_event else None
+    prompt = _build_prompt(mode, profile, _style(hashtag_count), bullets, basis)
     try:
         result = generate_candidates(RoundsModel(rounds), prompt, n, previous_bodies=previous)
     except ApiError as exc:

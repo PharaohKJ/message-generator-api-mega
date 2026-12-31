@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from message_api.api.dispatcher import CallerContext
 from message_api.app.owner_deletion import delete_owner_data
+from message_api.domain.models import Scope
 
 NOW = datetime(2025, 3, 1, 12, 0, 0, tzinfo=UTC)
-CALLER = CallerContext(api_client_id="client")
+SCOPE = Scope("client", "owner-1")
 
 
 class FakeRepo:
@@ -17,22 +17,24 @@ class FakeRepo:
 
     def __init__(self, marked: int) -> None:
         self.marked = marked
-        self.calls: list[tuple[str, str, dict[str, Any]]] = []
+        self.calls: list[tuple[Scope, datetime]] = []
 
-    def mark_owner_deleted(self, client_id: str, owner_id: str, **kwargs: Any) -> int:
-        self.calls.append((client_id, owner_id, kwargs))
+    def mark_owner_deleted(self, scope: Scope, deleted_at: datetime) -> int:
+        self.calls.append((scope, deleted_at))
         return self.marked
 
 
-def test_受付時点までのデータを論理削除し_202_を返す() -> None:
+def _delete(repo: FakeRepo) -> Any:
+    return delete_owner_data(repo, SCOPE, clock=lambda: NOW)  # type: ignore[arg-type]
+
+
+def test_受付時点までの_project_を論理削除し_202_を返す() -> None:
     repo = FakeRepo(marked=3)
-    response = delete_owner_data(repo, CALLER, "owner-1", clock=lambda: NOW)  # type: ignore[arg-type]
+    response = _delete(repo)
     assert response.status == 202
     assert response.body == {"owner_id": "owner-1", "accepted_at": NOW.isoformat()}
-    assert repo.calls == [("client", "owner-1", {"deleted_at": NOW, "as_of": NOW})]
+    assert repo.calls == [(SCOPE, NOW)]
 
 
 def test_対象のデータがなくてもデータがある場合と同じ応答になる() -> None:
-    with_data = delete_owner_data(FakeRepo(5), CALLER, "o", clock=lambda: NOW)  # type: ignore[arg-type]
-    without_data = delete_owner_data(FakeRepo(0), CALLER, "o", clock=lambda: NOW)  # type: ignore[arg-type]
-    assert with_data == without_data
+    assert _delete(FakeRepo(5)) == _delete(FakeRepo(0))

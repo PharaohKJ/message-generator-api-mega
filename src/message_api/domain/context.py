@@ -13,6 +13,7 @@ from message_api.domain.models import (
     CONTEXT_BUDGET_CHARS,
     CONTEXT_DOCUMENT_CAP_CHARS,
     CONTEXT_MIN_PARTIAL_CHARS,
+    ContextSummary,
     Document,
     Event,
     InfoItem,
@@ -169,4 +170,23 @@ def assemble_context(
         omitted=tuple(omitted),
         budget_chars=budget_chars,
         used_chars=used,
+    )
+
+
+_KINDS = (KIND_EVENT_INFO, KIND_PROJECT_INFO, KIND_EVENT_DOCUMENT, KIND_PROJECT_DOCUMENT)
+
+
+def summarize_context(context: AssembledContext) -> ContextSummary:
+    """応答の ``context`` に載せる要約を作る。区分ごとの件数は、入れた項目の数。"""
+    counts = dict.fromkeys(_KINDS, 0)
+    for item in context.items:
+        counts[item.kind] += 1
+    return ContextSummary(
+        budget_chars=context.budget_chars,
+        used_chars=context.used_chars,
+        included_counts=counts,
+        truncated_items=tuple(
+            {"kind": item.kind, "name": item.name} for item in context.items if item.truncated
+        ),
+        omitted_items=tuple({"kind": o.kind, "name": o.name} for o in context.omitted),
     )

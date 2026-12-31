@@ -1,8 +1,7 @@
 """外部接続と AWS の認証情報を使わない生成モデルの偽実装（要件 26.5、26.6）。
 
 入力のしるし ``[mock:...]`` を Instruction・追加の指示・Bullet_Points・Draft_Message・
-Project 名・Event 名のいずれかに含めると、振る舞いが切り替わる（旧い構造では
-イベント名・自由記述のスタイル指示を含む）。
+Project 名・Event 名のいずれかに含めると、振る舞いが切り替わる。
 """
 
 from __future__ import annotations
@@ -36,7 +35,6 @@ DEFAULT_TIMEOUT_SECONDS = 30
 
 _TIMEOUT_PATTERN = re.compile(r"\[mock:timeout(?::(\d+))?\]")
 _FULLWIDTH_SPACES = re.compile("\u3000{2,}")
-_DEFAULT_EVENT_NAME = "イベント"
 
 
 class MockGenerationModel:
@@ -99,25 +97,7 @@ class MockGenerationModel:
     @staticmethod
     def _default_body(prompt: Prompt, index: int) -> str:
         """既定の本文。既出の案の数だけ番号をずらし、再生成でも重ならないようにする。"""
-        if prompt.context is not None:
-            return _context_body(prompt, index)
-        event = prompt.event_info
-        name = (event.event_name if event and event.event_name else None) or _DEFAULT_EVENT_NAME
-        number = len(prompt.previous_bodies) + index + 1
-        profile = prompt.platform_profile
-        tag_count = min(prompt.style_parameters.hashtag_count, profile.max_hashtags)
-        tags = " ".join(f"#タグ{k + 1}" for k in range(tag_count))
-        candidates = [
-            f"{name}のお知らせです（案{number}）。{(' ' + tags) if tags else ''}",
-            f"{name}（案{number}）",
-        ]
-        for body in candidates:
-            if count_text_length(body, profile) <= profile.max_length:
-                return body
-        # イベント名が長すぎるときは、上限に収まるよう切り詰める
-        suffix = f"（案{number}）"
-        room = max(profile.max_length // 2 - len(suffix), 0)
-        return f"{name[:room]}{suffix}"
+        return _context_body(prompt, index)
 
     def _proofread(self, prompt: Prompt, joined: str) -> ModelOutput:
         draft = prompt.draft_message or ""
@@ -158,8 +138,6 @@ def context_marker(prompt: Prompt) -> str:
     t は切り詰めまたは省略があれば 1）。Test_Scenario が、プロンプトの組み立てを確かめる。
     """
     context = prompt.context
-    if context is None:
-        return ""
     counts = {
         KIND_PROJECT_INFO: 0,
         KIND_EVENT_INFO: 0,
@@ -181,7 +159,6 @@ def _context_body(prompt: Prompt, index: int) -> str:
     上限に収まらないときは、収まる形（タグなし、しるしなし、名前の切り詰め）に順に落とす。
     """
     context = prompt.context
-    assert context is not None  # noqa: S101 呼び出し側が確かめている
     name = (context.event.name if context.event else None) or context.project_name
     number = len(prompt.previous_bodies) + index + 1
     profile = prompt.platform_profile
@@ -205,16 +182,11 @@ def _marker_texts(prompt: Prompt) -> list[str]:
     texts: list[str] = list(prompt.bullet_points or ())
     if prompt.instruction:
         texts.append(prompt.instruction)
-    if prompt.context is not None:
-        texts.append(prompt.context.project_name)
-        if prompt.context.event is not None:
-            texts.append(prompt.context.event.name)
+    texts.append(prompt.context.project_name)
+    if prompt.context.event is not None:
+        texts.append(prompt.context.event.name)
     if prompt.draft_message:
         texts.append(prompt.draft_message)
-    if prompt.event_info and prompt.event_info.event_name:
-        texts.append(prompt.event_info.event_name)
-    if prompt.style_instruction:
-        texts.append(prompt.style_instruction)
     if prompt.additional_instruction:
         texts.append(prompt.additional_instruction)
     return texts

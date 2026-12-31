@@ -184,7 +184,7 @@ steps:
         $.retryable: false
 ---
 name: generate_callback_delivery_mode_unsupported
-description: 初版は sync だけに対応するので、Delivery_Mode に callback を指定すると 400 になる。
+description: delivery_mode は廃止した項目なので、指定すると 400 invalid_request になる（新しい構造では 8 章で作り直す）。
 operation: createGenerationJob
 category: invalid_input
 requirements: ["17.2", "14.3"]
@@ -205,10 +205,9 @@ steps:
     expect:
       status: 400
       json:
-        $.error_code: unsupported_delivery_mode
+        $.error_code: invalid_request
         $.retryable: false
         $.job_id: null
-        $.errors[0].supported_values: {contains: sync}
 ---
 name: generate_replay_same_key_same_body
 description: 同じ Idempotency_Key と同じ本文の再送は、同じ Job_ID と Candidate_ID の結果を 200 で返す。

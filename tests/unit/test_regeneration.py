@@ -14,18 +14,15 @@ from message_api.app.regeneration import (
     collect_ancestors,
 )
 from message_api.domain.enums import (
-    DeliveryMode,
     ErrorCode,
     GenerationMode,
     JobStatus,
-    MessageType,
     ProofreadLevel,
     ReferenceMethod,
 )
 from message_api.domain.errors import ApiError
 from message_api.domain.models import (
     Candidate,
-    EventInfo,
     GenerationJob,
     JobInput,
     ReferenceMessage,
@@ -46,17 +43,19 @@ def _job(**changes: object) -> GenerationJob:
         job_id="job-1",
         api_client_id="client-1",
         owner_id="owner-1",
+        project_id="prj_1",
         status=JobStatus.SUCCEEDED,
-        message_type=MessageType.SNS_POST,
         generation_mode=GenerationMode.FROM_BULLETS,
         platform="x",
         input=JobInput(
-            event_info=EventInfo(event_name="勉強会", venue="東京"),
+            instruction="勉強会を告知する",
+            event_id="evt_1",
             bullet_points=("a", "b"),
             draft_message="下書き",
             style_preset_id="casual",
-            style_instruction="明るく",
             candidate_count=4,
+            max_length=100,
+            hashtag_count_explicit=True,
         ),
         style_parameters=STYLE,
         created_at=T0,
@@ -68,13 +67,7 @@ def _job(**changes: object) -> GenerationJob:
 
 
 def _request(**changes: object) -> RegenerationRequest:
-    base = RegenerationRequest(
-        owner_id="owner-1",
-        idempotency_key="k",
-        additional_instruction="もっと短く",
-        delivery_mode=DeliveryMode.SYNC,
-    )
-    return replace(base, **changes)
+    return replace(RegenerationRequest(instruction="もっと短く"), **changes)
 
 
 def _build(parent: GenerationJob, request: RegenerationRequest, **kwargs: object):
@@ -85,38 +78,39 @@ def test_inherits_all_items() -> None:
     parent = _job()
     plan = _build(parent, _request())
     assert plan.parent_job_id == "job-1"
-    assert plan.message_type is MessageType.SNS_POST
     assert plan.generation_mode is GenerationMode.FROM_BULLETS
     assert plan.platform == "x"
-    assert plan.event_info == parent.input.event_info
+    assert plan.event_id == "evt_1"
+    assert plan.instruction == "勉強会を告知する"
     assert plan.bullet_points == ("a", "b")
     assert plan.draft_message == "下書き"
     assert plan.proofread_level is ProofreadLevel.STANDARD
-    assert plan.style_instruction == "明るく"
     assert plan.style_preset_id == "casual"
     assert plan.candidate_count == 4
-    assert plan.style_parameters == STYLE
+    assert plan.max_length == 100
+    assert plan.hashtag_count_explicit is True
     assert plan.reference_messages == (REF,)
     assert plan.additional_instructions == ("もっと短く",)
     assert plan.target_candidate_id is None
     assert plan.rewrite_target_body is None
 
 
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [
-        ("tone", "formal"),
-        ("writing_style", "casual"),
-        ("length", "long"),
-        ("emoji_amount", "many"),
-        ("hashtag_count", 0),
-        ("output_language", "en"),
-    ],
-)
-def test_overrides_only_specified_style_field(field: str, value: object) -> None:
-    plan = _build(_job(), _request(style_overrides=StyleOverrides(**{field: value})))
-    expected = replace(STYLE, **{field: value})
-    assert plan.style_parameters == expected
+def test_empty_request_inherits_without_additional_instruction() -> None:
+    plan = _build(_job(), RegenerationRequest())
+    assert plan.additional_instructions == ()
+
+
+def test_new_style_preset_replaces_the_inherited_one_and_marks_hashtags_explicit() -> None:
+    parent = _job(input=JobInput(style_preset_id="casual"))
+    plan = _build(parent, _request(style_preset_id="formal"))
+    assert plan.style_preset_id == "formal"
+    assert plan.hashtag_count_explicit is True
+    plain = _build(_job(input=JobInput()), _request())
+    assert plain.hashtag_count_explicit is False
+    explicit = _build(
+        _job(input=JobInput()), _request(style_overrides=StyleOverrides(hashtag_count=1))
+    )
+    assert explicit.hashtag_count_explicit is True
 
 
 def test_overrides_candidate_count() -> None:
@@ -170,7 +164,7 @@ def test_additional_instructions_accumulate_oldest_first() -> None:
         parent_job_id="job-0",
         input=JobInput(additional_instruction="次の指示"),
     )
-    plan = _build(parent, _request(additional_instruction="今回"), ancestors=(grand,))
+    plan = _build(parent, _request(instruction="今回"), ancestors=(grand,))
     assert plan.additional_instructions == ("最初の指示", "次の指示", "今回")
 
 
@@ -203,13 +197,6 @@ def test_parent_not_succeeded_is_409(status: JobStatus, retryable: bool) -> None
     assert exc.value.http_status == 409
 
 
-def test_owner_mismatch_is_404_even_if_parent_not_succeeded() -> None:
-    with pytest.raises(ApiError) as exc:
-        _build(_job(status=JobStatus.FAILED), _request(owner_id="other"))
-    assert exc.value.error.error_code is ErrorCode.NOT_FOUND
-    assert exc.value.http_status == 404
-
-
 def test_does_not_modify_inputs() -> None:
     parent = _job()
     request = _request(style_overrides=StyleOverrides(tone="formal"), candidate_id="c1")
@@ -238,45 +225,3 @@ def test_collect_ancestors_stops_on_missing_or_cycle() -> None:
         "b": _job(job_id="b", parent_job_id="a"),
     }
     assert collect_ancestor_job_ids(jobs["a"], jobs.get) == ("b",)
-
-
-def test_include_event_url_is_inherited_and_defaults_to_required() -> None:
-    from message_api.domain.enums import UrlPolicy
-
-    assert _build(_job(), _request()).include_event_url is UrlPolicy.REQUIRED
-    parent = _job()
-    parent = replace(parent, input=replace(parent.input, include_event_url="omit"))
-    assert _build(parent, _request()).include_event_url is UrlPolicy.OMIT
-
-
-def test_content_instruction_is_inherited() -> None:
-    parent = _job()
-    parent = replace(parent, input=replace(parent.input, content_instruction="締切の案内"))
-    assert _build(parent, _request()).content_instruction == "締切の案内"
-
-
-def test_hashtag_settings_are_inherited() -> None:
-    parent = _job()
-    parent = replace(
-        parent,
-        input=replace(
-            parent.input,
-            fixed_hashtags=("#a",),
-            allow_additional_hashtags=True,
-            reserved_length=30,
-            hashtag_count_explicit=True,
-        ),
-    )
-    plan = _build(parent, _request())
-    assert plan.fixed_hashtags == ("#a",)
-    assert (plan.allow_additional_hashtags, plan.reserved_length) == (True, 30)
-    assert plan.hashtag_count_explicit is True
-
-
-def test_project_context_is_inherited() -> None:
-    from message_api.domain.models import ProjectContext
-
-    project = ProjectContext(name="BuriKaigi", hashtags=("#a",))
-    parent = _job()
-    parent = replace(parent, input=replace(parent.input, project_context=project))
-    assert _build(parent, _request()).project_context == project

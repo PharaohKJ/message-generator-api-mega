@@ -22,7 +22,7 @@ from urllib.parse import unquote
 from aws_lambda_powertools.event_handler import APIGatewayRestResolver, Response, content_types
 
 from message_api.api.dispatcher import ApiResponse, CallerContext, NotConnectedError
-from message_api.api.validation import ID_FIELD_MAX
+from message_api.api.validation import ID_FIELD_MAX, IDEMPOTENCY_KEY_MAX
 from message_api.api.validation_resources import (
     is_valid_path_id,
     validate_info_key,
@@ -33,6 +33,8 @@ from message_api.domain.errors import ApiError, build_error, error_body_to_dict
 from message_api.domain.models import ErrorItem
 from message_api.observability import RequestObservation, request_observability
 
+# 冪等性のキーを受けるヘッダの名前（任意）
+IDEMPOTENCY_HEADER = "Idempotency-Key"
 # リクエスト本文の上限（要件 14.7）
 MAX_BODY_BYTES = 262_144
 
@@ -196,6 +198,33 @@ def read_owner_id(event: Mapping[str, Any]) -> str:
     """クエリの ``owner_id`` を読んで検証する（必須。ない・範囲外は 400）。"""
     values = read_query(event).get("owner_id")
     return validate_owner_id(values[0] if values else None)
+
+
+def read_idempotency_key(event: Mapping[str, Any]) -> str | None:
+    """ヘッダ ``Idempotency-Key``（大文字小文字を区別しない）を読む。任意で、なければ None。
+
+    付いているときは 1〜255 文字でなければならない（範囲外は 400 invalid_request）。
+    ヘッダがなければ、再送の判定をしない。
+    """
+    headers = event.get("headers") or {}
+    for name, value in headers.items():
+        if name.lower() != IDEMPOTENCY_HEADER.lower() or value is None:
+            continue
+        if not 1 <= len(str(value)) <= IDEMPOTENCY_KEY_MAX:
+            raise ApiError(
+                build_error(
+                    ErrorCode.INVALID_REQUEST,
+                    "リクエストに 1 件の問題があります。errors に項目と理由を示します",
+                    errors=(
+                        ErrorItem(
+                            field=IDEMPOTENCY_HEADER,
+                            reason=f"1 文字以上 {IDEMPOTENCY_KEY_MAX} 文字以下でなければなりません",
+                        ),
+                    ),
+                )
+            )
+        return str(value)
+    return None
 
 
 def check_path_id(name: str, value: str) -> str:

@@ -19,7 +19,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from message_api.api.app import error_response_body, error_to_response
-from message_api.domain.enums import ErrorCode, GenerationMode, JobStatus, MessageType
+from message_api.domain.enums import ErrorCode, GenerationMode, JobStatus
 from message_api.domain.errors import (
     HTTP_STATUS_BY_ERROR_CODE,
     ApiError,
@@ -69,7 +69,7 @@ def _failed_job(error) -> GenerationJob:
         api_client_id="client",
         owner_id="owner",
         status=JobStatus.FAILED,
-        message_type=MessageType.SNS_POST,
+        project_id="prj_1",
         generation_mode=GenerationMode.GENERATE,
         platform="x",
         input=JobInput(),

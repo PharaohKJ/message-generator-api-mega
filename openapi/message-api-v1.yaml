@@ -559,7 +559,6 @@ components:
         - forbidden
         - invalid_request
         - unsupported_value
-        - unsupported_delivery_mode
         - unknown_style_preset
         - reference_not_found
         - candidate_not_in_parent_job
@@ -575,7 +574,8 @@ components:
         - rate_limit_exceeded
         - daily_quota_exceeded
         - timeout
-        - invalid_callback_url
+        - resource_limit_exceeded
+        - concurrent_update
         - internal_error
         - service_unavailable
     PlatformId:

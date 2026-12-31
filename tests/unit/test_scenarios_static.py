@@ -389,6 +389,6 @@ def test_extra_scenarios_from_task_are_present() -> None:
                     multi_error |= "errors" in json.dumps(step["expect"]["json"])
     for mark, code in MOCK_MARKS.items():
         assert code in codes_by_mark[mark], f"{mark} を使うステップが {code} を期待していません"
-    assert {"idempotency_key_conflict", "unsupported_delivery_mode", "not_found"} <= all_codes
+    assert {"idempotency_key_conflict", "not_found"} <= all_codes
     assert other_client_used
     assert multi_error

@@ -19,6 +19,7 @@ from message_api.app.proofreading import proofread_message
 from message_api.domain.enums import ErrorCode, GenerationMode, ProofreadLevel, WarningKind
 from message_api.domain.errors import ApiError
 from message_api.domain.models import PlatformProfile, StyleParameters
+from tests.unit.prompt_support import make_context
 
 MAX_LENGTH = 20
 
@@ -73,6 +74,8 @@ def _prompt(mode: GenerationMode, max_hashtags: int, hashtag_count: int, **kw: o
         "platform_profile": _profile(max_hashtags),
         "style_parameters": _style(hashtag_count),
         "template_version": "v1",
+        "context": make_context(),
+        "instruction": "告知する",
     }
     base.update(kw)
     return Prompt(**base)  # type: ignore[arg-type]

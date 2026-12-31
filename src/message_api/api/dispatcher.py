@@ -10,7 +10,7 @@ Dispatcher の各メソッドは、成功の応答（200、202 など）を ``Ap
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NoReturn, Protocol
 
@@ -82,27 +82,48 @@ class Dispatcher(Protocol):
         ...
 
     def create_generation_job(
-        self, caller: CallerContext, request: GenerationRequest
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        idempotency_key: str | None,
+        request: GenerationRequest,
     ) -> ApiResponse:
-        """POST /v1/generation-jobs。検証済みの生成・校正の依頼を受ける。"""
+        """POST /v1/projects/{project_id}/generation-jobs。検証済みの生成・校正の依頼を受ける。"""
         ...
 
-    def get_generation_job(self, caller: CallerContext, job_id: str) -> ApiResponse:
-        """GET /v1/generation-jobs/{job_id}。"""
+    def get_generation_job(
+        self, caller: CallerContext, owner_id: str, project_id: str, job_id: str
+    ) -> ApiResponse:
+        """GET /v1/projects/{project_id}/generation-jobs/{job_id}。"""
         ...
 
     def create_regeneration(
-        self, caller: CallerContext, job_id: str, request: RegenerationRequest
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        job_id: str,
+        idempotency_key: str | None,
+        request: RegenerationRequest,
     ) -> ApiResponse:
-        """POST /v1/generation-jobs/{job_id}/regenerations。"""
+        """POST /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations。"""
         ...
 
-    def search_candidates(self, caller: CallerContext, query: Mapping[str, str]) -> ApiResponse:
-        """GET /v1/candidates。クエリパラメータは未検証のまま渡す（要件 8 の検証は後続）。"""
+    def search_candidates(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        query: Mapping[str, Sequence[str]],
+    ) -> ApiResponse:
+        """GET /v1/projects/{project_id}/candidates。クエリパラメータは未検証のまま渡す。"""
         ...
 
-    def get_candidate(self, caller: CallerContext, candidate_id: str) -> ApiResponse:
-        """GET /v1/candidates/{candidate_id}。"""
+    def get_candidate(
+        self, caller: CallerContext, owner_id: str, project_id: str, candidate_id: str
+    ) -> ApiResponse:
+        """GET /v1/projects/{project_id}/candidates/{candidate_id}。"""
         ...
 
     def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
@@ -250,22 +271,43 @@ class UnconnectedDispatcher:
         self._not_connected("list_style_presets")
 
     def create_generation_job(
-        self, caller: CallerContext, request: GenerationRequest
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        idempotency_key: str | None,
+        request: GenerationRequest,
     ) -> ApiResponse:
         self._not_connected("create_generation_job")
 
-    def get_generation_job(self, caller: CallerContext, job_id: str) -> ApiResponse:
+    def get_generation_job(
+        self, caller: CallerContext, owner_id: str, project_id: str, job_id: str
+    ) -> ApiResponse:
         self._not_connected("get_generation_job")
 
     def create_regeneration(
-        self, caller: CallerContext, job_id: str, request: RegenerationRequest
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        job_id: str,
+        idempotency_key: str | None,
+        request: RegenerationRequest,
     ) -> ApiResponse:
         self._not_connected("create_regeneration")
 
-    def search_candidates(self, caller: CallerContext, query: Mapping[str, str]) -> ApiResponse:
+    def search_candidates(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        query: Mapping[str, Sequence[str]],
+    ) -> ApiResponse:
         self._not_connected("search_candidates")
 
-    def get_candidate(self, caller: CallerContext, candidate_id: str) -> ApiResponse:
+    def get_candidate(
+        self, caller: CallerContext, owner_id: str, project_id: str, candidate_id: str
+    ) -> ApiResponse:
         self._not_connected("get_candidate")
 
     def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:

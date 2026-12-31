@@ -11,13 +11,11 @@ from datetime import date, datetime
 from typing import Protocol
 
 from message_api.domain.context import AssembledContext
-from message_api.domain.enums import ErrorCode, GenerationMode, ProofreadLevel, UrlPolicy
+from message_api.domain.enums import ErrorCode, GenerationMode, ProofreadLevel
 from message_api.domain.errors import ApiError, build_error
 from message_api.domain.models import (
     Change,
-    EventInfo,
     PlatformProfile,
-    ProjectContext,
     StyleParameters,
 )
 
@@ -42,11 +40,14 @@ class ContentCheckUnavailableError(ApiError):
 @dataclass(frozen=True)
 class Prompt:
     """生成・校正の指示を表す値オブジェクト。
-
-    ``reference_bodies`` は Reference_Message の本文、``previous_bodies`` は既出の案の本文。
+    ``instruction`` は呼び出し側が指定した指示文（generate と from_bullets で必須。proofread では
+    校正の方針）。``context`` は system プロンプトの背景資料（Project と Event の Info・Document）、
+    ``today`` は「今日」の日付、``event_range`` は整合性の照合の根拠にする Event の開始・終了日時。
+    ``reference_bodies`` は参考文の本文、``previous_bodies`` は既出の案の本文。
     ``candidate_count`` は依頼された候補数。
-    ``additional_instruction`` は再生成の追加指示（引き継いだ分を古い順に改行でつないだもの）、
+    ``additional_instruction`` は再生成の追加の指示（引き継いだ分を古い順に改行でつないだもの）、
     ``rewrite_target_body`` は再生成で Candidate_ID を指定したときの書き直す対象の本文。
+    ``correction_notes`` は、前回の案の誤りを直させる指示（日時の不一致で作り直すときに付ける）。
     """
 
     generation_mode: GenerationMode
@@ -54,40 +55,20 @@ class Prompt:
     platform_profile: PlatformProfile
     style_parameters: StyleParameters
     template_version: str
-    style_instruction: str | None = None
+    context: AssembledContext
+    instruction: str | None = None
     additional_instruction: str | None = None
     rewrite_target_body: str | None = None
-    event_info: EventInfo | None = None
     bullet_points: tuple[str, ...] | None = None
     draft_message: str | None = None
     proofread_level: ProofreadLevel | None = None
     reference_bodies: tuple[str, ...] = ()
     previous_bodies: tuple[str, ...] = ()
     candidate_count: int = 1
-    # 固定ハッシュタグ（REQ-02）。指定があれば、これを必ず本文に含める
-    fixed_hashtags: tuple[str, ...] = ()
-    # 固定ハッシュタグ以外のハッシュタグを生成してよいか（既定は不可）
-    allow_additional_hashtags: bool = False
     # ハッシュタグの数が依頼で明示されたか。校正で、明示がなければ下書きの数を保つ
     hashtag_count_explicit: bool = False
-    # イベントが属するプロジェクトの共通情報（REQ-09）
-    project_context: ProjectContext | None = None
-    # 今回の投稿で案内したい内容・目的（REQ-01）。generate と from_bullets で使う
-    content_instruction: str | None = None
-    # event_info.url を本文に書くかどうかの方針（REQ-04）
-    include_event_url: UrlPolicy = UrlPolicy.REQUIRED
-    # 前回の案の誤りを直させる指示（日時の不一致で再生成するときに付ける）
     correction_notes: tuple[str, ...] = ()
-    # --- プロジェクト・イベント中心の構造 ---
-    # 生成の指示文（generate と from_bullets で必須。proofread では校正の方針）。
-    # 再生成の追加の指示は ``additional_instruction``（古い順に改行でつないだもの）に入れる。
-    instruction: str | None = None
-    # system プロンプトの背景資料（Project と Event の Info・Document）。あれば新しい構造の
-    # プロンプトを組み立てる。
-    context: AssembledContext | None = None
-    # system プロンプトに入れる今日の日付（「来週」などの相対表現を扱うため）
     today: date | None = None
-    # 整合性の照合の根拠にする Event の開始・終了日時
     event_range: tuple[datetime | None, datetime | None] = (None, None)
 
 

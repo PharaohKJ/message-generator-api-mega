@@ -12,10 +12,9 @@ from datetime import UTC, datetime, timedelta
 GSI1_NAME = "GSI1"
 GSI2_NAME = "GSI2"
 
-# SK の接頭辞
-JOB_SK_PREFIX = "JOB#"
-CANDIDATE_SK_PREFIX = "CAND#"
-
+# SK の中の、Job と Candidate の目印（``PD#<pid>#JOB#...``、``PD#<pid>#CAND#...``）
+JOB_SK_MARKER = "#JOB#"
+CANDIDATE_SK_MARKER = "#CAND#"
 # GSI1SK の固定値
 JOB_GSI1SK = "JOB"
 CANDIDATE_GSI1SK = "CAND"
@@ -46,14 +45,6 @@ def owner_partition_key(client_id: str, owner_id: str) -> str:
     return f"CLIENT#{client_id}#OWNER#{owner_id}"
 
 
-def job_sort_key(created_at: datetime, job_id: str) -> str:
-    return f"{JOB_SK_PREFIX}{format_created_at(created_at)}#{job_id}"
-
-
-def candidate_sort_key(created_at: datetime, candidate_id: str) -> str:
-    return f"{CANDIDATE_SK_PREFIX}{format_created_at(created_at)}#{candidate_id}"
-
-
 def job_gsi1_pk(job_id: str) -> str:
     return f"JOB#{job_id}"
 
@@ -62,20 +53,17 @@ def candidate_gsi1_pk(candidate_id: str) -> str:
     return f"CAND#{candidate_id}"
 
 
-def event_gsi2_pk(client_id: str, owner_id: str, event_ref: str) -> str:
-    """Event_Ref ごとの比較対象を引く GSI2 のパーティションキー。"""
-    return f"{owner_partition_key(client_id, owner_id)}#EVENT#{event_ref}"
-
-
-def event_gsi2_sk(created_at: datetime, candidate_id: str) -> str:
+def gsi2_sk(created_at: datetime, candidate_id: str) -> str:
     return f"{format_created_at(created_at)}#{candidate_id}"
 
 
-def job_keys(client_id: str, owner_id: str, job_id: str, created_at: datetime) -> dict[str, str]:
+def job_keys(
+    client_id: str, owner_id: str, project_id: str, job_id: str, created_at: datetime
+) -> dict[str, str]:
     """Generation_Job の PK・SK・GSI1 のキー属性。"""
     return {
         "PK": owner_partition_key(client_id, owner_id),
-        "SK": job_sort_key(created_at, job_id),
+        "SK": project_job_sort_key(project_id, created_at, job_id),
         "GSI1PK": job_gsi1_pk(job_id),
         "GSI1SK": JOB_GSI1SK,
     }
@@ -84,21 +72,20 @@ def job_keys(client_id: str, owner_id: str, job_id: str, created_at: datetime) -
 def candidate_keys(
     client_id: str,
     owner_id: str,
+    project_id: str,
     candidate_id: str,
     created_at: datetime,
-    event_ref: str | None = None,
+    event_id: str | None,
 ) -> dict[str, str]:
-    """Candidate の PK・SK・GSI1 のキー属性。Event_Ref があれば GSI2 も付ける。"""
-    keys = {
+    """Candidate の PK・SK・GSI1・GSI2 のキー属性。GSI2 は、Project と Event ごとの比較対象用。"""
+    return {
         "PK": owner_partition_key(client_id, owner_id),
-        "SK": candidate_sort_key(created_at, candidate_id),
+        "SK": project_candidate_sort_key(project_id, created_at, candidate_id),
         "GSI1PK": candidate_gsi1_pk(candidate_id),
         "GSI1SK": CANDIDATE_GSI1SK,
+        "GSI2PK": project_gsi2_pk(client_id, owner_id, project_id, event_id),
+        "GSI2SK": gsi2_sk(created_at, candidate_id),
     }
-    if event_ref:
-        keys["GSI2PK"] = event_gsi2_pk(client_id, owner_id, event_ref)
-        keys["GSI2SK"] = event_gsi2_sk(created_at, candidate_id)
-    return keys
 
 
 # --- Project・Event・Info・Document・Tag（プロジェクト・イベント中心の構造） ---
@@ -128,6 +115,11 @@ def event_sk(project_id: str, event_id: str) -> str:
 def event_list_prefix(project_id: str) -> str:
     """Project の Event の一覧に使う SK の接頭辞。"""
     return f"PD#{project_id}#EV#"
+
+
+def event_children_prefix(project_id: str, event_id: str) -> str:
+    """Event の Info と Document に共通の SK の接頭辞。"""
+    return f"PD#{project_id}#EVD#{event_id}#"
 
 
 def info_prefix(project_id: str, event_id: str | None = None) -> str:

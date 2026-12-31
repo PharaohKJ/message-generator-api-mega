@@ -24,14 +24,14 @@ from message_api.infra.api_client_store import DynamoApiClientStore
 from tests.integration.test_api_client_store import store  # noqa: F401
 
 BASE = "arn:aws:execute-api:ap-northeast-1:123456789012:api123/prod"
-ARN = f"{BASE}/POST/v1/generation-jobs"
-JOBS_CREATE_RESOURCE = f"{BASE}/POST/v1/generation-jobs"
-JOBS_READ_RESOURCE = f"{BASE}/GET/v1/generation-jobs/*"
+ARN = f"{BASE}/POST/v1/projects/*/generation-jobs"
+JOBS_CREATE_RESOURCE = f"{BASE}/POST/v1/projects/*/generation-jobs"
+JOBS_READ_RESOURCE = f"{BASE}/GET/v1/projects/*/generation-jobs/*"
 
 
-def event(token: str | None) -> dict[str, Any]:
+def event(token: str | None, method_arn: str = ARN) -> dict[str, Any]:
     headers = {} if token is None else {"Authorization": f"Bearer {token}"}
-    return {"type": "REQUEST", "methodArn": ARN, "headers": headers}
+    return {"type": "REQUEST", "methodArn": method_arn, "headers": headers}
 
 
 def resources(response: dict[str, Any], effect: str) -> set[str]:
@@ -52,12 +52,19 @@ def test_register_grant_reissue_revoke_flow(store: DynamoApiClientStore) -> None
     # 許可した操作だけ Allow
     grant_operations(store, "client-a", ["jobs:create", "jobs:read"])
     response = authorize(event(old), store)
-    assert resources(response, "Allow") == {JOBS_CREATE_RESOURCE, JOBS_READ_RESOURCE}
-    assert f"{BASE}/DELETE/v1/owners/*" in resources(response, "Deny")
+    assert resources(response, "Allow") == {JOBS_CREATE_RESOURCE}
+    read = authorize(event(old, f"{BASE}/GET/v1/projects/p1/generation-jobs/j1"), store)
+    assert resources(read, "Allow") == {JOBS_READ_RESOURCE}
+    other = authorize(event(old, f"{BASE}/DELETE/v1/owners/o1"), store)
+    assert resources(other, "Allow") == set() and f"{BASE}/DELETE/v1/owners/*" in resources(
+        other, "Deny"
+    )
 
     # 許可の取り消しは即時に反映される
     revoke_operations(store, "client-a", ["jobs:read"])
     assert resources(authorize(event(old), store), "Allow") == {JOBS_CREATE_RESOURCE}
+    after = authorize(event(old, f"{BASE}/GET/v1/projects/p1/generation-jobs/j1"), store)
+    assert resources(after, "Allow") == set()
 
     # 再発行で新旧とも認証できる
     new = reissue_credentials(store, "client-a")

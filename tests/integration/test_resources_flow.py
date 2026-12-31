@@ -13,8 +13,8 @@ from urllib.parse import quote
 import pytest
 
 from message_api.api.app import create_app
+from tests.integration.job_support import table  # noqa: F401
 from tests.integration.test_generation_flow import make_dispatcher
-from tests.integration.test_job_repository import table  # noqa: F401
 from tests.unit.test_api_routing import make_event
 
 OWNER = "owner-1"

@@ -11,19 +11,20 @@ import pytest
 from message_api.api.dispatcher import CallerContext
 from message_api.api.validation import GenerationRequest
 from message_api.app.job_creation import GenerationJobService, JobServiceConfig
-from message_api.domain.enums import (
-    DeliveryMode,
-    ErrorCode,
-    GenerationMode,
-    JobStatus,
-    MessageType,
-)
+from message_api.domain.enums import ErrorCode, GenerationMode, JobStatus
 from message_api.domain.errors import ApiError, build_error
 from message_api.domain.idempotency import IdemDecision, IdemOutcome
-from message_api.domain.models import EventInfo, GenerationJob, JobInput, StyleParameters
+from message_api.domain.models import (
+    GenerationJob,
+    JobInput,
+    Project,
+    Scope,
+    StyleParameters,
+)
 
 NOW = datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC)
 CALLER = CallerContext(api_client_id="client-1")
+PID = "prj_1"
 
 
 def make_job(status: JobStatus, **extra: Any) -> GenerationJob:
@@ -31,11 +32,11 @@ def make_job(status: JobStatus, **extra: Any) -> GenerationJob:
         job_id="job-1",
         api_client_id="client-1",
         owner_id="owner-1",
+        project_id=PID,
         status=status,
-        message_type=MessageType.SNS_POST,
         generation_mode=GenerationMode.GENERATE,
         platform="x",
-        input=JobInput(event_info=EventInfo(event_name="祭り")),
+        input=JobInput(instruction="祭りを告知する"),
         style_parameters=StyleParameters("friendly", "polite", "medium", "few", 3, "ja"),
         created_at=NOW,
         updated_at=NOW,
@@ -46,14 +47,14 @@ def make_job(status: JobStatus, **extra: Any) -> GenerationJob:
 def request() -> GenerationRequest:
     return GenerationRequest(
         generation_mode=GenerationMode.GENERATE,
-        message_type=MessageType.SNS_POST,
-        owner_id="owner-1",
-        idempotency_key="key-1",
         platform="x",
-        delivery_mode=DeliveryMode.SYNC,
-        event_info=EventInfo(event_name="祭り"),
+        instruction="祭りを告知する",
         candidate_count=3,
     )
+
+
+def create(service: GenerationJobService, key: str | None = "key-1") -> Any:
+    return service.create(CALLER, "owner-1", PID, key, request())
 
 
 @dataclass
@@ -77,11 +78,21 @@ class FakeIdempotency:
 class FakeRepo:
     job: GenerationJob | None
 
-    def get_job(self, job_id: str, client_id: str) -> GenerationJob | None:
+    def get_job(self, scope: Scope, project_id: str, job_id: str) -> GenerationJob | None:
         return self.job
 
-    def list_job_candidates(self, client_id: str, owner_id: str, job_id: str) -> list[Any]:
+    def list_job_candidates(self, scope: Scope, project_id: str, job_id: str) -> list[Any]:
         return []
+
+
+class FakeProjects:
+    """Project が存在することだけを返すフェイク。"""
+
+    def get_project(self, scope: Scope, project_id: str) -> Project | None:
+        return Project(project_id, "祭り", (), 1, NOW, NOW)
+
+    def get_event(self, scope: Scope, project_id: str, event_id: str) -> None:
+        return None
 
 
 def make_service(
@@ -90,6 +101,7 @@ def make_service(
     idem = FakeIdempotency(decisions)
     service = GenerationJobService(
         FakeRepo(job),  # type: ignore[arg-type]
+        FakeProjects(),  # type: ignore[arg-type]
         None,  # type: ignore[arg-type]
         None,  # type: ignore[arg-type]
         idem,  # type: ignore[arg-type]
@@ -109,7 +121,7 @@ def test_job_未紐付けの処理中は_紐付くまで待ってから同じ_jo
     linked = IdemDecision(IdemOutcome.IN_PROGRESS, job_id="job-1", status="queued")
     service, idem = make_service([PENDING, PENDING, linked], make_job(JobStatus.QUEUED), sleeps)
 
-    response = service.create(CALLER, request())
+    response = create(service)
 
     assert response.status == 202
     assert response.body["job_id"] == "job-1"
@@ -122,7 +134,7 @@ def test_紐付かないまま上限まで待つと_503_で再送を促す() -> 
     service, idem = make_service([PENDING], None, sleeps)
 
     with pytest.raises(ApiError) as raised:
-        service.create(CALLER, request())
+        create(service)
 
     assert raised.value.error.error_code is ErrorCode.SERVICE_UNAVAILABLE
     assert raised.value.error.retryable is True
@@ -135,7 +147,7 @@ def test_記録が処理中でも_job_が終わっていれば_200_で結果を�
     stale = IdemDecision(IdemOutcome.IN_PROGRESS, job_id="job-1", status="queued")
     service, _ = make_service([stale], make_job(JobStatus.SUCCEEDED), sleeps)
 
-    response = service.create(CALLER, request())
+    response = create(service)
 
     assert response.status == 200
     assert response.body["status"] == "succeeded"
@@ -148,7 +160,7 @@ def test_失敗済みの_job_への再送は同じエラーと_job_id_を返す(
     service, _ = make_service([replay], failed, [])
 
     with pytest.raises(ApiError) as raised:
-        service.create(CALLER, request())
+        create(service)
 
     assert raised.value.http_status == 422
     assert raised.value.error.job_id == "job-1"
@@ -159,6 +171,26 @@ def test_削除対象の_job_への再送は_404() -> None:
     service, _ = make_service([deleted], None, [])
 
     with pytest.raises(ApiError) as raised:
-        service.create(CALLER, request())
+        create(service)
 
     assert raised.value.error.error_code is ErrorCode.NOT_FOUND
+
+
+def test_idempotency_key_がなければ_begin_を呼ばず_再送の判定をしない() -> None:
+    # 判定を呼ぶと FakeIdempotency.begin_calls が増える。キーなしでは、判定の前に入力の解決へ進み、
+    # このフェイク（カタログなし）では AttributeError になる。判定を経由しないことを確かめる。
+    service, idem = make_service([PENDING], None, [])
+    with pytest.raises(AttributeError):
+        create(service, key=None)
+    assert idem.begin_calls == 0 and idem.released == []
+
+
+def test_event_が見つからなければ_400_reference_not_found_でキーを保持しない() -> None:
+    service, idem = make_service([PENDING], None, [])
+    bad = GenerationRequest(
+        generation_mode=GenerationMode.GENERATE, platform="x", instruction="a", event_id="evt_x"
+    )
+    with pytest.raises(ApiError) as raised:
+        service.create(CALLER, "owner-1", PID, "key-1", bad)
+    assert raised.value.error.error_code is ErrorCode.REFERENCE_NOT_FOUND
+    assert idem.begin_calls == 0

@@ -51,13 +51,13 @@ ALL_OPERATIONS: frozenset[str] = frozenset(
 ROUTES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/v1/platforms", PLATFORMS_READ),
     ("GET", "/v1/style-presets", STYLE_PRESETS_READ),
-    ("POST", "/v1/generation-jobs", JOBS_CREATE),
-    ("POST", "/v1/generation-jobs/{job_id}/regenerations", JOBS_REGENERATE),
-    ("GET", "/v1/generation-jobs/{job_id}", JOBS_READ),
-    ("GET", "/v1/candidates", CANDIDATES_READ),
-    ("GET", "/v1/candidates/{candidate_id}", CANDIDATES_READ),
+    ("POST", "/v1/projects/{project_id}/generation-jobs", JOBS_CREATE),
+    ("POST", "/v1/projects/{project_id}/generation-jobs/{job_id}/regenerations", JOBS_REGENERATE),
+    ("GET", "/v1/projects/{project_id}/generation-jobs/{job_id}", JOBS_READ),
+    ("GET", "/v1/projects/{project_id}/candidates", CANDIDATES_READ),
+    ("GET", "/v1/projects/{project_id}/candidates/{candidate_id}", CANDIDATES_READ),
     ("DELETE", "/v1/owners/{owner_id}", OWNERS_DELETE),
-    # リソース（Project・Event・Info・Document）。旧操作は、生成の作り直しまで残す。
+    # リソース（Project・Event・Info・Document）
     ("POST", "/v1/projects", PROJECTS_WRITE),
     ("GET", "/v1/projects", PROJECTS_READ),
     ("GET", "/v1/projects/{project_id}", PROJECTS_READ),

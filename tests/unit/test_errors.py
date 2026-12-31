@@ -11,7 +11,6 @@ from message_api.domain.enums import (
     ErrorCode,
     GenerationMode,
     JobStatus,
-    MessageType,
     WarningKind,
 )
 from message_api.domain.errors import (
@@ -40,7 +39,7 @@ def _job(status: JobStatus, error=None) -> GenerationJob:
         api_client_id="client",
         owner_id="owner",
         status=status,
-        message_type=MessageType.SNS_POST,
+        project_id="prj_1",
         generation_mode=GenerationMode.GENERATE,
         platform="x",
         input=JobInput(),

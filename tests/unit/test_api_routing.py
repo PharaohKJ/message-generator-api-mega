@@ -58,24 +58,45 @@ class FakeDispatcher:
         return self._record("list_style_presets", caller)
 
     def create_generation_job(
-        self, caller: CallerContext, request: GenerationRequest
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        idempotency_key: str | None,
+        request: GenerationRequest,
     ) -> ApiResponse:
-        self.calls.append(("create_generation_job", (caller, request)))
+        self.calls.append(
+            ("create_generation_job", (caller, owner_id, project_id, idempotency_key, request))
+        )
         return ApiResponse(status=202, body={"job_id": "j1"}, headers={"X-Test": "1"})
 
-    def get_generation_job(self, caller: CallerContext, job_id: str) -> ApiResponse:
-        return self._record("get_generation_job", caller, job_id)
+    def get_generation_job(
+        self, caller: CallerContext, owner_id: str, project_id: str, job_id: str
+    ) -> ApiResponse:
+        return self._record("get_generation_job", caller, owner_id, project_id, job_id)
 
     def create_regeneration(
-        self, caller: CallerContext, job_id: str, request: RegenerationRequest
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        job_id: str,
+        idempotency_key: str | None,
+        request: RegenerationRequest,
     ) -> ApiResponse:
-        return self._record("create_regeneration", caller, job_id, request)
+        return self._record(
+            "create_regeneration", caller, owner_id, project_id, job_id, idempotency_key, request
+        )
 
-    def search_candidates(self, caller: CallerContext, query: Mapping[str, str]) -> ApiResponse:
-        return self._record("search_candidates", caller, dict(query))
+    def search_candidates(
+        self, caller: CallerContext, owner_id: str, project_id: str, query: Mapping[str, Any]
+    ) -> ApiResponse:
+        return self._record("search_candidates", caller, owner_id, project_id, dict(query))
 
-    def get_candidate(self, caller: CallerContext, candidate_id: str) -> ApiResponse:
-        return self._record("get_candidate", caller, candidate_id)
+    def get_candidate(
+        self, caller: CallerContext, owner_id: str, project_id: str, candidate_id: str
+    ) -> ApiResponse:
+        return self._record("get_candidate", caller, owner_id, project_id, candidate_id)
 
     def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
         return self._record("delete_owner", caller, owner_id)
@@ -100,6 +121,7 @@ def make_event(
     query: dict[str, str] | None = None,
     authorizer: dict[str, Any] | None = AUTHORIZER,
     base64_body: bool = False,
+    headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """API Gateway（REST）のプロキシ統合のイベントを作る。"""
     text = raw_body if raw_body is not None else (None if body is None else json.dumps(body))
@@ -110,7 +132,7 @@ def make_event(
         "resource": path,
         "path": path,
         "httpMethod": method,
-        "headers": {"Content-Type": "application/json"},
+        "headers": {"Content-Type": "application/json", **(headers or {})},
         "multiValueHeaders": {},
         "queryStringParameters": query,
         "multiValueQueryStringParameters": None,
@@ -127,14 +149,18 @@ def call(app: Any, event: dict[str, Any]) -> tuple[int, dict[str, Any], dict[str
     return result["statusCode"], json.loads(result["body"]), result["multiValueHeaders"]
 
 
+GEN_PATH = "/v1/projects/prj_1/generation-jobs"
+OWNER_QUERY = {"owner_id": "o1"}
+
+
 def valid_generation_body() -> dict[str, Any]:
-    return {
-        "generation_mode": "generate",
-        "owner_id": "o1",
-        "idempotency_key": "k1",
-        "platform": "X",
-        "event_info": {"event_name": "勉強会"},
-    }
+    return {"instruction": "勉強会を告知する", "platform": "X"}
+
+
+def gen_event(path: str = GEN_PATH, **kwargs: Any) -> dict[str, Any]:
+    """生成系の POST のイベント（owner_id のクエリつき）。"""
+    kwargs.setdefault("query", OWNER_QUERY)
+    return make_event("POST", path, **kwargs)
 
 
 @pytest.fixture
@@ -155,8 +181,6 @@ def app(dispatcher: FakeDispatcher) -> Any:
     [
         ("GET", "/v1/platforms", "list_platforms", 1),
         ("GET", "/v1/style-presets", "list_style_presets", 1),
-        ("GET", "/v1/generation-jobs/job-1", "get_generation_job", 2),
-        ("GET", "/v1/candidates/cand-1", "get_candidate", 2),
         ("DELETE", "/v1/owners/owner-1", "delete_owner", 2),
     ],
 )
@@ -178,37 +202,85 @@ def test_health_needs_no_authorizer(app: Any, dispatcher: FakeDispatcher) -> Non
     assert (status, body) == (200, {"op": "health"})
 
 
+def test_generation_scoped_get_routes_reach_dispatcher(
+    app: Any, dispatcher: FakeDispatcher
+) -> None:
+    call(app, make_event("GET", GEN_PATH + "/job-1", query=OWNER_QUERY))
+    name, (_, owner, project, job) = dispatcher.calls[-1]
+    assert (name, owner, project, job) == ("get_generation_job", "o1", "prj_1", "job-1")
+    call(app, make_event("GET", "/v1/projects/prj_1/candidates/cand-1", query=OWNER_QUERY))
+    name, (_, owner, project, cand) = dispatcher.calls[-1]
+    assert (name, owner, project, cand) == ("get_candidate", "o1", "prj_1", "cand-1")
+
+
 def test_search_candidates_passes_query(app: Any, dispatcher: FakeDispatcher) -> None:
     query = {"owner_id": "o1", "limit": "5"}
-    status, _, _ = call(app, make_event("GET", "/v1/candidates", query=query))
+    status, _, _ = call(app, make_event("GET", "/v1/projects/prj_1/candidates", query=query))
     assert status == 200
-    assert dispatcher.calls[-1][1][1] == query
+    name, (_, owner, project, passed) = dispatcher.calls[-1]
+    assert (name, owner, project) == ("search_candidates", "o1", "prj_1")
+    assert passed["limit"] == ["5"]
 
 
 def test_create_generation_job_validates_and_passes_typed_request(
     app: Any, dispatcher: FakeDispatcher
 ) -> None:
     status, body, headers = call(
-        app, make_event("POST", "/v1/generation-jobs", body=valid_generation_body())
+        app,
+        gen_event(GEN_PATH, body=valid_generation_body(), headers={"Idempotency-Key": "k-1"}),
     )
     assert status == 202
     assert body == {"job_id": "j1"}
     assert headers["X-Test"] == ["1"]
-    caller, request = dispatcher.calls[-1][1]
+    caller, owner, project, key, request = dispatcher.calls[-1][1]
     assert caller.api_client_id == "client-1"
+    assert (owner, project, key) == ("o1", "prj_1", "k-1")
     assert request.generation_mode is GenerationMode.GENERATE
     assert request.candidate_count == 3
 
 
+def test_idempotency_key_header_is_optional_and_checked(
+    app: Any, dispatcher: FakeDispatcher
+) -> None:
+    call(app, gen_event(GEN_PATH, body=valid_generation_body()))
+    assert dispatcher.calls[-1][1][3] is None
+    lower = gen_event(GEN_PATH, body=valid_generation_body(), headers={"idempotency-key": "k"})
+    call(app, lower)
+    assert dispatcher.calls[-1][1][3] == "k"
+    count = len(dispatcher.calls)
+    for bad in ("", "k" * 256):
+        status, body, _ = call(
+            app,
+            gen_event(GEN_PATH, body=valid_generation_body(), headers={"Idempotency-Key": bad}),
+        )
+        assert (status, body["errors"][0]["field"]) == (400, "Idempotency-Key")
+    assert len(dispatcher.calls) == count
+
+
+def test_owner_id_query_is_required_for_generation_routes(
+    app: Any, dispatcher: FakeDispatcher
+) -> None:
+    status, body, _ = call(app, make_event("POST", GEN_PATH, body=valid_generation_body()))
+    assert (status, body["errors"][0]["field"]) == (400, "owner_id")
+    assert dispatcher.calls == []
+
+
 def test_create_regeneration_routes_with_job_id(app: Any, dispatcher: FakeDispatcher) -> None:
-    body = {"owner_id": "o1", "idempotency_key": "k2", "additional_instruction": "短く"}
     status, _, _ = call(
-        app, make_event("POST", "/v1/generation-jobs/job-9/regenerations", body=body)
+        app, gen_event(GEN_PATH + "/job-9/regenerations", body={"instruction": "短く"})
     )
     assert status == 200
-    name, (_, job_id, request) = dispatcher.calls[-1]
-    assert (name, job_id) == ("create_regeneration", "job-9")
-    assert request.additional_instruction == "短く"
+    name, (_, owner, project, job_id, key, request) = dispatcher.calls[-1]
+    assert (name, owner, project, job_id, key) == (
+        "create_regeneration",
+        "o1",
+        "prj_1",
+        "job-9",
+        None,
+    )
+    assert request.instruction == "短く"
+    call(app, gen_event(GEN_PATH + "/job-9/regenerations", body={}))
+    assert dispatcher.calls[-1][1][-1].instruction is None
 
 
 def test_unknown_path_returns_common_error_format(app: Any) -> None:
@@ -219,10 +291,8 @@ def test_unknown_path_returns_common_error_format(app: Any) -> None:
 
 
 def test_path_id_length_is_checked(app: Any, dispatcher: FakeDispatcher) -> None:
-    status, body, _ = call(app, make_event("GET", "/v1/generation-jobs/" + "a" * 129))
-    assert status == 400
-    assert body["error_code"] == "invalid_request"
-    assert body["errors"][0]["field"] == "job_id"
+    status, body, _ = call(app, make_event("GET", GEN_PATH + "/" + "a" * 129, query=OWNER_QUERY))
+    assert (status, body["error_code"]) == (404, "not_found")
     assert dispatcher.calls == []
 
 
@@ -236,33 +306,23 @@ def test_missing_authorizer_context_is_401(app: Any, dispatcher: FakeDispatcher)
 
 
 def test_validation_error_response_shape(app: Any, dispatcher: FakeDispatcher) -> None:
-    payload = valid_generation_body()
-    payload.update(owner_id="", platform="Mastodon", delivery_mode="callback")
-    status, body, _ = call(app, make_event("POST", "/v1/generation-jobs", body=payload))
+    payload = {"platform": "Mastodon", "candidate_count": 0, "delivery_mode": "callback"}
+    status, body, _ = call(app, gen_event(GEN_PATH, body=payload))
     assert status == 400
     assert body["error_code"] == "invalid_request"
     assert body["retryable"] is False
     assert body["job_id"] is None  # Generation_Job を作らない（要件 14.3）
     by_field = {e["field"]: e for e in body["errors"]}
-    assert set(by_field) == {"owner_id", "platform", "delivery_mode"}
-    assert "error_code" not in by_field["owner_id"]
+    assert set(by_field) == {"instruction", "platform", "candidate_count", "delivery_mode"}
+    assert "error_code" not in by_field["instruction"]
     assert by_field["platform"]["error_code"] == "unsupported_value"
     assert by_field["platform"]["supported_values"] == ["X", "Instagram", "Facebook"]
-    assert by_field["delivery_mode"]["error_code"] == "unsupported_delivery_mode"
     assert not [c for c in dispatcher.calls if c[0] == "create_generation_job"]
 
 
-def test_unsupported_delivery_mode_alone_is_400_with_its_code(app: Any) -> None:
-    payload = {**valid_generation_body(), "delivery_mode": "pubsub"}
-    status, body, _ = call(app, make_event("POST", "/v1/generation-jobs", body=payload))
-    assert status == 400
-    assert body["error_code"] == "unsupported_delivery_mode"
-    assert body["errors"][0]["supported_values"] == ["sync"]
-
-
-def test_unsupported_message_type_alone(app: Any) -> None:
-    payload = {**valid_generation_body(), "message_type": "email"}
-    status, body, _ = call(app, make_event("POST", "/v1/generation-jobs", body=payload))
+def test_unsupported_platform_alone_is_400_with_its_code(app: Any) -> None:
+    payload = {**valid_generation_body(), "platform": "Mastodon"}
+    status, body, _ = call(app, gen_event(GEN_PATH, body=payload))
     assert (status, body["error_code"]) == (400, "unsupported_value")
 
 
@@ -270,7 +330,7 @@ def test_api_error_from_dispatcher_is_converted(app: Any, dispatcher: FakeDispat
     dispatcher.raise_error = ApiError(
         build_error(ErrorCode.NOT_FOUND, "見つかりません"),
     )
-    status, body, _ = call(app, make_event("GET", "/v1/generation-jobs/j1"))
+    status, body, _ = call(app, make_event("GET", GEN_PATH + "/j1", query=OWNER_QUERY))
     assert status == 404
     assert body == {
         "error_code": "not_found",
@@ -342,9 +402,7 @@ def test_unconnected_response_uses_common_format() -> None:
 
 def test_body_over_256kb_is_413(app: Any, dispatcher: FakeDispatcher) -> None:
     filler = "a" * (MAX_BODY_BYTES)  # JSON の枠を足すと上限を超える
-    status, body, _ = call(
-        app, make_event("POST", "/v1/generation-jobs", raw_body=json.dumps({"x": filler}))
-    )
+    status, body, _ = call(app, gen_event(GEN_PATH, raw_body=json.dumps({"x": filler})))
     assert status == 413
     assert body["error_code"] == "request_too_large"
     assert body["retryable"] is False
@@ -356,36 +414,30 @@ def test_body_size_boundary_is_in_bytes(app: Any) -> None:
     pad = MAX_BODY_BYTES - len(json.dumps({"x": ""}))
     at_limit = json.dumps({"x": "a" * pad})
     assert len(at_limit.encode()) == MAX_BODY_BYTES
-    status, body, _ = call(app, make_event("POST", "/v1/generation-jobs", raw_body=at_limit))
+    status, body, _ = call(app, gen_event(GEN_PATH, raw_body=at_limit))
     assert (status, body["error_code"]) == (400, "invalid_request")
     # 1 バイト超える
-    status, body, _ = call(
-        app, make_event("POST", "/v1/generation-jobs", raw_body=at_limit[:-2] + 'a"}')
-    )
+    status, body, _ = call(app, gen_event(GEN_PATH, raw_body=at_limit[:-2] + 'a"}'))
     assert status == 413
     # 文字数は上限以下でも、UTF-8 のバイト数が上限を超えれば 413
     multibyte = json.dumps({"x": "あ" * (MAX_BODY_BYTES // 3)}, ensure_ascii=False)
     assert len(multibyte) < MAX_BODY_BYTES < len(multibyte.encode())
-    status, body, _ = call(app, make_event("POST", "/v1/generation-jobs", raw_body=multibyte))
+    status, body, _ = call(app, gen_event(GEN_PATH, raw_body=multibyte))
     assert (status, body["error_code"]) == (413, "request_too_large")
 
 
 def test_base64_body_is_decoded_and_measured(app: Any, dispatcher: FakeDispatcher) -> None:
     raw = base64.b64encode(json.dumps(valid_generation_body()).encode()).decode()
-    status, _, _ = call(
-        app, make_event("POST", "/v1/generation-jobs", raw_body=raw, base64_body=True)
-    )
+    status, _, _ = call(app, gen_event(GEN_PATH, raw_body=raw, base64_body=True))
     assert status == 202
     big = base64.b64encode(b'{"x":"' + b"a" * MAX_BODY_BYTES + b'"}').decode()
-    status, body, _ = call(
-        app, make_event("POST", "/v1/generation-jobs", raw_body=big, base64_body=True)
-    )
+    status, body, _ = call(app, gen_event(GEN_PATH, raw_body=big, base64_body=True))
     assert (status, body["error_code"]) == (413, "request_too_large")
 
 
 @pytest.mark.parametrize("raw", ["{not json", "", "NaN", '{"a": Infinity}'])
 def test_unparsable_body_is_invalid_request(app: Any, dispatcher: FakeDispatcher, raw: str) -> None:
-    status, body, _ = call(app, make_event("POST", "/v1/generation-jobs", raw_body=raw))
+    status, body, _ = call(app, gen_event(GEN_PATH, raw_body=raw))
     assert status == 400
     assert body["error_code"] == "invalid_request"
     assert body["errors"][0]["field"] == "body"
@@ -393,19 +445,19 @@ def test_unparsable_body_is_invalid_request(app: Any, dispatcher: FakeDispatcher
 
 
 def test_missing_body_and_non_object_body(app: Any) -> None:
-    status, body, _ = call(app, make_event("POST", "/v1/generation-jobs"))
+    status, body, _ = call(app, gen_event(GEN_PATH))
     assert (status, body["error_code"]) == (400, "invalid_request")
-    status, body, _ = call(app, make_event("POST", "/v1/generation-jobs", raw_body="[1]"))
+    status, body, _ = call(app, gen_event(GEN_PATH, raw_body="[1]"))
     assert (status, body["error_code"]) == (400, "invalid_request")
 
 
 def test_regeneration_body_checks(app: Any) -> None:
-    path = "/v1/generation-jobs/j1/regenerations"
-    status, body, _ = call(app, make_event("POST", path, raw_body="{"))
+    path = GEN_PATH + "/j1/regenerations"
+    status, body, _ = call(app, gen_event(path, raw_body="{"))
     assert (status, body["error_code"]) == (400, "invalid_request")
-    status, body, _ = call(app, make_event("POST", path, body={"owner_id": "o"}))
+    status, body, _ = call(app, gen_event(path, body={"additional_instruction": "短く"}))
     assert status == 400
-    assert {e["field"] for e in body["errors"]} == {"idempotency_key", "additional_instruction"}
+    assert {e["field"] for e in body["errors"]} == {"additional_instruction"}
 
 
 # ---- 未接続 ----
@@ -419,12 +471,10 @@ def test_unconnected_dispatcher_returns_501() -> None:
     status, _, _ = call(app, make_event("GET", "/health", authorizer=None))
     assert status == 501
     # 本文の大きさと JSON の検査は、未接続でも先に働く
-    status, body, _ = call(app, make_event("POST", "/v1/generation-jobs", raw_body="{"))
+    status, body, _ = call(app, gen_event(GEN_PATH, raw_body="{"))
     assert (status, body["error_code"]) == (400, "invalid_request")
     # 検証に進むと設定データが要るので 501
-    status, _, _ = call(
-        app, make_event("POST", "/v1/generation-jobs", body=valid_generation_body())
-    )
+    status, _, _ = call(app, gen_event(GEN_PATH, body=valid_generation_body()))
     assert status == 501
 
 
