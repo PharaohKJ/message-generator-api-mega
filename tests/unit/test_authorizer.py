@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from message_api.api.authorizer import authorize, extract_token
-from message_api.domain.api_client import ApiClientConfig, hash_token
+from message_api.domain.api_client import ROUTES, ApiClientConfig, hash_token
 
 ARN = "arn:aws:execute-api:ap-northeast-1:123456789012:api123/prod/POST/v1/generation-jobs"
 BASE = "arn:aws:execute-api:ap-northeast-1:123456789012:api123/prod"
@@ -90,7 +90,7 @@ def test_client_with_no_permission_gets_only_deny() -> None:
     client = ApiClientConfig("c", token_hashes=(hash_token("t"),))
     response = authorize(make_event("Bearer t"), FakeStore(client))
     assert statements(response, "Allow") == []
-    assert len(statements(response, "Deny")) == 8
+    assert len(statements(response, "Deny")) == len(ROUTES)
 
 
 def test_context_and_usage_identifier_key() -> None:

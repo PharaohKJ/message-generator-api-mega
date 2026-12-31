@@ -1,6 +1,6 @@
 """ユースケース層に接続した Dispatcher（``Dispatcher`` Protocol の実装）。
 
-API 層（``app.py``）が呼ぶ 9 操作を、ユースケース層の関数に対応付ける。
+API 層（``routes/*.py``）が呼ぶ操作を、ユースケース層の関数に対応付ける。
 
 - 起動時の読み込みに失敗しているときは、ヘルスチェックを除くすべての操作を 503 で止める
   （``bootstrap.guard_request``。要件 24.6）。
@@ -17,13 +17,33 @@ from typing import TypeVar
 from message_api.api.bootstrap import Bootstrap, guard_request
 from message_api.api.dispatcher import ApiResponse, CallerContext
 from message_api.api.validation import GenerationRequest, RegenerationRequest, ValidationContext
-from message_api.app import candidate_query, catalog, job_query, owner_deletion
+from message_api.api.validation_resources import (
+    DocumentCreate,
+    DocumentUpdate,
+    EventCreate,
+    EventUpdate,
+    ListQuery,
+    ProjectCreate,
+    ProjectUpdate,
+)
+from message_api.app import (
+    candidate_query,
+    catalog,
+    documents,
+    events,
+    info,
+    job_query,
+    owner_deletion,
+    projects,
+    tag_search,
+)
 from message_api.app.catalog import CatalogConfigError, CatalogSource
 from message_api.app.health import HealthProbe, check_health
 from message_api.app.job_creation import GenerationJobService
-from message_api.app.ports import JobRepository
+from message_api.app.ports import JobRepository, ProjectRepository
 from message_api.domain.enums import ErrorCode
 from message_api.domain.errors import ApiError, build_error
+from message_api.domain.models import Scope, Target
 
 logger = logging.getLogger(__name__)
 
@@ -37,12 +57,14 @@ class UseCaseDispatcher:
         self,
         *,
         repo: JobRepository,
+        project_repo: ProjectRepository,
         catalog_source: CatalogSource,
         job_service: GenerationJobService,
         health_probe: HealthProbe,
         boot: Bootstrap,
     ) -> None:
         self._repo = repo
+        self._projects = project_repo
         self._catalog = catalog_source
         self._jobs = job_service
         self._probe = health_probe
@@ -65,6 +87,9 @@ class UseCaseDispatcher:
             raise ApiError(
                 build_error(ErrorCode.SERVICE_UNAVAILABLE, "サービスを利用できません")
             ) from None
+
+    def _scope(self, caller: CallerContext, owner_id: str) -> Scope:
+        return Scope(caller.api_client_id, owner_id)
 
     # ---- Dispatcher ----
 
@@ -110,3 +135,139 @@ class UseCaseDispatcher:
     def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
         self._guard("delete_owner")
         return owner_deletion.delete_owner_data(self._repo, caller, owner_id)
+
+    # ---- リソース（Project・Event・Info・Document・Tag 検索）----
+
+    def create_project(
+        self, caller: CallerContext, owner_id: str, request: ProjectCreate
+    ) -> ApiResponse:
+        self._guard("create_project")
+        return projects.create_project(self._projects, self._scope(caller, owner_id), request)
+
+    def list_projects(self, caller: CallerContext, owner_id: str, query: ListQuery) -> ApiResponse:
+        self._guard("list_projects")
+        return projects.list_projects(self._projects, self._scope(caller, owner_id), query)
+
+    def get_project(self, caller: CallerContext, owner_id: str, project_id: str) -> ApiResponse:
+        self._guard("get_project")
+        return projects.get_project(self._projects, self._scope(caller, owner_id), project_id)
+
+    def update_project(
+        self, caller: CallerContext, owner_id: str, project_id: str, request: ProjectUpdate
+    ) -> ApiResponse:
+        self._guard("update_project")
+        return projects.update_project(
+            self._projects, self._scope(caller, owner_id), project_id, request
+        )
+
+    def delete_project(self, caller: CallerContext, owner_id: str, project_id: str) -> ApiResponse:
+        self._guard("delete_project")
+        return projects.delete_project(self._projects, self._scope(caller, owner_id), project_id)
+
+    def create_event(
+        self, caller: CallerContext, owner_id: str, project_id: str, request: EventCreate
+    ) -> ApiResponse:
+        self._guard("create_event")
+        return events.create_event(
+            self._projects, self._scope(caller, owner_id), project_id, request
+        )
+
+    def list_events(
+        self, caller: CallerContext, owner_id: str, project_id: str, query: ListQuery
+    ) -> ApiResponse:
+        self._guard("list_events")
+        return events.list_events(self._projects, self._scope(caller, owner_id), project_id, query)
+
+    def search_events(self, caller: CallerContext, owner_id: str, query: ListQuery) -> ApiResponse:
+        self._guard("search_events")
+        return tag_search.search_events(self._projects, self._scope(caller, owner_id), query)
+
+    def get_event(
+        self, caller: CallerContext, owner_id: str, project_id: str, event_id: str
+    ) -> ApiResponse:
+        self._guard("get_event")
+        return events.get_event(self._projects, self._scope(caller, owner_id), project_id, event_id)
+
+    def update_event(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        event_id: str,
+        request: EventUpdate,
+    ) -> ApiResponse:
+        self._guard("update_event")
+        return events.update_event(
+            self._projects, self._scope(caller, owner_id), project_id, event_id, request
+        )
+
+    def delete_event(
+        self, caller: CallerContext, owner_id: str, project_id: str, event_id: str
+    ) -> ApiResponse:
+        self._guard("delete_event")
+        return events.delete_event(
+            self._projects, self._scope(caller, owner_id), project_id, event_id
+        )
+
+    def list_info(self, caller: CallerContext, owner_id: str, target: Target) -> ApiResponse:
+        self._guard("list_info")
+        return info.list_info(self._projects, self._scope(caller, owner_id), target)
+
+    def get_info(
+        self, caller: CallerContext, owner_id: str, target: Target, key: str
+    ) -> ApiResponse:
+        self._guard("get_info")
+        return info.get_info(self._projects, self._scope(caller, owner_id), target, key)
+
+    def put_info(
+        self, caller: CallerContext, owner_id: str, target: Target, key: str, value: str
+    ) -> ApiResponse:
+        self._guard("put_info")
+        return info.put_info(self._projects, self._scope(caller, owner_id), target, key, value)
+
+    def delete_info(
+        self, caller: CallerContext, owner_id: str, target: Target, key: str
+    ) -> ApiResponse:
+        self._guard("delete_info")
+        return info.delete_info(self._projects, self._scope(caller, owner_id), target, key)
+
+    def create_document(
+        self, caller: CallerContext, owner_id: str, target: Target, request: DocumentCreate
+    ) -> ApiResponse:
+        self._guard("create_document")
+        return documents.create_document(
+            self._projects, self._scope(caller, owner_id), target, request
+        )
+
+    def list_documents(self, caller: CallerContext, owner_id: str, target: Target) -> ApiResponse:
+        self._guard("list_documents")
+        return documents.list_documents(self._projects, self._scope(caller, owner_id), target)
+
+    def get_document(
+        self, caller: CallerContext, owner_id: str, target: Target, document_id: str
+    ) -> ApiResponse:
+        self._guard("get_document")
+        return documents.get_document(
+            self._projects, self._scope(caller, owner_id), target, document_id
+        )
+
+    def update_document(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        target: Target,
+        document_id: str,
+        request: DocumentUpdate,
+    ) -> ApiResponse:
+        self._guard("update_document")
+        return documents.update_document(
+            self._projects, self._scope(caller, owner_id), target, document_id, request
+        )
+
+    def delete_document(
+        self, caller: CallerContext, owner_id: str, target: Target, document_id: str
+    ) -> ApiResponse:
+        self._guard("delete_document")
+        return documents.delete_document(
+            self._projects, self._scope(caller, owner_id), target, document_id
+        )

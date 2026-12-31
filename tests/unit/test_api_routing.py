@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
@@ -24,6 +25,7 @@ from message_api.api.validation import (
     RegenerationRequest,
     ValidationContext,
 )
+from message_api.domain.api_client import ROUTES
 from message_api.domain.enums import ErrorCode, GenerationMode
 from message_api.domain.errors import ApiError, build_error
 
@@ -77,6 +79,16 @@ class FakeDispatcher:
 
     def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
         return self._record("delete_owner", caller, owner_id)
+
+    def __getattr__(self, name: str) -> Any:
+        """リソースの操作（引数の形は問わない）を、呼び出しの記録だけで受ける。"""
+        if name.startswith("_"):
+            raise AttributeError(name)
+
+        def record(*args: Any) -> ApiResponse:
+            return self._record(name, *args)
+
+        return record
 
 
 def make_event(
@@ -414,3 +426,161 @@ def test_unconnected_dispatcher_returns_501() -> None:
         app, make_event("POST", "/v1/generation-jobs", body=valid_generation_body())
     )
     assert status == 501
+
+
+# ---- リソース（Project・Event・Info・Document・Tag 検索）----
+
+OWNER = {"owner_id": "o1"}
+PROJECT = "/v1/projects/prj_1"
+EVENT = PROJECT + "/events/evt_1"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "operation", "body"),
+    [
+        ("POST", "/v1/projects", "create_project", {"name": "p"}),
+        ("GET", "/v1/projects", "list_projects", None),
+        ("GET", PROJECT, "get_project", None),
+        ("PATCH", PROJECT, "update_project", {"name": "q"}),
+        ("DELETE", PROJECT, "delete_project", None),
+        ("POST", PROJECT + "/events", "create_event", {"name": "e"}),
+        ("GET", PROJECT + "/events", "list_events", None),
+        ("GET", EVENT, "get_event", None),
+        ("PATCH", EVENT, "update_event", {"name": "f"}),
+        ("DELETE", EVENT, "delete_event", None),
+        ("GET", PROJECT + "/info", "list_info", None),
+        ("GET", PROJECT + "/info/k", "get_info", None),
+        ("PUT", PROJECT + "/info/k", "put_info", {"value": "v"}),
+        ("DELETE", PROJECT + "/info/k", "delete_info", None),
+        ("GET", EVENT + "/info", "list_info", None),
+        ("GET", EVENT + "/info/k", "get_info", None),
+        ("PUT", EVENT + "/info/k", "put_info", {"value": "v"}),
+        ("DELETE", EVENT + "/info/k", "delete_info", None),
+        ("POST", PROJECT + "/documents", "create_document", {"title": "t", "body": "b"}),
+        ("GET", PROJECT + "/documents", "list_documents", None),
+        ("GET", PROJECT + "/documents/doc_1", "get_document", None),
+        ("PATCH", PROJECT + "/documents/doc_1", "update_document", {"title": "t"}),
+        ("DELETE", PROJECT + "/documents/doc_1", "delete_document", None),
+        ("POST", EVENT + "/documents", "create_document", {"title": "t", "body": "b"}),
+        ("GET", EVENT + "/documents", "list_documents", None),
+        ("GET", EVENT + "/documents/doc_1", "get_document", None),
+        ("PATCH", EVENT + "/documents/doc_1", "update_document", {"body": "b"}),
+        ("DELETE", EVENT + "/documents/doc_1", "delete_document", None),
+    ],
+)
+def test_リソースのルートは_dispatcher_に届く(
+    app: Any,
+    dispatcher: FakeDispatcher,
+    method: str,
+    path: str,
+    operation: str,
+    body: dict[str, Any] | None,
+) -> None:
+    status, response, _ = call(app, make_event(method, path, body=body, query=OWNER))
+    assert (status, response) == (200, {"op": operation})
+    name, params = dispatcher.calls[-1]
+    assert name == operation
+    assert params[0].api_client_id == "client-1"
+    assert params[1] == "o1"
+
+
+def test_tag_検索のルート(app: Any, dispatcher: FakeDispatcher) -> None:
+    event = make_event("GET", "/v1/events", query=OWNER)
+    event["multiValueQueryStringParameters"] = {"owner_id": ["o1"], "tag": ["b", "#A"]}
+    status, _, _ = call(app, event)
+    assert status == 200
+    name, (_, owner_id, query) = dispatcher.calls[-1]
+    assert (name, owner_id, query.tags) == ("search_events", "o1", ("a", "b"))
+
+
+def test_tag_検索は_tag_がなければ_400(app: Any, dispatcher: FakeDispatcher) -> None:
+    status, body, _ = call(app, make_event("GET", "/v1/events", query=OWNER))
+    assert (status, body["error_code"], body["errors"][0]["field"]) == (
+        400,
+        "invalid_request",
+        "tag",
+    )
+    assert dispatcher.calls == []
+
+
+def test_一覧のクエリは_dispatcher_に検証済みで渡る(app: Any, dispatcher: FakeDispatcher) -> None:
+    query = {**OWNER, "limit": "7", "cursor": "c1"}
+    status, _, _ = call(app, make_event("GET", "/v1/projects", query=query))
+    assert status == 200
+    _, (_, _, request) = dispatcher.calls[-1]
+    assert (request.limit, request.cursor, request.tags) == (7, "c1", ())
+
+
+@pytest.mark.parametrize("query", [None, {}, {"owner_id": ""}, {"owner_id": "a#b"}])
+def test_owner_id_がなければ_400(app: Any, dispatcher: FakeDispatcher, query: Any) -> None:
+    status, body, _ = call(app, make_event("GET", "/v1/projects", query=query))
+    assert (status, body["error_code"]) == (400, "invalid_request")
+    assert body["errors"][0]["field"] == "owner_id"
+    assert dispatcher.calls == []
+
+
+def test_リソースのパスの_id_が長すぎれば_404(app: Any, dispatcher: FakeDispatcher) -> None:
+    status, body, _ = call(app, make_event("GET", "/v1/projects/" + "a" * 129, query=OWNER))
+    assert (status, body["error_code"]) == (404, "not_found")
+    assert dispatcher.calls == []
+
+
+def test_リソースの本文の検証(app: Any, dispatcher: FakeDispatcher) -> None:
+    status, body, _ = call(app, make_event("POST", "/v1/projects", body={}, query=OWNER))
+    assert (status, body["error_code"], body["errors"][0]["field"]) == (
+        400,
+        "invalid_request",
+        "name",
+    )
+    status, body, _ = call(app, make_event("POST", "/v1/projects", query=OWNER))
+    assert (status, body["errors"][0]["field"]) == (400, "body")
+    assert dispatcher.calls == []
+
+
+def test_204_は本文なしで返す(app: Any, dispatcher: FakeDispatcher) -> None:
+    dispatcher.delete_project = lambda *args: ApiResponse(status=204, body={})  # type: ignore[method-assign]
+    result = app.resolve(make_event("DELETE", PROJECT, query=OWNER), None)
+    assert result["statusCode"] == 204
+    assert result["body"] == ""
+
+
+@pytest.mark.parametrize(
+    "path_key",
+    ["会場", "%E4%BC%9A%E5%A0%B4", "参加 費", "%E5%8F%82%E5%8A%A0%20%E8%B2%BB"],
+)
+def test_info_の_key_はエンコードの有無によらず同じ_key_になる(
+    app: Any, dispatcher: FakeDispatcher, path_key: str
+) -> None:
+    status, _, _ = call(app, make_event("GET", PROJECT + "/info/" + path_key, query=OWNER))
+    assert status == 200
+    name, (_, _, target, key) = dispatcher.calls[-1]
+    assert name == "get_info"
+    assert (target.project_id, target.event_id) == ("prj_1", None)
+    assert key == path_key.replace("%E4%BC%9A%E5%A0%B4", "会場").replace(
+        "%E5%8F%82%E5%8A%A0%20%E8%B2%BB", "参加 費"
+    )
+
+
+def test_info_の_key_の不正は_400(app: Any, dispatcher: FakeDispatcher) -> None:
+    for path_key in ("a%2Fb", "x" * 101):
+        status, body, _ = call(app, make_event("GET", PROJECT + "/info/" + path_key, query=OWNER))
+        assert (status, body["error_code"], body["errors"][0]["field"]) == (
+            400,
+            "invalid_request",
+            "key",
+        )
+    assert dispatcher.calls == []
+
+
+def test_event_の_info_の_target(app: Any, dispatcher: FakeDispatcher) -> None:
+    call(app, make_event("PUT", EVENT + "/info/k", body={"value": "v"}, query=OWNER))
+    _, (_, _, target, key, value) = dispatcher.calls[-1]
+    assert (target.project_id, target.event_id, key, value) == ("prj_1", "evt_1", "k", "v")
+
+
+def test_routes_のすべての経路にルートがある(app: Any) -> None:
+    """ROUTES の各経路が、リゾルバーに登録されている（未知のパスの 404 にならない）。"""
+    for method, pattern, operation in ROUTES:
+        path = re.sub(r"\{[^/}]+\}", "x1", pattern)
+        _, body, _ = call(app, make_event(method, path, query=OWNER))
+        assert body.get("message") != "指定されたパスは存在しません", (method, pattern, operation)

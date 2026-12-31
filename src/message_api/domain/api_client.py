@@ -18,6 +18,14 @@ JOBS_REGENERATE = "jobs:regenerate"
 JOBS_READ = "jobs:read"
 CANDIDATES_READ = "candidates:read"
 OWNERS_DELETE = "owners:delete"
+PROJECTS_READ = "projects:read"
+PROJECTS_WRITE = "projects:write"
+EVENTS_READ = "events:read"
+EVENTS_WRITE = "events:write"
+INFO_READ = "info:read"
+INFO_WRITE = "info:write"
+DOCUMENTS_READ = "documents:read"
+DOCUMENTS_WRITE = "documents:write"
 
 ALL_OPERATIONS: frozenset[str] = frozenset(
     {
@@ -28,6 +36,14 @@ ALL_OPERATIONS: frozenset[str] = frozenset(
         JOBS_READ,
         CANDIDATES_READ,
         OWNERS_DELETE,
+        PROJECTS_READ,
+        PROJECTS_WRITE,
+        EVENTS_READ,
+        EVENTS_WRITE,
+        INFO_READ,
+        INFO_WRITE,
+        DOCUMENTS_READ,
+        DOCUMENTS_WRITE,
     }
 )
 
@@ -41,6 +57,44 @@ ROUTES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/v1/candidates", CANDIDATES_READ),
     ("GET", "/v1/candidates/{candidate_id}", CANDIDATES_READ),
     ("DELETE", "/v1/owners/{owner_id}", OWNERS_DELETE),
+    # リソース（Project・Event・Info・Document）。旧操作は、生成の作り直しまで残す。
+    ("POST", "/v1/projects", PROJECTS_WRITE),
+    ("GET", "/v1/projects", PROJECTS_READ),
+    ("GET", "/v1/projects/{project_id}", PROJECTS_READ),
+    ("PATCH", "/v1/projects/{project_id}", PROJECTS_WRITE),
+    ("DELETE", "/v1/projects/{project_id}", PROJECTS_WRITE),
+    ("POST", "/v1/projects/{project_id}/events", EVENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/events", EVENTS_READ),
+    ("GET", "/v1/events", EVENTS_READ),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}", EVENTS_READ),
+    ("PATCH", "/v1/projects/{project_id}/events/{event_id}", EVENTS_WRITE),
+    ("DELETE", "/v1/projects/{project_id}/events/{event_id}", EVENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/info", INFO_READ),
+    ("GET", "/v1/projects/{project_id}/info/{key}", INFO_READ),
+    ("PUT", "/v1/projects/{project_id}/info/{key}", INFO_WRITE),
+    ("DELETE", "/v1/projects/{project_id}/info/{key}", INFO_WRITE),
+    ("POST", "/v1/projects/{project_id}/documents", DOCUMENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/documents", DOCUMENTS_READ),
+    ("GET", "/v1/projects/{project_id}/documents/{document_id}", DOCUMENTS_READ),
+    ("PATCH", "/v1/projects/{project_id}/documents/{document_id}", DOCUMENTS_WRITE),
+    ("DELETE", "/v1/projects/{project_id}/documents/{document_id}", DOCUMENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}/info", INFO_READ),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}/info/{key}", INFO_READ),
+    ("PUT", "/v1/projects/{project_id}/events/{event_id}/info/{key}", INFO_WRITE),
+    ("DELETE", "/v1/projects/{project_id}/events/{event_id}/info/{key}", INFO_WRITE),
+    ("POST", "/v1/projects/{project_id}/events/{event_id}/documents", DOCUMENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}/documents", DOCUMENTS_READ),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}/documents/{document_id}", DOCUMENTS_READ),
+    (
+        "PATCH",
+        "/v1/projects/{project_id}/events/{event_id}/documents/{document_id}",
+        DOCUMENTS_WRITE,
+    ),
+    (
+        "DELETE",
+        "/v1/projects/{project_id}/events/{event_id}/documents/{document_id}",
+        DOCUMENTS_WRITE,
+    ),
 )
 
 # 既定値と範囲（要件 21.3、22.1、22.2）

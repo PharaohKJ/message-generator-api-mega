@@ -15,6 +15,16 @@ from dataclasses import dataclass, field
 from typing import Any, NoReturn, Protocol
 
 from message_api.api.validation import GenerationRequest, RegenerationRequest, ValidationContext
+from message_api.api.validation_resources import (
+    DocumentCreate,
+    DocumentUpdate,
+    EventCreate,
+    EventUpdate,
+    ListQuery,
+    ProjectCreate,
+    ProjectUpdate,
+)
+from message_api.domain.models import Target
 
 
 @dataclass(frozen=True)
@@ -99,6 +109,127 @@ class Dispatcher(Protocol):
         """DELETE /v1/owners/{owner_id}。"""
         ...
 
+    # ---- リソース（Project・Event・Info・Document・Tag 検索）----
+    # ``owner_id`` は検証済み。Info と Document の ``target`` は持ち主（Project、または Event）。
+
+    def create_project(
+        self, caller: CallerContext, owner_id: str, request: ProjectCreate
+    ) -> ApiResponse:
+        """POST /v1/projects。"""
+        ...
+
+    def list_projects(self, caller: CallerContext, owner_id: str, query: ListQuery) -> ApiResponse:
+        """GET /v1/projects。"""
+        ...
+
+    def get_project(self, caller: CallerContext, owner_id: str, project_id: str) -> ApiResponse:
+        """GET /v1/projects/{project_id}。"""
+        ...
+
+    def update_project(
+        self, caller: CallerContext, owner_id: str, project_id: str, request: ProjectUpdate
+    ) -> ApiResponse:
+        """PATCH /v1/projects/{project_id}。"""
+        ...
+
+    def delete_project(self, caller: CallerContext, owner_id: str, project_id: str) -> ApiResponse:
+        """DELETE /v1/projects/{project_id}。"""
+        ...
+
+    def create_event(
+        self, caller: CallerContext, owner_id: str, project_id: str, request: EventCreate
+    ) -> ApiResponse:
+        """POST /v1/projects/{project_id}/events。"""
+        ...
+
+    def list_events(
+        self, caller: CallerContext, owner_id: str, project_id: str, query: ListQuery
+    ) -> ApiResponse:
+        """GET /v1/projects/{project_id}/events。"""
+        ...
+
+    def search_events(self, caller: CallerContext, owner_id: str, query: ListQuery) -> ApiResponse:
+        """GET /v1/events（Owner 内の Tag 検索）。"""
+        ...
+
+    def get_event(
+        self, caller: CallerContext, owner_id: str, project_id: str, event_id: str
+    ) -> ApiResponse:
+        """GET /v1/projects/{project_id}/events/{event_id}。"""
+        ...
+
+    def update_event(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        event_id: str,
+        request: EventUpdate,
+    ) -> ApiResponse:
+        """PATCH /v1/projects/{project_id}/events/{event_id}。"""
+        ...
+
+    def delete_event(
+        self, caller: CallerContext, owner_id: str, project_id: str, event_id: str
+    ) -> ApiResponse:
+        """DELETE /v1/projects/{project_id}/events/{event_id}。"""
+        ...
+
+    def list_info(self, caller: CallerContext, owner_id: str, target: Target) -> ApiResponse:
+        """GET .../info。"""
+        ...
+
+    def get_info(
+        self, caller: CallerContext, owner_id: str, target: Target, key: str
+    ) -> ApiResponse:
+        """GET .../info/{key}。"""
+        ...
+
+    def put_info(
+        self, caller: CallerContext, owner_id: str, target: Target, key: str, value: str
+    ) -> ApiResponse:
+        """PUT .../info/{key}。"""
+        ...
+
+    def delete_info(
+        self, caller: CallerContext, owner_id: str, target: Target, key: str
+    ) -> ApiResponse:
+        """DELETE .../info/{key}。"""
+        ...
+
+    def create_document(
+        self, caller: CallerContext, owner_id: str, target: Target, request: DocumentCreate
+    ) -> ApiResponse:
+        """POST .../documents。"""
+        ...
+
+    def list_documents(self, caller: CallerContext, owner_id: str, target: Target) -> ApiResponse:
+        """GET .../documents。"""
+        ...
+
+    def get_document(
+        self, caller: CallerContext, owner_id: str, target: Target, document_id: str
+    ) -> ApiResponse:
+        """GET .../documents/{document_id}。"""
+        ...
+
+    def update_document(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        target: Target,
+        document_id: str,
+        request: DocumentUpdate,
+    ) -> ApiResponse:
+        """PATCH .../documents/{document_id}。"""
+        ...
+
+    def delete_document(
+        self, caller: CallerContext, owner_id: str, target: Target, document_id: str
+    ) -> ApiResponse:
+        """DELETE .../documents/{document_id}。"""
+        ...
+
 
 class UnconnectedDispatcher:
     """ユースケース層が未接続の間に使う Dispatcher。すべての操作が NotConnectedError になる。"""
@@ -139,3 +270,101 @@ class UnconnectedDispatcher:
 
     def delete_owner(self, caller: CallerContext, owner_id: str) -> ApiResponse:
         self._not_connected("delete_owner")
+
+    def create_project(
+        self, caller: CallerContext, owner_id: str, request: ProjectCreate
+    ) -> ApiResponse:
+        self._not_connected("create_project")
+
+    def list_projects(self, caller: CallerContext, owner_id: str, query: ListQuery) -> ApiResponse:
+        self._not_connected("list_projects")
+
+    def get_project(self, caller: CallerContext, owner_id: str, project_id: str) -> ApiResponse:
+        self._not_connected("get_project")
+
+    def update_project(
+        self, caller: CallerContext, owner_id: str, project_id: str, request: ProjectUpdate
+    ) -> ApiResponse:
+        self._not_connected("update_project")
+
+    def delete_project(self, caller: CallerContext, owner_id: str, project_id: str) -> ApiResponse:
+        self._not_connected("delete_project")
+
+    def create_event(
+        self, caller: CallerContext, owner_id: str, project_id: str, request: EventCreate
+    ) -> ApiResponse:
+        self._not_connected("create_event")
+
+    def list_events(
+        self, caller: CallerContext, owner_id: str, project_id: str, query: ListQuery
+    ) -> ApiResponse:
+        self._not_connected("list_events")
+
+    def search_events(self, caller: CallerContext, owner_id: str, query: ListQuery) -> ApiResponse:
+        self._not_connected("search_events")
+
+    def get_event(
+        self, caller: CallerContext, owner_id: str, project_id: str, event_id: str
+    ) -> ApiResponse:
+        self._not_connected("get_event")
+
+    def update_event(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        project_id: str,
+        event_id: str,
+        request: EventUpdate,
+    ) -> ApiResponse:
+        self._not_connected("update_event")
+
+    def delete_event(
+        self, caller: CallerContext, owner_id: str, project_id: str, event_id: str
+    ) -> ApiResponse:
+        self._not_connected("delete_event")
+
+    def list_info(self, caller: CallerContext, owner_id: str, target: Target) -> ApiResponse:
+        self._not_connected("list_info")
+
+    def get_info(
+        self, caller: CallerContext, owner_id: str, target: Target, key: str
+    ) -> ApiResponse:
+        self._not_connected("get_info")
+
+    def put_info(
+        self, caller: CallerContext, owner_id: str, target: Target, key: str, value: str
+    ) -> ApiResponse:
+        self._not_connected("put_info")
+
+    def delete_info(
+        self, caller: CallerContext, owner_id: str, target: Target, key: str
+    ) -> ApiResponse:
+        self._not_connected("delete_info")
+
+    def create_document(
+        self, caller: CallerContext, owner_id: str, target: Target, request: DocumentCreate
+    ) -> ApiResponse:
+        self._not_connected("create_document")
+
+    def list_documents(self, caller: CallerContext, owner_id: str, target: Target) -> ApiResponse:
+        self._not_connected("list_documents")
+
+    def get_document(
+        self, caller: CallerContext, owner_id: str, target: Target, document_id: str
+    ) -> ApiResponse:
+        self._not_connected("get_document")
+
+    def update_document(
+        self,
+        caller: CallerContext,
+        owner_id: str,
+        target: Target,
+        document_id: str,
+        request: DocumentUpdate,
+    ) -> ApiResponse:
+        self._not_connected("update_document")
+
+    def delete_document(
+        self, caller: CallerContext, owner_id: str, target: Target, document_id: str
+    ) -> ApiResponse:
+        self._not_connected("delete_document")

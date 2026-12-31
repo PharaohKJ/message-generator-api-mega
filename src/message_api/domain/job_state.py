@@ -50,7 +50,7 @@ class InvalidTransitionError(ValueError):
         self.to_status = to_status
 
 
-def _new_ulid() -> str:
+def new_ulid() -> str:
     """ULID 風の 26 文字を返す（先頭 10 文字がミリ秒の時刻、残り 16 文字が乱数）。
 
     時刻順に並び、同じミリ秒でも 80 ビットの乱数で衝突しない。
@@ -66,12 +66,12 @@ def _new_ulid() -> str:
 
 def new_job_id() -> str:
     """一意な Job_ID を発行する（要件 2.1）。"""
-    return JOB_ID_PREFIX + _new_ulid()
+    return JOB_ID_PREFIX + new_ulid()
 
 
 def new_candidate_id() -> str:
     """Message_API 全体で一意な Candidate_ID を発行する。"""
-    return CANDIDATE_ID_PREFIX + _new_ulid()
+    return CANDIDATE_ID_PREFIX + new_ulid()
 
 
 def create_job(
