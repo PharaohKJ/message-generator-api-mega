@@ -81,6 +81,8 @@ def test_全エラーコードに_http_ステータスが決まっている(code
         (ErrorCode.TIMEOUT, 504),
         (ErrorCode.INTERNAL_ERROR, 500),
         (ErrorCode.SERVICE_UNAVAILABLE, 503),
+        (ErrorCode.RESOURCE_LIMIT_EXCEEDED, 422),
+        (ErrorCode.CONCURRENT_UPDATE, 409),
     ],
 )
 def test_design_の対応表どおりのステータス(code: ErrorCode, status: int) -> None:

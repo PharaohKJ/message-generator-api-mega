@@ -145,6 +145,8 @@ class ErrorCode(StrEnum):
     INVALID_CALLBACK_URL = "invalid_callback_url"  # 次版（要件 18.8）
     INTERNAL_ERROR = "internal_error"  # 予期しない障害（HTTP 500、retryable=false。要件 14.8）
     SERVICE_UNAVAILABLE = "service_unavailable"  # サービスが一時的に使えない（503。要件 14.1）
+    RESOURCE_LIMIT_EXCEEDED = "resource_limit_exceeded"  # Info・Document の件数の上限（422）
+    CONCURRENT_UPDATE = "concurrent_update"  # 楽観ロックの競合が続いた（409）
 
 
 # 許される状態遷移（要件 2.4）。succeeded と failed からの遷移はない。

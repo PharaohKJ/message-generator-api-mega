@@ -779,3 +779,99 @@ class ResultEnvelope:
             created_at=_dt_from_str(data["created_at"]),
             updated_at=_dt_from_str(data["updated_at"]),
         )
+
+
+# --- Project・Event・Info・Document（プロジェクト・イベント中心の構造） ---
+# 入力の上限（requirements「入力の上限」）。文字数は Unicode コードポイントで数える。
+OWNER_ID_MAX = 128
+NAME_MAX = 200
+TAG_MAX_LENGTH = 50
+TAGS_PER_TARGET_MAX = 20
+TAGS_SEARCH_MAX = 5
+INFO_KEY_MAX = 100
+INFO_VALUE_MAX = 2_000
+INFO_COUNT_MAX = 100
+INFO_ON_CREATE_MAX = 50
+DOCUMENT_TITLE_MAX = 200
+DOCUMENT_BODY_MAX = 10_000
+DOCUMENT_COUNT_MAX = 20
+# Context_Budget と、Document の切り詰めの規則（design「Context の組み立て」）。
+CONTEXT_BUDGET_CHARS = 12_000
+CONTEXT_DOCUMENT_CAP_CHARS = 4_000
+CONTEXT_MIN_PARTIAL_CHARS = 300
+
+
+@dataclass(frozen=True)
+class Scope:
+    """データの区分。(API_Client, Owner_ID) の組で、すべての保存と取得はこの組の中で行う。"""
+
+    client_id: str
+    owner_id: str
+
+
+@dataclass(frozen=True)
+class Target:
+    """Info と Document の持ち主。``event_id`` が None なら Project、あれば Event。"""
+
+    project_id: str
+    event_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Project:
+    """プロジェクト。``tags`` は正規化済みで昇順。``version`` は更新のたびに 1 増える。"""
+
+    project_id: str
+    name: str
+    tags: tuple[str, ...]
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class Event:
+    """プロジェクトに属するイベント。``starts_at`` と ``ends_at`` はタイムゾーンつき。"""
+
+    event_id: str
+    project_id: str
+    name: str
+    starts_at: datetime | None
+    ends_at: datetime | None
+    tags: tuple[str, ...]
+    version: int
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class InfoItem:
+    """キーとバリューの情報。key は同じ持ち主の中で一意。"""
+
+    key: str
+    value: str
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class Document:
+    """説明文などの文書。"""
+
+    document_id: str
+    title: str
+    body: str
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class ContextSources:
+    """Context の組み立てに使う、保存済みの材料。Event を指定しないときは event 側が空。"""
+
+    project: Project
+    event: Event | None
+    project_info: tuple[InfoItem, ...]
+    event_info: tuple[InfoItem, ...]
+    project_documents: tuple[Document, ...]
+    event_documents: tuple[Document, ...]

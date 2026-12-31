@@ -51,6 +51,11 @@ HTTP_STATUS_BY_ERROR_CODE = MappingProxyType(
         ErrorCode.INTERNAL_ERROR: 500,
         # ヘルスチェックの 503 と、API Gateway の 5xx のうち一時的な不可。retryable=true。
         ErrorCode.SERVICE_UNAVAILABLE: 503,
+        # Info・Document の件数が上限に達している。再送しても変わらないので retryable=false。
+        ErrorCode.RESOURCE_LIMIT_EXCEEDED: 422,
+        # version の競合が 3 回続いた。再度の読み込みからやり直せば成功しうるが、
+        # 自動の再送は求めない（retryable=false。4xx は retryable にしない規則に合わせる）。
+        ErrorCode.CONCURRENT_UPDATE: 409,
     }
 )
 
