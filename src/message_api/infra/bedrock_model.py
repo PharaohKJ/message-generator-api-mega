@@ -26,6 +26,7 @@ from message_api.domain.enums import (
 )
 from message_api.domain.errors import ApiError, build_error
 from message_api.domain.models import Change, EventInfo, ProjectContext
+from message_api.infra.prompt_builder import build_system_prompt, build_user_message
 
 logger = logging.getLogger(__name__)
 
@@ -108,8 +109,12 @@ class BedrockGenerationModel:
 
     def generate(self, prompt: Prompt, n: int) -> ModelOutput:
         proofread = prompt.generation_mode is GenerationMode.PROOFREAD
-        system = _build_system(prompt)
-        user = _build_user(prompt, n)
+        if prompt.context is not None:
+            system = build_system_prompt(prompt)
+            user = build_user_message(prompt, n)
+        else:
+            system = _build_system(prompt)
+            user = _build_user(prompt, n)
         temperature = PROOFREAD_TEMPERATURE if proofread else GENERATE_TEMPERATURE
 
         input_tokens = 0

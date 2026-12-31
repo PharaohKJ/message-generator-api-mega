@@ -127,3 +127,71 @@ def test_build_generation_model_switches_by_env() -> None:
     assert model.model_id == "anthropic.test"
     with pytest.raises(ValueError):
         build_generation_model({})
+
+
+# ---- 新しい構造（Context を持つ Prompt） ----
+
+
+def _context_prompt(**kwargs):
+    from datetime import UTC, datetime
+
+    from message_api.domain.context import assemble_context
+    from message_api.domain.models import Document, Event, InfoItem, Project
+
+    now = datetime(2026, 4, 1, tzinfo=UTC)
+    project = Project("prj_1", "音楽祭", (), 1, now, now)
+    event = Event("evt_1", "prj_1", "春の演奏会", None, None, (), 1, now, now)
+    infos = [InfoItem("会場", "公園", now, now)]
+    documents = [Document("doc_1", "説明", "あ" * 10, now, now)]
+    budget = kwargs.pop("budget", 12_000)
+    context = assemble_context(project, event, infos, infos, documents, [], budget_chars=budget)
+    base = {
+        "generation_mode": GenerationMode.GENERATE,
+        "platform_id": "x",
+        "platform_profile": PROFILE,
+        "style_parameters": STYLE,
+        "template_version": "v2",
+        "instruction": "告知する",
+        "context": context,
+    }
+    base.update(kwargs)
+    return Prompt(**base)
+
+
+def test_context_marker_counts_included_items() -> None:
+    output = MockGenerationModel().generate(_context_prompt(), 2)
+    assert len(set(output.candidates)) == 2
+    for body in output.candidates:
+        assert body.startswith("[ctx p=1 e=1 pd=1 ed=0 t=0]")
+        assert "春の演奏会" in body
+        assert count_text_length(body, PROFILE) <= PROFILE.max_length
+
+
+def test_context_marker_shows_truncation() -> None:
+    prompt = _context_prompt(budget=9)
+    assert prompt.context is not None and prompt.context.truncated
+    body = MockGenerationModel().generate(prompt, 1).candidates[0]
+    assert body.startswith("[ctx p=0 e=0 pd=0 ed=0 t=1]")
+
+
+def test_marks_are_read_from_instruction_and_names() -> None:
+    from message_api.domain.errors import ApiError  # noqa: F401
+
+    with pytest.raises(ModelUnavailableError):
+        MockGenerationModel().generate(_context_prompt(instruction="[mock:unavailable]"), 1)
+    too_long = MockGenerationModel().generate(_context_prompt(instruction="[mock:too_long]"), 1)
+    assert count_text_length(too_long.candidates[0], PROFILE) > PROFILE.max_length
+    waits: list[float] = []
+    MockGenerationModel(sleep=waits.append).generate(
+        _context_prompt(additional_instruction="[mock:timeout:7]"), 1
+    )
+    assert waits == [7]
+
+
+def test_marker_is_dropped_when_it_does_not_fit() -> None:
+    tiny = PlatformProfile(
+        max_length=20, count_method="code_points", max_hashtags=0, url_count_method="actual"
+    )
+    body = MockGenerationModel().generate(_context_prompt(platform_profile=tiny), 1).candidates[0]
+    assert not body.startswith("[ctx")
+    assert count_text_length(body, tiny) <= 20

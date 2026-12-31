@@ -351,6 +351,11 @@ class ConsistencyWarning:
     start: int | None = None
     end: int | None = None
     event_fields: tuple[str, ...] = ()
+    # 根拠の出どころ（例 ``event.starts_at``、``info:会場``）と、その値。``expected_values`` と
+    # 同じ順で対応する。新しい構造の警告が持つ。
+    sources: tuple[str, ...] = ()
+    expected_values: tuple[str, ...] = ()
+    message: str | None = None
 
     def __post_init__(self) -> None:
         # event_fields を省いて作ったとき（保存済みの旧データを含む）は event_field から補う。
@@ -372,21 +377,27 @@ class ConsistencyWarning:
             "matched_text": self.matched_text,
             "start": self.start,
             "end": self.end,
+            "sources": list(self.sources),
+            "expected_values": list(self.expected_values),
+            "message": self.message,
         }
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ConsistencyWarning:
         value_type = data.get("value_type")
         return cls(
-            kind=ConsistencyKind(data["kind"]),
+            kind=ConsistencyKind(data.get("kind", ConsistencyKind.MISMATCH.value)),
             target=ConsistencyTarget(data["target"]),
-            event_field=data["event_field"],
+            event_field=data.get("event_field", ""),
             event_fields=tuple(data.get("event_fields") or ()),
-            event_values=tuple(data["event_values"]),
+            event_values=tuple(data.get("event_values") or ()),
             value_type=None if value_type is None else ConsistencyValueType(value_type),
             matched_text=data.get("matched_text"),
             start=data.get("start"),
             end=data.get("end"),
+            sources=tuple(data.get("sources") or ()),
+            expected_values=tuple(data.get("expected_values") or ()),
+            message=data.get("message"),
         )
 
 

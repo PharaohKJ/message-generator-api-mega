@@ -1,4 +1,11 @@
-"""本文の日付・時刻・URL と Event_Info の照合（要件 12.2〜12.5、12.8〜12.10）。
+"""本文の日付・時刻・URL の照合（要件 14）。
+
+新しい構造の照合は ``find_consistency_warnings``（根拠は Event の日時と ``ReferenceText``）。
+旧い構造の照合（``find_event_info_warnings``。Event_Info を根拠にし、記載漏れも警告する）は、
+生成の作り直しが終わるまでの間だけ残す。
+
+以下は旧い照合の説明。
+本文の日付・時刻・URL と Event_Info の照合（要件 12.2〜12.5、12.8〜12.10）。
 
 本文から日付・時刻・URL を取り出し、Event_Info の開始日時、終了日時、URL、追加項目の値と
 照合して Consistency_Warning を作る。副作用はない。警告があっても Candidate を除かない
@@ -22,9 +29,10 @@ from __future__ import annotations
 import calendar
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 
+from message_api.domain.datetime_format import format_datetime_with_weekday
 from message_api.domain.enums import (
     ConsistencyKind,
     ConsistencyTarget,
@@ -415,7 +423,7 @@ def _missing_url_warnings(
     return [missing(tuple(f for f, _ in candidates), tuple(u for _, u in candidates))]
 
 
-def find_consistency_warnings(
+def find_event_info_warnings(
     body: str,
     event_info: EventInfo | None,
     *,
@@ -488,3 +496,144 @@ def find_consistency_warnings(
     if url_policy is UrlPolicy.REQUIRED:
         warnings.extend(_missing_url_warnings(event_info, extracted.urls, target))
     return warnings
+
+
+# ---- 新しい構造の照合（根拠は Event の日時と、入力・Context に書かれた値） ----
+@dataclass(frozen=True)
+class ReferenceText:
+    """照合の根拠にする文字列。``source`` は出どころ（例 ``instruction``、``info:会場``）。"""
+
+    source: str
+    text: str
+
+
+_EVENT_SOURCES = ("event.starts_at", "event.ends_at")
+_VALUE_TYPE_LABELS = {
+    ConsistencyValueType.DATE: "日付",
+    ConsistencyValueType.TIME: "時刻",
+    ConsistencyValueType.URL: "URL",
+}
+_SOURCE_LABELS = {
+    "event.starts_at": "Event の開始日時",
+    "event.ends_at": "Event の終了日時",
+    "instruction": "指示",
+    "bullet_points": "書きたい要点",
+    "draft_message": "下書き",
+    "project.name": "Project 名",
+    "event.name": "Event 名",
+}
+
+
+def _source_label(source: str) -> str:
+    if source in _SOURCE_LABELS:
+        return _SOURCE_LABELS[source]
+    kind, _, name = source.partition(":")
+    if kind == "info" and name:
+        return f"情報「{name}」"
+    if kind == "document" and name:
+        return f"文書「{name}」"
+    return source
+
+
+def _expected_values(
+    event_range: tuple[datetime | None, datetime | None],
+    reference_texts: Sequence[ReferenceText],
+) -> list[_EventValue]:
+    """根拠の値を集める。Event の開始・終了日時、続けて ``reference_texts`` の順。"""
+    values: list[_EventValue] = []
+    for source, moment in zip(_EVENT_SOURCES, event_range, strict=True):
+        if moment is not None:
+            shown = format_datetime_with_weekday(moment)
+            values.extend(replace(v, text=shown) for v in _datetime_values(source, moment))
+    for ref in reference_texts:
+        found = extract_values(ref.text)
+        values.extend(_EventValue(field=ref.source, text=d.text, date=d) for d in found.dates)
+        values.extend(_EventValue(field=ref.source, text=t.text, time=t) for t in found.times)
+        values.extend(_EventValue(field=ref.source, text=u.url, url=u.url) for u in found.urls)
+    return values
+
+
+def _reference_mismatch(
+    target: ConsistencyTarget,
+    value_type: ConsistencyValueType,
+    same_kind: list[_EventValue],
+    matched_text: str,
+    start: int,
+    end: int,
+) -> ConsistencyWarning:
+    sources: list[str] = []
+    expected: list[str] = []
+    for v in same_kind:
+        if (v.field, v.text) not in zip(sources, expected, strict=True):
+            sources.append(v.field)
+            expected.append(v.text)
+    where = "下書き" if target is ConsistencyTarget.DRAFT_MESSAGE else "本文"
+    shown = "、".join(f"{_source_label(s)}（{t}）" for s, t in zip(sources, expected, strict=True))
+    label = _VALUE_TYPE_LABELS[value_type]
+    message = f"{where}の{label}「{matched_text}」が{shown}のどれとも一致しません"
+    return ConsistencyWarning(
+        kind=ConsistencyKind.MISMATCH,
+        target=target,
+        event_field="",
+        event_values=(),
+        value_type=value_type,
+        matched_text=matched_text,
+        start=start,
+        end=end,
+        sources=tuple(sources),
+        expected_values=tuple(expected),
+        message=message,
+    )
+
+
+def find_consistency_warnings(
+    body: str,
+    event_range: tuple[datetime | None, datetime | None],
+    reference_texts: Sequence[ReferenceText],
+    *,
+    target: ConsistencyTarget = ConsistencyTarget.CANDIDATE,
+) -> list[ConsistencyWarning]:
+    """本文の日付・時刻・URL を根拠の値と照合して、不一致の警告を本文中の位置の順に返す。
+    根拠の値は、Event の開始・終了日時（``event_range``）と、``reference_texts`` から取り出した
+    日付・時刻・URL。同じ種類の根拠の値が 1 つもなければ、その種類の警告は出さない。
+    曜日つきの日付は、暦と一致しなければ不一致になる。記載漏れの警告は出さない。
+    """
+    extracted = extract_values(body)
+    values = _expected_values(event_range, reference_texts)
+    event_dates = [v for v in values if v.date is not None]
+    event_times = [v for v in values if v.time is not None]
+    event_urls = [v for v in values if v.url is not None]
+    warnings: list[ConsistencyWarning] = []
+    if event_dates:
+        for d in extracted.dates:
+            if not any(v.date is not None and dates_match(d, v.date) for v in event_dates):
+                warnings.append(
+                    _reference_mismatch(
+                        target, ConsistencyValueType.DATE, event_dates, d.text, d.start, d.end
+                    )
+                )
+    if event_times:
+        for t in extracted.times:
+            if not any(v.time is not None and times_match(t, v.time) for v in event_times):
+                warnings.append(
+                    _reference_mismatch(
+                        target, ConsistencyValueType.TIME, event_times, t.text, t.start, t.end
+                    )
+                )
+    if event_urls:
+        for u in extracted.urls:
+            if not any(v.url is not None and urls_match(u.url, v.url) for v in event_urls):
+                warnings.append(
+                    _reference_mismatch(
+                        target, ConsistencyValueType.URL, event_urls, u.text, u.start, u.end
+                    )
+                )
+    warnings.sort(key=lambda w: w.start if w.start is not None else 0)
+    return warnings
+
+
+def has_datetime_mismatch(warnings: Sequence[ConsistencyWarning]) -> bool:
+    """日付・曜日・時刻の不一致があるか。URL の不一致は含めない（作り直しの対象にしない）。"""
+    return any(
+        w.value_type in (ConsistencyValueType.DATE, ConsistencyValueType.TIME) for w in warnings
+    )

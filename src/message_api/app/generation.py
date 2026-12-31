@@ -19,7 +19,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 from message_api.app.model_ports import GenerationModel, Prompt
-from message_api.domain.consistency import find_consistency_warnings
+from message_api.domain.consistency import find_event_info_warnings
 from message_api.domain.counting import count_text_length
 from message_api.domain.datetime_format import format_datetime_with_weekday
 from message_api.domain.dedup import filter_new
@@ -179,7 +179,7 @@ def _has_datetime_mismatch(body: str, prompt: Prompt) -> bool:
     return any(
         w.kind is ConsistencyKind.MISMATCH
         and w.value_type in (ConsistencyValueType.DATE, ConsistencyValueType.TIME)
-        for w in find_consistency_warnings(
+        for w in find_event_info_warnings(
             body, prompt.event_info, context_texts=_context_texts(prompt)
         )
     )
@@ -371,11 +371,11 @@ def _build_candidate(
             )
             for i, bullet in enumerate(prompt.bullet_points or (), start=1)
         )
-    # Event_Info がなければ find_consistency_warnings は空を返す（要件 4.8、12.10）。
+    # Event_Info がなければ find_event_info_warnings は空を返す（要件 4.8、12.10）。
     # 警告があっても Candidate は除かない（要件 12.7）。
     warnings = tuple(
         _consistency_warning(w)
-        for w in find_consistency_warnings(
+        for w in find_event_info_warnings(
             body,
             prompt.event_info,
             url_policy=prompt.include_event_url,

@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date, datetime
 from typing import Protocol
 
+from message_api.domain.context import AssembledContext
 from message_api.domain.enums import ErrorCode, GenerationMode, ProofreadLevel, UrlPolicy
 from message_api.domain.errors import ApiError, build_error
 from message_api.domain.models import (
@@ -76,6 +78,17 @@ class Prompt:
     include_event_url: UrlPolicy = UrlPolicy.REQUIRED
     # 前回の案の誤りを直させる指示（日時の不一致で再生成するときに付ける）
     correction_notes: tuple[str, ...] = ()
+    # --- プロジェクト・イベント中心の構造 ---
+    # 生成の指示文（generate と from_bullets で必須。proofread では校正の方針）。
+    # 再生成の追加の指示は ``additional_instruction``（古い順に改行でつないだもの）に入れる。
+    instruction: str | None = None
+    # system プロンプトの背景資料（Project と Event の Info・Document）。あれば新しい構造の
+    # プロンプトを組み立てる。
+    context: AssembledContext | None = None
+    # system プロンプトに入れる今日の日付（「来週」などの相対表現を扱うため）
+    today: date | None = None
+    # 整合性の照合の根拠にする Event の開始・終了日時
+    event_range: tuple[datetime | None, datetime | None] = (None, None)
 
 
 @dataclass(frozen=True)

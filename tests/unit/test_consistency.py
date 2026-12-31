@@ -8,7 +8,7 @@ import pytest
 
 from message_api.domain.consistency import (
     extract_values,
-    find_consistency_warnings,
+    find_event_info_warnings,
     normalize_url,
 )
 from message_api.domain.enums import (
@@ -114,44 +114,44 @@ def test_positions_are_code_points() -> None:
 
 
 def test_no_event_info_returns_empty() -> None:
-    assert find_consistency_warnings("5月11日 https://a.example/", None) == []
+    assert find_event_info_warnings("5月11日 https://a.example/", None) == []
 
 
 def test_matching_values_have_no_warnings() -> None:
     ev = _event(url="https://example.com/e")
     body = "2025年5月10日14:00 https://example.com/e"
-    assert find_consistency_warnings(body, ev) == []
+    assert find_event_info_warnings(body, ev) == []
 
 
 def test_year_omitted_compares_month_day_only() -> None:
-    assert find_consistency_warnings("5/10 14時", _event()) == []
-    ws = find_consistency_warnings("5/11 14時", _event())
+    assert find_event_info_warnings("5/10 14時", _event()) == []
+    ws = find_event_info_warnings("5/11 14時", _event())
     assert [w.value_type for w in ws] == [ConsistencyValueType.DATE]
 
 
 def test_different_year_is_mismatch() -> None:
-    ws = find_consistency_warnings("2026年5月10日14:00", _event())
+    ws = find_event_info_warnings("2026年5月10日14:00", _event())
     assert len(ws) == 1
     assert ws[0].matched_text == "2026年5月10日"
 
 
 def test_weekday_match_and_mismatch() -> None:
-    assert find_consistency_warnings("5月10日(土) 14:00", _event()) == []
-    ws = find_consistency_warnings("5月10日(日) 14:00", _event())
+    assert find_event_info_warnings("5月10日(土) 14:00", _event()) == []
+    ws = find_event_info_warnings("5月10日(日) 14:00", _event())
     assert len(ws) == 1
     assert ws[0].kind is ConsistencyKind.MISMATCH
     assert ws[0].matched_text == "5月10日(日)"
 
 
 def test_am_pm_converted_to_24h() -> None:
-    assert find_consistency_warnings("午後2時 5月10日", _event()) == []
-    ws = find_consistency_warnings("午前2時 5月10日", _event())
+    assert find_event_info_warnings("午後2時 5月10日", _event()) == []
+    ws = find_event_info_warnings("午前2時 5月10日", _event())
     assert [w.value_type for w in ws] == [ConsistencyValueType.TIME]
 
 
 def test_minutes_omitted_means_zero() -> None:
-    assert find_consistency_warnings("14時 5月10日", _event()) == []
-    ws = find_consistency_warnings("14時30分 5月10日", _event())
+    assert find_event_info_warnings("14時 5月10日", _event()) == []
+    ws = find_event_info_warnings("14時30分 5月10日", _event())
     assert len(ws) == 1
 
 
@@ -159,17 +159,17 @@ def test_event_timezone_is_used_as_is() -> None:
     # UTC 05:00 は +09:00 の 14:00。本文は Event_Info のタイムゾーン（+09:00）の値として扱う
     utc_start = datetime(2025, 5, 10, 5, 0, tzinfo=UTC)
     ev = EventInfo(start_at=utc_start.astimezone(JST))
-    assert find_consistency_warnings("5月10日14:00", ev) == []
+    assert find_event_info_warnings("5月10日14:00", ev) == []
     # UTC の値（05:00）をそのまま書くと不一致
-    ws = find_consistency_warnings("5月10日5:00", ev)
+    ws = find_event_info_warnings("5月10日5:00", ev)
     assert [w.value_type for w in ws] == [ConsistencyValueType.TIME]
     assert ws[0].kind is ConsistencyKind.MISMATCH
 
 
 def test_midnight_crossing_uses_event_timezone_date() -> None:
     ev = EventInfo(start_at=datetime(2025, 5, 10, 0, 30, tzinfo=JST))  # UTC では 5/9
-    assert find_consistency_warnings("5月10日0時30分", ev) == []
-    assert len(find_consistency_warnings("5月9日0時30分", ev)) == 1
+    assert find_event_info_warnings("5月10日0時30分", ev) == []
+    assert len(find_event_info_warnings("5月9日0時30分", ev)) == 1
 
 
 # ---- URL（12.9） ----
@@ -177,8 +177,8 @@ def test_midnight_crossing_uses_event_timezone_date() -> None:
 
 def test_url_case_rule() -> None:
     ev = EventInfo(url="https://example.com/Path")
-    assert find_consistency_warnings("HTTPS://EXAMPLE.com/Path", ev) == []
-    ws = find_consistency_warnings("https://example.com/path", ev)
+    assert find_event_info_warnings("HTTPS://EXAMPLE.com/Path", ev) == []
+    ws = find_event_info_warnings("https://example.com/path", ev)
     # パスの大文字小文字が違うので不一致、かつ Event_Info の URL の記載漏れにもなる
     assert [(w.kind, w.value_type) for w in ws] == [
         (ConsistencyKind.MISMATCH, ConsistencyValueType.URL),
@@ -197,7 +197,7 @@ def test_mismatch_warning_contents_and_all_same_type_values() -> None:
     end = datetime(2025, 5, 10, 16, 0, tzinfo=JST)
     ev = EventInfo(start_at=START, end_at=end)
     body = "開催: 5月12日 14:00"
-    ws = find_consistency_warnings(body, ev, target=ConsistencyTarget.DRAFT_MESSAGE)
+    ws = find_event_info_warnings(body, ev, target=ConsistencyTarget.DRAFT_MESSAGE)
     assert len(ws) == 1
     w = ws[0]
     assert w.kind is ConsistencyKind.MISMATCH
@@ -210,22 +210,22 @@ def test_mismatch_warning_contents_and_all_same_type_values() -> None:
 
 
 def test_one_warning_per_mismatched_occurrence() -> None:
-    ws = find_consistency_warnings("5月11日と5月12日 14:00", _event())
+    ws = find_event_info_warnings("5月11日と5月12日 14:00", _event())
     assert [w.matched_text for w in ws] == ["5月11日", "5月12日"]
 
 
 def test_no_mismatch_when_event_has_no_same_type_value() -> None:
     ev = EventInfo(event_name="会")  # 日付・時刻・URL なし
-    assert find_consistency_warnings("5月11日 14:00 https://a.example/", ev) == []
+    assert find_event_info_warnings("5月11日 14:00 https://a.example/", ev) == []
 
 
 def test_no_url_mismatch_when_event_has_no_url() -> None:
-    ws = find_consistency_warnings("5月10日 https://a.example/", _event())
+    ws = find_event_info_warnings("5月10日 https://a.example/", _event())
     assert ws == []
 
 
 def test_missing_start_when_neither_date_nor_time_present() -> None:
-    ws = find_consistency_warnings("お楽しみに", _event())
+    ws = find_event_info_warnings("お楽しみに", _event())
     assert len(ws) == 1
     w = ws[0]
     assert w.kind is ConsistencyKind.MISSING
@@ -235,13 +235,13 @@ def test_missing_start_when_neither_date_nor_time_present() -> None:
 
 
 def test_not_missing_when_only_date_or_only_time_present() -> None:
-    assert find_consistency_warnings("5月10日です", _event()) == []
-    assert find_consistency_warnings("14時からです", _event()) == []
+    assert find_event_info_warnings("5月10日です", _event()) == []
+    assert find_event_info_warnings("14時からです", _event()) == []
 
 
 def test_missing_url() -> None:
     ev = EventInfo(url="https://example.com/e")
-    ws = find_consistency_warnings("詳細は後日", ev, target=ConsistencyTarget.CANDIDATE)
+    ws = find_event_info_warnings("詳細は後日", ev, target=ConsistencyTarget.CANDIDATE)
     assert len(ws) == 1
     assert ws[0].kind is ConsistencyKind.MISSING
     assert ws[0].event_field == "url"
@@ -250,14 +250,14 @@ def test_missing_url() -> None:
 
 def test_missing_both_start_and_url_yield_two_warnings() -> None:
     ev = _event(url="https://example.com/e")
-    ws = find_consistency_warnings("よろしく", ev)
+    ws = find_event_info_warnings("よろしく", ev)
     assert [w.event_field for w in ws] == ["starts_at", "url"]
 
 
 def test_extra_items_are_used_for_matching() -> None:
     ev = EventInfo(extra_items=(("受付", "13:30から"), ("申込", "https://a.example/x")))
-    assert find_consistency_warnings("13時30分 https://a.example/x", ev) == []
-    ws = find_consistency_warnings("13時 https://a.example/y", ev)
+    assert find_event_info_warnings("13時30分 https://a.example/x", ev) == []
+    ws = find_event_info_warnings("13時 https://a.example/y", ev)
     assert {w.value_type for w in ws} == {
         ConsistencyValueType.TIME,
         ConsistencyValueType.URL,
@@ -267,10 +267,10 @@ def test_extra_items_are_used_for_matching() -> None:
 
 def test_extra_item_date_without_year_compares_month_day() -> None:
     ev = EventInfo(extra_items=(("締切", "5月1日"),))
-    assert find_consistency_warnings("2025年5月1日", ev) == []
-    assert len(find_consistency_warnings("5月2日", ev)) == 1
+    assert find_event_info_warnings("2025年5月1日", ev) == []
+    assert len(find_event_info_warnings("5月2日", ev)) == 1
     # 曜日が確認できない相手とは曜日付きの本文は一致しない
-    assert len(find_consistency_warnings("5月1日(木)", ev)) == 1
+    assert len(find_event_info_warnings("5月1日(木)", ev)) == 1
 
 
 @pytest.mark.parametrize(
@@ -291,14 +291,14 @@ def test_english_weekday_is_extracted(text: str, weekday: int | None) -> None:
 
 def test_english_weekday_mismatch_is_detected() -> None:
     event = EventInfo(event_name="Party", start_at=datetime(2027, 1, 9, 19, 0, tzinfo=UTC))
-    wrong = find_consistency_warnings("Join us on 2027-01-09 (Tue) 19:00", event)
+    wrong = find_event_info_warnings("Join us on 2027-01-09 (Tue) 19:00", event)
     assert [w.value_type for w in wrong] == [ConsistencyValueType.DATE]
-    assert find_consistency_warnings("Join us on 2027-01-09 (Sat) 19:00", event) == []
+    assert find_event_info_warnings("Join us on 2027-01-09 (Sat) 19:00", event) == []
 
 
 def test_utc_offset_in_parentheses_is_not_a_time() -> None:
     event = EventInfo(event_name="x", start_at=datetime(2027, 1, 9, 19, 0, tzinfo=JST))
-    assert find_consistency_warnings("2027-01-09 (Sat) 19:00 (+09:00)", event) == []
+    assert find_event_info_warnings("2027-01-09 (Sat) 19:00 (+09:00)", event) == []
     assert [t.hour for t in extract_values("19:00 (-05:00) UTC-5:00").times] == [19]
     assert [t.hour for t in extract_values("19:00-21:00").times] == [19, 21]
 
@@ -316,7 +316,7 @@ def test_event_fields_use_openapi_names_and_are_in_step_with_values() -> None:
     )
     (warning,) = [
         w
-        for w in find_consistency_warnings("2027-01-10 に開催", event)
+        for w in find_event_info_warnings("2027-01-10 に開催", event)
         if w.kind is ConsistencyKind.MISMATCH
     ]
     assert warning.event_field == "starts_at,ends_at"
@@ -374,13 +374,13 @@ def test_iso_timestamp_with_negative_offset_yields_no_time() -> None:
 )
 def test_missing_url_warning_follows_url_policy(policy: UrlPolicy, expects_missing: bool) -> None:
     event = EventInfo(event_name="x", url="https://example.com/e")
-    warnings = find_consistency_warnings("本文だけ", event, url_policy=policy)
+    warnings = find_event_info_warnings("本文だけ", event, url_policy=policy)
     assert any(w.event_field == "url" for w in warnings) is expects_missing
 
 
 def test_url_mismatch_is_reported_regardless_of_url_policy() -> None:
     event = EventInfo(event_name="x", url="https://example.com/e")
-    warnings = find_consistency_warnings(
+    warnings = find_event_info_warnings(
         "https://other.example.com/", event, url_policy=UrlPolicy.OMIT
     )
     assert [w.kind for w in warnings] == [ConsistencyKind.MISMATCH]
@@ -422,15 +422,15 @@ def test_related_url_in_body_is_not_a_mismatch_and_satisfies_missing_url() -> No
     from message_api.domain.models import RelatedUrl
 
     event = _related_event(url=_URL_A, related=[RelatedUrl("申込", _URL_B)])
-    assert find_consistency_warnings(f"申込はこちら {_URL_B}", event) == []
-    assert find_consistency_warnings(f"詳細 {_URL_A}", event) == []
+    assert find_event_info_warnings(f"申込はこちら {_URL_B}", event) == []
+    assert find_event_info_warnings(f"詳細 {_URL_A}", event) == []
 
 
 def test_missing_url_lists_every_candidate_when_none_is_written() -> None:
     from message_api.domain.models import RelatedUrl
 
     event = _related_event(url=_URL_A, related=[RelatedUrl("申込", _URL_B)])
-    (warning,) = find_consistency_warnings("URL なし", event)
+    (warning,) = find_event_info_warnings("URL なし", event)
     assert warning.kind is ConsistencyKind.MISSING
     assert warning.event_fields == ("url", "related_urls")
     assert warning.event_values == (_URL_A, _URL_B)
@@ -440,7 +440,7 @@ def test_unlisted_url_is_still_a_mismatch_with_related_urls() -> None:
     from message_api.domain.models import RelatedUrl
 
     event = _related_event(related=[RelatedUrl("申込", _URL_B)])
-    warnings = find_consistency_warnings(f"{_URL_B} {_URL_C}", event)
+    warnings = find_event_info_warnings(f"{_URL_B} {_URL_C}", event)
     assert [(w.kind, w.matched_text) for w in warnings] == [(ConsistencyKind.MISMATCH, _URL_C)]
 
 
@@ -451,8 +451,8 @@ def test_primary_related_urls_are_the_only_required_ones() -> None:
         url=_URL_A,
         related=[RelatedUrl("申込", _URL_B, primary=True), RelatedUrl("公式", _URL_C)],
     )
-    assert find_consistency_warnings(_URL_B, event) == []
-    (warning,) = find_consistency_warnings(f"{_URL_A} {_URL_C}", event)
+    assert find_event_info_warnings(_URL_B, event) == []
+    (warning,) = find_event_info_warnings(f"{_URL_A} {_URL_C}", event)
     assert (warning.event_field, warning.event_values) == ("related_urls", (_URL_B,))
 
 
@@ -460,7 +460,7 @@ def test_related_urls_follow_url_policy() -> None:
     from message_api.domain.models import RelatedUrl
 
     event = _related_event(related=[RelatedUrl("申込", _URL_B, primary=True)])
-    assert find_consistency_warnings("なし", event, url_policy=UrlPolicy.OPTIONAL) == []
+    assert find_event_info_warnings("なし", event, url_policy=UrlPolicy.OPTIONAL) == []
 
 
 def test_offset_after_seconds_with_space_separator_is_not_a_time() -> None:
@@ -476,11 +476,11 @@ def test_time_range_with_seconds_keeps_its_end_time() -> None:
 def test_context_texts_are_allowed_candidates_for_dates_and_urls() -> None:
     event = EventInfo(event_name="x", start_at=START)
     body = "申込は 3月1日 まで。詳細 https://example.com/extra"
-    assert find_consistency_warnings(body, event)  # 候補がなければ不一致
+    assert find_event_info_warnings(body, event)  # 候補がなければ不一致
     context = (("content_instruction", "締切は3月1日。補足 https://example.com/extra"),)
     mismatches = [
         w
-        for w in find_consistency_warnings(body, event, context_texts=context)
+        for w in find_event_info_warnings(body, event, context_texts=context)
         if w.kind is ConsistencyKind.MISMATCH
     ]
     assert mismatches == []
@@ -491,7 +491,90 @@ def test_context_text_values_appear_in_mismatch_fields() -> None:
     context = (("content_instruction", "締切は3月1日"),)
     (warning,) = [
         w
-        for w in find_consistency_warnings("4月1日に開催", event, context_texts=context)
+        for w in find_event_info_warnings("4月1日に開催", event, context_texts=context)
         if w.kind is ConsistencyKind.MISMATCH
     ]
     assert "content_instruction" in warning.event_fields
+
+
+# ---- 新しい構造の照合（find_consistency_warnings。根拠は Event の日時と ReferenceText） ----
+
+from message_api.domain.consistency import (  # noqa: E402
+    ReferenceText,
+    find_consistency_warnings,
+    has_datetime_mismatch,
+)
+
+_JST = timezone(timedelta(hours=9))
+_START = datetime(2026, 5, 10, 19, 0, tzinfo=_JST)  # 日曜
+
+
+def test_reference_no_basis_means_no_warning() -> None:
+    assert find_consistency_warnings("5月11日 20時 https://a.example/", (None, None), []) == []
+
+
+def test_reference_event_start_matches_notations() -> None:
+    body = "5月10日(日) 19時から。5/10 午後7:00"
+    assert find_consistency_warnings(body, (_START, None), []) == []
+
+
+def test_reference_wrong_weekday_is_mismatch_with_sources() -> None:
+    warnings = find_consistency_warnings("5月10日(月)に開催", (_START, None), [])
+    assert len(warnings) == 1
+    w = warnings[0]
+    assert w.value_type is ConsistencyValueType.DATE
+    assert w.matched_text == "5月10日(月)"
+    assert w.sources == ("event.starts_at",)
+    assert w.expected_values == ("2026-05-10 (日) 19:00 (+09:00)",)
+    assert w.target is ConsistencyTarget.CANDIDATE
+    assert w.message is not None and "Event の開始日時" in w.message
+    assert has_datetime_mismatch(warnings)
+
+
+def test_reference_text_values_are_also_basis() -> None:
+    refs = [
+        ReferenceText("info:締切", "2026-05-03"),
+        ReferenceText("document:概要", "受付は 10:30 から https://a.example/x"),
+    ]
+    assert (
+        find_consistency_warnings(
+            "5/3 に締切、10時30分から受付 https://A.example/x", (None, None), refs
+        )
+        == []
+    )
+    warnings = find_consistency_warnings("5/4 に締切、11時から受付", (None, None), refs)
+    assert [w.value_type for w in warnings] == [
+        ConsistencyValueType.DATE,
+        ConsistencyValueType.TIME,
+    ]
+    assert warnings[0].sources == ("info:締切",)
+    assert warnings[1].sources == ("document:概要",)
+
+
+def test_reference_url_mismatch_is_not_datetime_mismatch() -> None:
+    refs = [ReferenceText("info:URL", "https://a.example/x")]
+    warnings = find_consistency_warnings("https://b.example/y", (None, None), refs)
+    assert [w.value_type for w in warnings] == [ConsistencyValueType.URL]
+    assert not has_datetime_mismatch(warnings)
+
+
+def test_reference_missing_values_are_never_reported() -> None:
+    refs = [ReferenceText("instruction", "5月10日 19時 https://a.example/")]
+    assert find_consistency_warnings("お知らせです", (_START, None), refs) == []
+
+
+def test_reference_draft_target_wording() -> None:
+    warnings = find_consistency_warnings(
+        "5月11日", (_START, None), [], target=ConsistencyTarget.DRAFT_MESSAGE
+    )
+    assert warnings[0].target is ConsistencyTarget.DRAFT_MESSAGE
+    assert warnings[0].message is not None and warnings[0].message.startswith("下書きの日付")
+
+
+def test_reference_warning_round_trips_through_dict() -> None:
+    from message_api.domain.models import ConsistencyWarning
+
+    w = find_consistency_warnings(
+        "5月11日", (_START, None), [ReferenceText("instruction", "5/10")]
+    )[0]
+    assert ConsistencyWarning.from_dict(w.to_dict()) == w

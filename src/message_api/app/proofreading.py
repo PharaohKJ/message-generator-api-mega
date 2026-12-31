@@ -22,7 +22,7 @@ from message_api.app.generation import (
     extract_hashtags,
 )
 from message_api.app.model_ports import GenerationModel, Prompt
-from message_api.domain.consistency import find_consistency_warnings
+from message_api.domain.consistency import find_event_info_warnings
 from message_api.domain.counting import count_text_length
 from message_api.domain.enums import (
     ChangeKind,
@@ -182,10 +182,10 @@ def proofread_message(
                 )
             )
 
-    # Event_Info がなければ find_consistency_warnings は空を返す（要件 12.10）
+    # Event_Info がなければ find_event_info_warnings は空を返す（要件 12.10）
     warnings.extend(
         _consistency_warning(w)
-        for w in find_consistency_warnings(
+        for w in find_event_info_warnings(
             body,
             prompt.event_info,
             url_policy=prompt.include_event_url,
@@ -194,7 +194,7 @@ def proofread_message(
     )
     draft_warnings = tuple(
         _consistency_warning(w)
-        for w in find_consistency_warnings(
+        for w in find_event_info_warnings(
             draft,
             prompt.event_info,
             target=ConsistencyTarget.DRAFT_MESSAGE,

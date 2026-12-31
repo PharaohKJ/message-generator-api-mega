@@ -20,6 +20,12 @@ def format_datetime_with_weekday(value: datetime, language: str = "ja") -> str:
     return f"{value:%Y-%m-%d} ({names[value.weekday()]}) {value:%H:%M}{offset_text}"
 
 
+def format_date_with_weekday(value: date, language: str = "ja") -> str:
+    """日付を曜日つきの文字列にする（例: ``2026-05-01 (金)``）。"""
+    names = _WEEKDAYS_EN if language.lower().startswith("en") else tuple(_WEEKDAYS_JA)
+    return f"{value:%Y-%m-%d} ({names[value.weekday()]})"
+
+
 _ISO_DATE = r"(\d{4})-(\d{2})-(\d{2})"
 _ISO_TIME = r"(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?"
 _ISO_VALUE = re.compile(rf"{_ISO_DATE}(?:T({_ISO_TIME}))?", re.ASCII)
