@@ -417,8 +417,14 @@ class ComputeStack(Stack):
         )
 
         # 統合タイムアウトは 29 秒を超える値（アカウントのクォータの引き上げが必要）
+        # 呼び出しの許可は、メソッドごとではなく、この REST API 全体に 1 つだけ付ける。
+        # メソッドごと（既定）だと 38 経路 × 2（コンソールのテスト用を含む）の文が Lambda の
+        # リソースポリシーに入り、上限の 20 KB を超えてデプロイが失敗する。
         integration = apigw.LambdaIntegration(
-            self.api_function, proxy=True, timeout=INTEGRATION_TIMEOUT
+            self.api_function,
+            proxy=True,
+            timeout=INTEGRATION_TIMEOUT,
+            scope_permission_to_method=False,
         )
 
         for path, http_method in OPERATIONS:
