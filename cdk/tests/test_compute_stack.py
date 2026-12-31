@@ -2,8 +2,10 @@
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import aws_cdk as cdk
+import yaml
 from aws_cdk.assertions import Match, Template
 
 from config import get_env_config
@@ -128,7 +130,7 @@ def test_rest_api_is_regional_with_long_integration_timeout() -> None:
         },
     )
     methods = template.find_resources("AWS::ApiGateway::Method")
-    assert len(methods) == len(OPERATIONS) == 9
+    assert len(methods) == len(OPERATIONS) == 38
     for method in methods.values():
         assert method["Properties"]["Integration"]["TimeoutInMillis"] > 29000
 
@@ -139,6 +141,7 @@ def test_authorizer_is_attached_except_health() -> None:
         "AWS::ApiGateway::Authorizer",
         {
             "Type": "REQUEST",
+            # キャッシュはトークンごと（ポリシーはステージのすべての経路を許可する）
             "IdentitySource": "method.request.header.Authorization",
             "AuthorizerResultTtlInSeconds": 60,
         },
@@ -147,7 +150,7 @@ def test_authorizer_is_attached_except_health() -> None:
     none_auth = [m for m in methods.values() if m["Properties"]["AuthorizationType"] == "NONE"]
     custom = [m for m in methods.values() if m["Properties"]["AuthorizationType"] == "CUSTOM"]
     assert len(none_auth) == 1
-    assert len(custom) == 8
+    assert len(custom) == 37
     assert all(m["Properties"]["ApiKeyRequired"] for m in custom)
 
 
@@ -285,3 +288,33 @@ def test_api_function_receives_secret_arn_and_can_read_it() -> None:
     assert "CLIENT_CREDENTIALS_SECRET_ARN" in api["Environment"]["Variables"]
     policies = json.dumps(template.find_resources("AWS::IAM::Policy"))
     assert "secretsmanager:GetSecretValue" in policies
+
+
+def test_operations_match_openapi_paths() -> None:
+    """OPERATIONS が、OpenAPI の paths（パスと HTTP メソッド）と過不足なく一致する。"""
+    spec_path = Path(__file__).resolve().parents[2] / "openapi" / "message-api-v1.yaml"
+    spec = yaml.safe_load(spec_path.read_text(encoding="utf-8"))
+    from_spec = {
+        (path.strip("/"), method.upper()) for path, item in spec["paths"].items() for method in item
+    }
+    assert from_spec == set(OPERATIONS)
+    assert len(OPERATIONS) == len(set(OPERATIONS)) == 38
+
+
+def test_operations_match_routes() -> None:
+    """OPERATIONS の /health 以外が、ROUTES（経路と操作名の表）と一致する。"""
+    from message_api.domain.api_client import ROUTES
+
+    routes = {(path.strip("/"), method) for method, path, _ in ROUTES}
+    assert {op for op in OPERATIONS if op[0] != "health"} == routes
+
+
+def test_every_route_has_a_resource_tree_node() -> None:
+    """リソースの木に、OPERATIONS のすべてのパスの葉が作られる。"""
+    template = _template()
+    paths = {
+        r["Properties"]["PathPart"]
+        for r in template.find_resources("AWS::ApiGateway::Resource").values()
+    }
+    for path, _ in OPERATIONS:
+        assert path.split("/")[-1] in paths

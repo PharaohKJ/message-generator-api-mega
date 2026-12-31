@@ -23,18 +23,16 @@ from message_api.domain.models import (
 
 # エラーコードごとの HTTP ステータス（design「HTTP ステータスとエラーコードの対応」）。
 # content_policy_violation と content_check_unavailable は予約で、初版では発生しない。
-# invalid_callback_url は次版（要件 18.8）、candidate_not_in_parent_job は要件 11.8 で 400。
+# candidate_not_in_parent_job は 400。
 HTTP_STATUS_BY_ERROR_CODE = MappingProxyType(
     {
         ErrorCode.UNAUTHORIZED: 401,
         ErrorCode.FORBIDDEN: 403,
         ErrorCode.INVALID_REQUEST: 400,
         ErrorCode.UNSUPPORTED_VALUE: 400,
-        ErrorCode.UNSUPPORTED_DELIVERY_MODE: 400,
         ErrorCode.UNKNOWN_STYLE_PRESET: 400,
         ErrorCode.REFERENCE_NOT_FOUND: 400,
         ErrorCode.CANDIDATE_NOT_IN_PARENT_JOB: 400,
-        ErrorCode.INVALID_CALLBACK_URL: 400,
         ErrorCode.REQUEST_TOO_LARGE: 413,
         ErrorCode.NOT_FOUND: 404,
         ErrorCode.PARENT_JOB_NOT_SUCCEEDED: 409,
@@ -51,6 +49,11 @@ HTTP_STATUS_BY_ERROR_CODE = MappingProxyType(
         ErrorCode.INTERNAL_ERROR: 500,
         # ヘルスチェックの 503 と、API Gateway の 5xx のうち一時的な不可。retryable=true。
         ErrorCode.SERVICE_UNAVAILABLE: 503,
+        # Info・Document の件数が上限に達している。再送しても変わらないので retryable=false。
+        ErrorCode.RESOURCE_LIMIT_EXCEEDED: 422,
+        # version の競合が 3 回続いた。読み込みからやり直せば成功しうるので retryable=true
+        # （要件 16.2、16.6）。
+        ErrorCode.CONCURRENT_UPDATE: 409,
     }
 )
 
@@ -67,13 +70,15 @@ def is_retryable(code: ErrorCode, *, parent_state: JobStatus | None = None) -> b
     """エラーが retryable かを返す（要件 14.8）。
 
     true になるのは、HTTP ステータスが 429（daily_quota_exceeded を除く）・503・504 のとき、
-    および元の Generation_Job が queued または processing のときの
+    concurrent_update（409）のとき、および元の Generation_Job が queued または processing のときの
     parent_job_not_succeeded だけ。それ以外は false。
     """
     if code is ErrorCode.PARENT_JOB_NOT_SUCCEEDED:
         return parent_state in _PARENT_IN_PROGRESS
     if code is ErrorCode.DAILY_QUOTA_EXCEEDED:
         return False
+    if code is ErrorCode.CONCURRENT_UPDATE:
+        return True
     return http_status_for(code) in (429, 503, 504)
 
 
@@ -198,9 +203,11 @@ def _envelope(
     return ResultEnvelope(
         job_id=job.job_id,
         status=status,
-        message_type=job.message_type,
+        project_id=job.project_id,
+        event_id=job.input.event_id,
         generation_mode=job.generation_mode,
         platform=job.platform,
+        instruction=job.input.instruction,
         style_parameters=job.style_parameters,
         created_at=job.created_at,
         updated_at=job.updated_at,
@@ -209,6 +216,7 @@ def _envelope(
         reference_messages=job.reference_messages,
         candidates=candidates,
         warnings=warnings,
+        context=job.context if status is JobStatus.SUCCEEDED else None,
         error=error,
         correlation_id=job.correlation_id,
     )

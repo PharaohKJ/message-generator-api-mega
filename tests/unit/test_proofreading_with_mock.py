@@ -10,6 +10,7 @@ from message_api.domain.enums import ChangeKind, ErrorCode, GenerationMode, Proo
 from message_api.domain.errors import ApiError
 from message_api.domain.models import PlatformProfile, StyleParameters
 from message_api.infra.mock_model import MARK_TOO_LONG, MockGenerationModel
+from tests.unit.prompt_support import make_context
 
 PROFILE = PlatformProfile(
     max_length=60, count_method="code_points", max_hashtags=2, url_count_method="actual"
@@ -31,6 +32,7 @@ def prompt(draft: str, level: ProofreadLevel | None = None) -> Prompt:
         platform_profile=PROFILE,
         style_parameters=STYLE,
         template_version="v1",
+        context=make_context(),
         draft_message=draft,
         proofread_level=level,
     )

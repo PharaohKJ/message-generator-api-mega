@@ -7,11 +7,13 @@ import pytest
 from message_api.app.model_ports import ModelUnavailableError, Prompt
 from message_api.domain.counting import count_text_length
 from message_api.domain.enums import ErrorCode, GenerationMode, ProofreadLevel
-from message_api.domain.models import EventInfo, PlatformProfile, StyleParameters
+from message_api.domain.models import PlatformProfile, StyleParameters
 from message_api.domain.proofread import apply_changes, validate_changes
 from message_api.infra.bedrock_model import BedrockGenerationModel
 from message_api.infra.mock_model import MockGenerationModel
 from message_api.infra.model_factory import build_generation_model
+from tests.unit.prompt_support import make_context
+from tests.unit.prompt_support import make_prompt as make_context_prompt
 
 PROFILE = PlatformProfile(
     max_length=140, count_method="code_points", max_hashtags=2, url_count_method="actual"
@@ -20,16 +22,9 @@ STYLE = StyleParameters("friendly", "polite", "short", "few", 2, "ja")
 
 
 def make_prompt(**kwargs) -> Prompt:
-    base = {
-        "generation_mode": GenerationMode.GENERATE,
-        "platform_id": "x",
-        "platform_profile": PROFILE,
-        "style_parameters": STYLE,
-        "template_version": "v1",
-        "event_info": EventInfo(event_name="春の祭り"),
-    }
+    base = {"platform_profile": PROFILE, "style_parameters": STYLE}
     base.update(kwargs)
-    return Prompt(**base)
+    return make_context_prompt(**base)
 
 
 def test_default_output_is_deterministic_distinct_and_within_limit() -> None:
@@ -40,7 +35,7 @@ def test_default_output_is_deterministic_distinct_and_within_limit() -> None:
     assert len(first.candidates) == 3
     assert len(set(first.candidates)) == 3
     for body in first.candidates:
-        assert "春の祭り" in body
+        assert "春の祭り" in body  # Project 名
         assert count_text_length(body, PROFILE) <= PROFILE.max_length
         assert body.count("#") <= PROFILE.max_hashtags
     assert first.model_id == "mock-model"
@@ -66,7 +61,7 @@ def test_duplicate_returns_previous_bodies() -> None:
 
 
 def test_unavailable_raises_model_unavailable() -> None:
-    prompt = make_prompt(event_info=EventInfo(event_name="[mock:unavailable]"))
+    prompt = make_prompt(context=make_context(project_name="[mock:unavailable]"))
     with pytest.raises(ModelUnavailableError) as info:
         MockGenerationModel().generate(prompt, 1)
     assert info.value.error.error_code is ErrorCode.MODEL_UNAVAILABLE
@@ -76,8 +71,8 @@ def test_unavailable_raises_model_unavailable() -> None:
 def test_timeout_sleeps_without_real_time() -> None:
     waited: list[float] = []
     model = MockGenerationModel(sleep=waited.append)
-    model.generate(make_prompt(style_instruction="[mock:timeout:7]"), 1)
-    model.generate(make_prompt(style_instruction="[mock:timeout]"), 1)
+    model.generate(make_prompt(instruction="[mock:timeout:7]"), 1)
+    model.generate(make_prompt(instruction="[mock:timeout]"), 1)
     assert waited == [7, 30]
 
 
@@ -127,3 +122,73 @@ def test_build_generation_model_switches_by_env() -> None:
     assert model.model_id == "anthropic.test"
     with pytest.raises(ValueError):
         build_generation_model({})
+
+
+# ---- 新しい構造（Context を持つ Prompt） ----
+
+
+def _context_prompt(**kwargs):
+    from datetime import UTC, datetime
+
+    from message_api.domain.context import assemble_context
+    from message_api.domain.models import Document, Event, InfoItem, Project
+
+    now = datetime(2026, 4, 1, tzinfo=UTC)
+    project = Project("prj_1", "音楽祭", (), 1, now, now)
+    event = Event("evt_1", "prj_1", "春の演奏会", None, None, (), 1, now, now)
+    infos = [InfoItem("会場", "公園", now, now)]
+    documents = [Document("doc_1", "説明", "あ" * 10, now, now)]
+    budget = kwargs.pop("budget", 12_000)
+    context = assemble_context(
+        project, event, infos, infos, documents, [], budget_chars=budget, output_language="ja"
+    )
+    base = {
+        "generation_mode": GenerationMode.GENERATE,
+        "platform_id": "x",
+        "platform_profile": PROFILE,
+        "style_parameters": STYLE,
+        "template_version": "v2",
+        "instruction": "告知する",
+        "context": context,
+    }
+    base.update(kwargs)
+    return Prompt(**base)
+
+
+def test_context_marker_counts_included_items() -> None:
+    output = MockGenerationModel().generate(_context_prompt(), 2)
+    assert len(set(output.candidates)) == 2
+    for body in output.candidates:
+        assert body.startswith("[ctx p=1 e=1 pd=1 ed=0 t=0]")
+        assert "春の演奏会" in body
+        assert count_text_length(body, PROFILE) <= PROFILE.max_length
+
+
+def test_context_marker_shows_truncation() -> None:
+    prompt = _context_prompt(budget=9)
+    assert prompt.context is not None and prompt.context.truncated
+    body = MockGenerationModel().generate(prompt, 1).candidates[0]
+    assert body.startswith("[ctx p=0 e=0 pd=0 ed=0 t=1]")
+
+
+def test_marks_are_read_from_instruction_and_names() -> None:
+    from message_api.domain.errors import ApiError  # noqa: F401
+
+    with pytest.raises(ModelUnavailableError):
+        MockGenerationModel().generate(_context_prompt(instruction="[mock:unavailable]"), 1)
+    too_long = MockGenerationModel().generate(_context_prompt(instruction="[mock:too_long]"), 1)
+    assert count_text_length(too_long.candidates[0], PROFILE) > PROFILE.max_length
+    waits: list[float] = []
+    MockGenerationModel(sleep=waits.append).generate(
+        _context_prompt(additional_instruction="[mock:timeout:7]"), 1
+    )
+    assert waits == [7]
+
+
+def test_marker_is_dropped_when_it_does_not_fit() -> None:
+    tiny = PlatformProfile(
+        max_length=20, count_method="code_points", max_hashtags=0, url_count_method="actual"
+    )
+    body = MockGenerationModel().generate(_context_prompt(platform_profile=tiny), 1).candidates[0]
+    assert not body.startswith("[ctx")
+    assert count_text_length(body, tiny) <= 20

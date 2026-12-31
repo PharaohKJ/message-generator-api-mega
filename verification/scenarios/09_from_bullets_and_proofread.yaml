@@ -1,0 +1,366 @@
+# 要点からの生成（from_bullets）と校正（proofread）。同じ createGenerationJob で、bullet_points か draft_message を渡す。
+name: from_bullets_normal
+description: bullet_points を渡すと from_bullets になり、各 Candidate に要点の数と順序のとおりの bullet_reflections が付く。
+operation: createGenerationJob
+category: normal
+requirements: ['9.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      instruction: 要点をまとめて告知する
+      bullet_points: [春の音楽祭, 入場無料, 中央公園]
+      candidate_count: 2
+  expect:
+    status: 200
+    json:
+      $.generation_mode: from_bullets
+      $.status: succeeded
+      $.candidates: {count: 2}
+      $.candidates[0].bullet_reflections: {count: 3}
+      $.candidates[0].bullet_reflections[0].index: 1
+      $.candidates[0].bullet_reflections[2].index: 3
+      $.candidates[0].bullet_reflections[0].status: {type: string}
+      $.candidates[0].changes: null
+---
+name: proofread_normal
+description: draft_message を渡すと proofread になる。instruction は省略でき、Candidate は 1 件で、changes を持つ。
+operation: createGenerationJob
+category: normal
+requirements: ['9.2']
+real_model: skip
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: お知らせ　　です}
+  expect:
+    status: 200
+    json:
+      $.generation_mode: proofread
+      $.proofread_level: standard
+      $.instruction: null
+      $.candidates: {count: 1}
+      $.candidates[0].body: お知らせ　です
+      $.candidates[0].changes: {count: 1}
+      $.candidates[0].changes[0].kind: notation
+      $.candidates[0].changes[0].before: 　　
+      $.candidates[0].changes[0].start: 4
+      $.candidates[0].changes[0].end: 6
+      $.candidates[0].bullet_reflections: null
+---
+name: proofread_with_instruction_and_level
+description: 校正でも instruction を方針として渡せる。candidate_count は無視される。
+operation: createGenerationJob
+category: normal
+requirements: ['9.2', '9.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: お知らせです, instruction: 語尾は変えない, proofread_level: minimal, candidate_count: 4}
+  expect:
+    status: 200
+    json:
+      $.instruction: 語尾は変えない
+      $.proofread_level: minimal
+      $.candidates: {count: 1}
+      $.candidates[0].changes: {type: array}
+---
+name: proofread_with_no_change_returns_empty_changes
+description: 直す箇所がない下書きは、changes が空の配列になる。
+operation: createGenerationJob
+category: behavior
+requirements: ['9.2']
+real_model: skip
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: 整った文章です。}
+  expect:
+    status: 200
+    json:
+      $.candidates[0].body: 整った文章です。
+      $.candidates[0].changes: {type: array, count: 0}
+---
+name: proofread_uses_event_context
+description: 校正でも、Event を指定すると背景資料に使う。
+operation: createGenerationJob
+category: behavior
+requirements: ['9.2', '8.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: お知らせです, event_id: '{event_id}'}
+  expect:
+    status: 200
+    json: {$.event_id: '{event_id}', $.context.included_counts.event_info: 1}
+---
+name: generation_method_invalid_input
+description: bullet_points と draft_message の同時指定、空の要点、proofread_level の誤りは 400 になる。
+operation: createGenerationJob
+category: invalid_input
+requirements: ['9.3', '9.4', '16.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      instruction: 告知
+      bullet_points: [a]
+      draft_message: 下書き
+  expect:
+    status: 400
+    json: {$.error_code: invalid_request, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      instruction: 告知
+      bullet_points: []
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: bullet_points}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      instruction: 告知
+      bullet_points: [a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a]
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: bullet_points}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      instruction: 告知
+      bullet_points: [a, '']
+  expect:
+    status: 400
+    json: {$.error_code: invalid_request, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      instruction: 告知
+      bullet_points: [あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ]
+  expect:
+    status: 400
+    json: {$.error_code: invalid_request, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      bullet_points: [a]
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: instruction}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: ''}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: draft_message}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: あああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああああ}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: draft_message}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: 下書き, proofread_level: bogus}
+  expect:
+    status: 400
+    json: {$.error_code: unsupported_value, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 告知, proofread_level: standard}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: proofread_level}
+---
+name: proofread_replay_same_key
+description: 校正も、同じ Idempotency-Key と同じ本文の再送は、同じ Job の結果を返す。
+operation: createGenerationJob
+category: idempotent_retry
+requirements: ['15.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}', Idempotency-Key: '${IDEMPOTENCY_KEY:p}'}
+    body: {draft_message: お知らせ　　です}
+  expect: {status: 200}
+  capture: {job_id: $.job_id}
+- reuse_idempotency_key: p
+  request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: お知らせ　　です}
+  expect:
+    status: 200
+    json:
+      $.job_id: '{job_id}'
+      $.candidates: {count: 1}
+- reuse_idempotency_key: p
+  request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: 別の下書き}
+  expect:
+    status: 409
+    json: {$.error_code: idempotency_key_conflict, $.retryable: false}
+---
+name: proofread_mock_too_long
+description: Mock_Model が上限を超える追記をすると、422 の length_limit_unmet で failed になる。
+operation: createGenerationJob
+category: behavior
+requirements: ['10.3']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {draft_message: お知らせです, instruction: '[mock:too_long] 方針'}
+  expect:
+    status: 422
+    json:
+      $.error_code: length_limit_unmet
+      $.job_id: {type: string}
+---
+name: from_bullets_mock_unavailable
+description: 要点からの生成も、モデルが使えないと 503 model_unavailable になる。
+operation: createGenerationJob
+category: behavior
+requirements: ['16.7']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      instruction: '[mock:unavailable] 告知'
+      bullet_points: [a]
+  expect:
+    status: 503
+    json: {$.error_code: model_unavailable, $.retryable: true}

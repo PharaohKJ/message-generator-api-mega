@@ -1,5 +1,5 @@
-"""結合テストで共有する fixture（moto のテーブルと JobRepository）。"""
+"""結合テストで共有する fixture（moto のテーブルと Repository）。"""
 
-from tests.integration.test_job_repository import repo, table
+from tests.integration.job_support import projects, repo, table
 
-__all__ = ["repo", "table"]
+__all__ = ["projects", "repo", "table"]

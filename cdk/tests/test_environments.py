@@ -64,12 +64,16 @@ def test_dev_and_stg_templates_differ_only_in_names(all_templates) -> None:
 
     def normalized(env: str) -> str:
         text = json.dumps(all_templates[env], sort_keys=True)
-        text = text.replace(env, "ENV")
+        # 論理 ID の projectid + events の「idevents」に dev が含まれるので、先に退避する
+        text = text.replace("idevents", "ID_EVENTS").replace(env, "ENV")
         # 論理 ID の末尾のハッシュ（8 桁の大文字の 16 進）と、デプロイの論理 ID の
         # 内容ハッシュ（32 桁の小文字の 16 進）は、名前を含む入力から決まるので除く
         text = re.sub(r"[0-9A-F]{8}[0-9a-f]{32}", "HASH", text)
         text = re.sub(r"[0-9a-f]{32}", "HASH", text)
-        return re.sub(r"[0-9A-F]{8}", "HASH", text)
+        text = re.sub(r"[0-9A-F]{8}", "HASH", text)
+        # 論理 ID の途中が長いために切り詰められ、直前の文字（DELETE の E など）が 16 進に
+        # 見えて、ハッシュの先頭の 1 文字がずれる場合がある。ずれた分も同じ扱いにする。
+        return re.sub(r"HASH[0-9A-F]{1,7}", "HASH", text)
 
     assert normalized("dev") == normalized("stg")
 

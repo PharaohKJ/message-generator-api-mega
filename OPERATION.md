@@ -151,7 +151,7 @@ curl -s -w '\n%{http_code}\n' "$MESSAGE_API_BASE_URL/health"
 
 ### 認証なしと認証ありの応答
 
-デプロイ直後と、更新の後に行う。dev で実行した記録は [verification/README.md](verification/README.md) の「動作確認の記録」にある。
+デプロイ直後と、更新の後に行う。
 
 ```sh
 # 認証なしでは 401
@@ -163,7 +163,7 @@ curl -s -w '\n%{http_code}\n' "$MESSAGE_API_BASE_URL/v1/platforms"
 401
 ```
 
-登録したクライアント（`platforms:read` を許可したもの）のトークンでは 200 になる。登録の手順は運用編の「利用者を登録する」にある。トークンは環境変数から渡し、コマンドの履歴に残さない。
+登録したクライアントのトークンでは 200 になる（操作ごとの許可はなく、登録の直後からすべての操作を呼べる）。登録の手順は運用編の「利用者を登録する」にある。トークンは環境変数から渡し、コマンドの履歴に残さない。
 
 ```sh
 export MESSAGE_API_TOKEN=<トークン>   # 保管先から貼り付ける。履歴に残したくなければ、先頭にスペースを入れる設定などを使う
@@ -174,16 +174,16 @@ curl -s -H "Authorization: Bearer $MESSAGE_API_TOKEN" -w '\n%{http_code}\n' "$ME
 
 ### Ruby の例と全シナリオを実行する
 
-Ruby 3 系があれば、`verification/examples/` の例と `run_scenarios.rb` を、デプロイした環境に向けて実行できる。テスト用の API_Client（`dev-e2e-main`、`dev-e2e-noperm`、`dev-e2e-other`）の登録とトークンの置き場所は、[verification/README.md](verification/README.md) の「デプロイ済み環境に対する実行」に従う。トークンは git 管理外の `verification/.dev-tokens.env` に置く。
+Ruby 3 系があれば、`verification/examples/` の例と `run_scenarios.rb` を、デプロイした環境に向けて実行できる。テスト用の API_Client（`dev-e2e-main`、`dev-e2e-other`）の登録とトークンの置き場所は、[verification/README.md](verification/README.md) の「デプロイ済み環境に対する実行」に従う。トークンは git 管理外の `verification/.dev-tokens.env` に置く。
 
 ```sh
 source verification/.dev-tokens.env
 export MESSAGE_API_BASE_URL=https://<api-id>.execute-api.ap-northeast-1.amazonaws.com/<env>
-ruby verification/examples/01_generate.rb          # 02〜07 も同じ
+ruby verification/examples/03_generate.rb          # 01〜07 も同じ
 ruby verification/run_scenarios.rb --skip-mock --skip-nondeterministic
 ```
 
-実モデルを呼ぶため、`--skip-mock` と `--skip-nondeterministic` を必ず付ける。実モデルの出力は実行ごとに変わり、dev の記録では、全シナリオ（64 件）のうち 0〜1 件が、モデルの出力が想定どおりでなかったために失敗した（「既知の制限」）。実行の後始末（Owner の削除）は、同じ README の「後始末」に従う。日次上限（1,000 件）は、1 回の全シナリオの実行で約 50 件を使うので、1 日に十数回までにする。
+実モデルを呼ぶため、`--skip-mock` と `--skip-nondeterministic` を必ず付ける。実モデルの出力は実行ごとに変わり、モデルの出力が想定どおりでないために、シナリオが失敗することがある（「既知の制限」）。実行の後始末（Owner の削除）は、同じ README の「後始末」に従う。生成のシナリオは日次上限（既定 1,000 件）を使うので、続けて何度も実行しない。
 
 ## 環境ごとの違い
 
@@ -220,6 +220,15 @@ ruby verification/run_scenarios.rb --skip-mock --skip-nondeterministic
 
 `cdk diff` に、コードを変えていないのに Lambda の層（`AWSLambdaPowertoolsPythonV3-python312-x86_64`）の版の変更が出ることがある。層の ARN は、AWS が公開する SSM パラメータ `/aws/service/powertools/python/x86_64/python3.12/latest` から読むため、デプロイのたびに最新の版に追従する。
 
+### 旧い構造のデータを dev から消す（初回のみ）
+2.0.0 の構造（Project 配下のキー）にする前に作った Job と Candidate は、キー（SK）の形が違うので、新しいコードは読まない。削除ワーカーが誤って扱わないよう、新しいコードを dev にデプロイする**前に**消す。対象は SK が `JOB#` か `CAND#` で始まる項目だけで、API_Client（`PROFILE`）、日次カウンタ（`QUOTA#`）、冪等性（`IDEM`）は残る。`--env` は `dev` だけを受け付ける（stg と prod は対象外）。
+
+残った API_Client の登録は、デプロイの後もそのまま使える。操作ごとの許可（旧版の `grant`）はなくなり、登録した API_Client は、新しく増えた Project、Event、Info、Document の操作を含めて、すべての操作を呼べる（旧版が保存した `allowed_operations` は読まない）。そのため、デプロイのときに許可を足す作業は要らない。登録を作り直して、認証情報を再発行してもよい（「利用者を登録する」「トークンを再発行する・古いトークンを失効させる」）。旧版で 403 の確認に使った `dev-e2e-noperm` は不要になり、そのままではすべての操作を呼べるので、トークンを失効させる（`revoke-token --client-id dev-e2e-noperm --token <トークン>`）。
+```sh
+.venv/bin/python cdk/scripts/purge_legacy_items.py --env dev --dry-run   # 件数だけを表示する
+.venv/bin/python cdk/scripts/purge_legacy_items.py --env dev             # 削除する
+```
+削除は元に戻せない。`--dry-run` の件数を確かめてから実行する。AWS の認証情報と、テーブルの読み書き権限が要る。
 ### ロールバックする
 
 - デプロイが途中で失敗したときは、CloudFormation が自動で直前の状態に戻す。`--no-rollback` は使わない。原因は `cdk deploy` の出力と、CloudFormation のイベントに出る。
@@ -325,8 +334,8 @@ curl -s -w '\n%{http_code}\n' "$MESSAGE_API_BASE_URL/health"
 |---|---|---|
 | URL | `https://<api-id>.execute-api.ap-northeast-1.amazonaws.com/<env>`（末尾の `/` なし） | `manage_clients.py --env <env> endpoint`。`register` と `reissue` の出力の `endpoint_url:` にも出る。 |
 | トークン | API_Client（利用者ごとの登録）ごとに発行する。Rails 側では環境変数や Credentials に置いてもらう。 | `register` と `reissue` の出力の `token=` の値。1 回しか表示されない。 |
-| 使える操作 | `grant` で許可した操作名の一覧 | 「使える操作を許可する」 |
-| 上限 | 1 秒あたり（既定 10 件、バースト 20）、1 日あたりの Generation_Job 数、保持期間 | 「保持期間と上限を設定する」 |
+| 使える操作 | すべての操作（操作ごとの許可はない）。ほかの API_Client のデータには届かない | 「使える操作と、API_Client の間の分離」 |
+| 上限 | 1 秒あたり（既定 10 件、バースト 20）、1 日あたりの Generation_Job 数、Job と Candidate の保持期間（Project、Event、Info、Document は、利用者が消すまで残る） | 「保持期間と上限を設定する」 |
 | 使い方の説明 | [TUTORIAL.html](TUTORIAL.html)（ブラウザで開く） | ― |
 
 渡すときの注意は次のとおりである。
@@ -338,7 +347,7 @@ curl -s -w '\n%{http_code}\n' "$MESSAGE_API_BASE_URL/health"
 
 ## 利用者を登録する
 
-利用者 1 組（Rails アプリ 1 つなど）が 1 つの API_Client に当たる。登録は `cdk/scripts/manage_clients.py` で行う。サブコマンドは `register`、`grant`、`revoke-operations`、`set-limits`、`ensure-api-key`、`reissue`、`revoke-token`、`endpoint` である。`--help` で一覧を確認できる。
+利用者 1 組（Rails アプリ 1 つなど）が 1 つの API_Client に当たる。登録は `cdk/scripts/manage_clients.py` で行う。サブコマンドは `register`、`set-limits`、`ensure-api-key`、`reissue`、`revoke-token`、`endpoint` である（旧版の `grant` と `revoke-operations` は廃止した）。`--help` で一覧を確認できる。
 
 ```sh
 .venv/bin/python cdk/scripts/manage_clients.py --help
@@ -355,7 +364,6 @@ curl -s -w '\n%{http_code}\n' "$MESSAGE_API_BASE_URL/health"
 ```
 登録しました: client_id=rails-app
 usage_identifier_key=<流量キー>
-許可する操作は空です。grant で追加してください。
 API キーを作りました: name=message-api-<env>-rails-app
 Usage Plan message-api-<env> に関連付けました
 --- 利用者に渡す情報 ---
@@ -406,50 +414,13 @@ API キーは既にあります。変更しませんでした
 
 `EnvConfig.api_clients` で API_Client ごとに上限を変える場合は、CDK が API_Client 用の Usage Plan と API キー（値は同じ流量キー）を作る。同じ値の API キーがどこかの Usage Plan に既にあれば、`ensure-api-key` は何もしない。詳しくは [cdk/README.md](cdk/README.md) の「API_Client の登録」を参照する。
 
-## 使える操作を許可する・取り消す
+## 使える操作と、API_Client の間の分離
 
-### 許可する（grant）
+操作ごとの許可はない。登録した API_Client は、登録の直後から、すべての `/v1` の操作を呼べる。
 
-登録直後の API_Client は、どの操作も許可されていない。利用者に使わせる操作を、空白区切りで指定する。
+データは、API_Client と Owner_ID の組で分かれる。ある API_Client が作った Project、Event、Info、Document、Generation_Job、Candidate は、別の API_Client からは、同じ Owner_ID を指定しても、読めず、書き換えられず、削除できない（存在しないものと同じ 404 になり、一覧と検索にも現れない）。`DELETE /v1/owners/{owner_id}` も、呼んだ API_Client のデータだけを削除する。そのため、利用者ごと（Rails アプリごと）に API_Client を分けて登録する。1 つの API_Client を複数の利用者で共有すると、利用者の間でデータが分かれない。
 
-```sh
-.venv/bin/python cdk/scripts/manage_clients.py --env <env> grant --client-id rails-app \
-  --operations platforms:read style_presets:read jobs:create jobs:regenerate jobs:read candidates:read
-```
-
-```
-許可しました: rails-app: platforms:read style_presets:read jobs:create jobs:regenerate jobs:read candidates:read
-```
-
-`--operations` には、操作名を別々の引数として渡す。1 つの引用符で囲むと「未知の操作」になる。
-
-| 操作名 | 呼べるエンドポイント | 許可すると利用者ができること |
-|---|---|---|
-| `platforms:read` | `GET /v1/platforms` | 投稿先（Platform）の一覧を取る |
-| `style_presets:read` | `GET /v1/style-presets` | 文体の既定（Style_Preset）の一覧を取る |
-| `jobs:create` | `POST /v1/generation-jobs` | 文章の生成、箇条書きからの生成、校正を依頼する |
-| `jobs:regenerate` | `POST /v1/generation-jobs/{job_id}/regenerations` | 生成した案を再生成する |
-| `jobs:read` | `GET /v1/generation-jobs/{job_id}` | Generation_Job の状態と結果を取る |
-| `candidates:read` | `GET /v1/candidates`、`GET /v1/candidates/{candidate_id}` | これまでに提示した文章の一覧と個別の案を取る |
-| `owners:delete` | `DELETE /v1/owners/{owner_id}` | Owner_ID 単位で、自分の API_Client のデータを削除する |
-
-通常の利用者には `owners:delete` 以外の 6 つを許可し、削除の操作は、利用者が自分で呼ぶ必要があると決めたときに足す。何を許可するかは提供者が決める。操作を許可していない API_Client が呼ぶと 403 になる。
-
-### 取り消す（revoke-operations）
-
-取り消しは `revoke-operations` で、操作名を空白区切りで指定する。
-
-```sh
-.venv/bin/python cdk/scripts/manage_clients.py --env <env> grant --client-id rails-app --operations owners:delete
-.venv/bin/python cdk/scripts/manage_clients.py --env <env> revoke-operations --client-id rails-app --operations owners:delete
-```
-
-```
-許可しました: rails-app: owners:delete
-取り消しました: rails-app: owners:delete
-```
-
-オーソライザーの判定結果は約 60 秒キャッシュされるので、変更が利用者の呼び出しに反映されるまで、最大で約 60 秒かかる。
+旧版の `grant` と `revoke-operations`（操作ごとの許可）は廃止した。旧版で登録した API_Client は、そのまま使える（保存されていた操作の許可は読まない）。利用者に使わせたくなくなった API_Client は、トークンを失効させる（「トークンを再発行する・古いトークンを失効させる」）。
 
 ## 保持期間と上限を設定する（set-limits）
 
@@ -502,9 +473,11 @@ token は再表示できません。安全な場所に記録してください�
 
 ## Owner 単位の削除の依頼に応える
 
-利用者（Rails アプリ）は、`owners:delete` を許可されていれば、`DELETE /v1/owners/{owner_id}` を自分で呼んで、Owner_ID 単位でデータを削除できる。TUTORIAL.html の削除の章に呼び方がある。提供者が代わりに消す操作は無いので、`owners:delete` を許可していない利用者から削除の依頼を受けたときは、先に `grant` で許可して、利用者に呼んでもらう。
+利用者（Rails アプリ）は、`DELETE /v1/owners/{owner_id}` を自分で呼んで、Owner_ID 単位でデータを削除できる。削除されるのは、呼んだ API_Client のデータだけである。TUTORIAL.html の削除の章に呼び方がある。提供者が代わりに消す操作は無いので、削除の依頼を受けたときは、利用者に呼んでもらう。
 
-API は 202 を返し、その時点で、その Owner の Candidate と Job は検索結果や取得から見えなくなる（論理削除）。物理削除は、削除ワーカーが 1 時間ごとに行う。すぐ消す必要があるときは、削除ワーカーを手動で起動する。
+API は 202 を返し、その時点で、その Owner の Project（配下の Event、Info、Document を含む）、Job、Candidate は、検索結果や取得から見えなくなる（論理削除）。物理削除は、削除ワーカーが 1 時間ごとに行う。すぐ消す必要があるときは、削除ワーカーを手動で起動する。
+
+Project が非常に多く、Lambda の残り時間が 5 秒を切ったとき、または同じ Project への同時の書き込みとの競合がやり直しても続いたときは、API は途中で止めて 503（`service_unavailable`、`retryable` は true）を返す。API のログに `Owner の削除で、印を付け終える前に止めた: marked=<印を付けた件数> remaining=<残りの件数>` が ERROR で出る。それまでに見えなくした Project は戻らないので、利用者に同じ要求を送り直してもらえば、残りを受け付ける。
 
 ```sh
 aws lambda invoke --function-name message-api-<env>-deletion-worker --region ap-northeast-1 /tmp/deletion-worker.json
@@ -590,17 +563,20 @@ aws logs get-query-results --region ap-northeast-1 --query-id "$QID"
 
 | 症状 | 原因と見るところ |
 |---|---|
-| 登録した API_Client の全操作が 403（`forbidden`） | 原因は 2 つある。1 つ目は、流量キーと同じ値の API キーが Usage Plan に無いこと。`ensure-api-key --client-id <ID>` を実行する（冪等）。2 つ目は、その操作を許可していないこと。`grant` で足す。許可の変更は最大で約 60 秒かかって反映する。API キーが無効になっている場合も 403 になる（`ensure-api-key` は警告を出すだけで、有効にはしない。`aws apigateway update-api-key` で有効にする）。どちらも、API ハンドラのログには何も残らない（API Gateway かオーソライザーで止まるため）。 |
+| 登録した API_Client の全操作が 403（`forbidden`） | 流量キーと同じ値の API キーが Usage Plan に無い。`ensure-api-key --client-id <ID>` を実行する（冪等）。API キーが無効になっている場合も 403 になる（`ensure-api-key` は警告を出すだけで、有効にはしない。`aws apigateway update-api-key` で有効にする）。操作ごとの許可はないので、操作の種類による 403 はない。API ハンドラのログには何も残らない（API Gateway で止まるため）。 |
 | 401（`unauthorized`） | トークンの付け忘れ、誤り、未登録、失効。オーソライザーのログ（`/message-api/<env>/authorizer`）を見る。新しいトークンは `reissue` で発行できる。 |
 | 429 が多い（`rate_limit_exceeded`） | 1 秒あたりの上限（既定は 10 件、バースト 20）を超えた。`Retry-After: 1` で、待てば通る。上限を上げるなら `EnvConfig.api_clients` に API_Client ごとの上限を設定して再デプロイする（[cdk/README.md](cdk/README.md)）。Generation_Job は作られない。 |
 | 429 で `daily_quota_exceeded` | 1 日の作成上限に達した。`retryable` は false で、`quota_reset_at`（翌日の日本時間 0 時）まで受け付けない。`set-limits --daily-job-limit` で上限を上げる。 |
 | 500（`internal_error`） | `errors-5xx` の保存クエリで、`error_code` と `job_id` を確かめる。多くは、モデルの出力が不正で、JSON を解析できなかった場合である（次の行）。 |
-| 500 で、メッセージが「モデルの出力が不正です」 | 実モデル（Amazon Nova Lite）の出力を解析できず、やり直しも失敗した。dev の記録では、モデルを呼んだ要求 307 件のうち 7 件（約 2%）。解析の失敗そのものは 44 回あり、多くは 2 回目で回復した。ログでは `bedrock_model` に記録される。利用者は、新しい Idempotency_Key で 1 回やり直す（TUTORIAL.html の指示）。 |
-| 422（`length_limit_unmet`） | 文字数の上限以下の案が得られなかった。dev の記録では 307 件のうち 2 件。同じ依頼では同じ結果になるので、利用者に依頼を変えてもらう。 |
-| 504（`timeout`） | 2 つの出どころがある。API ハンドラが Sync_Timeout（既定 25 秒）以内に完了しなかったときと、API Gateway の統合タイムアウト（60 秒）を超えたとき。dev の生成の応答時間は、中央値 0.88 秒、95 パーセンタイル 2.0 秒、最大 5.5 秒だった。多発するなら、メトリクス `ProcessingTime` と、Bedrock の状況を見る。処理が止まったままの Job は、回収ワーカーが 5 分ごとに `timeout` で終了させる。 |
+| 500 で、メッセージが「モデルの出力が不正です」 | 実モデル（Amazon Nova Lite）の出力を解析できず、やり直しも失敗した。2.0.0 より前の構造での dev の記録では、モデルを呼んだ要求 307 件のうち 7 件（約 2%）。解析の失敗そのものは 44 回あり、多くは 2 回目で回復した。ログでは `bedrock_model` に記録される。利用者は、新しい Idempotency_Key で 1 回やり直す（TUTORIAL.html の指示）。 |
+| 422（`length_limit_unmet`） | 文字数の上限以下の案が得られなかった。2.0.0 より前の dev の記録では 307 件のうち 2 件。同じ依頼では同じ結果になるので、利用者に依頼を変えてもらう。 |
+| 504（`timeout`） | 2 つの出どころがある。API ハンドラが Sync_Timeout（既定 25 秒）以内に完了しなかったときと、API Gateway の統合タイムアウト（60 秒）を超えたとき。2.0.0 より前の dev の生成の応答時間は、中央値 0.88 秒、95 パーセンタイル 2.0 秒、最大 5.5 秒だった。多発するなら、メトリクス `ProcessingTime` と、Bedrock の状況を見る。処理が止まったままの Job は、回収ワーカーが 5 分ごとに `timeout` で終了させる。 |
 | 503（`model_unavailable`） | Bedrock を一時的に呼べない。`verify_model_access.py --env <env>` で確かめる。モデルのアクセス権限、リージョン、スロットリングを見る。`retryable` は true。 |
 | 503（`service_unavailable`）で、`/health` も 503 | 起動時の読み込みに失敗している。ログに `起動時に必要な項目を読み込めなかった: <項目名>` が出る。項目名は `model_id`、`platforms`、`style_presets`（SSM パラメータ）、`client_credentials_secret`（Secrets Manager）、`model`、`sync_timeout`（Lambda の環境変数）のどれか。値はログに出ない。該当の SSM パラメータやシークレットがあるか、Lambda の実行ロールに読む権限があるかを確かめる。起動時にだけ読み込むので、直したあとは、デプロイし直すなどして、新しい実行環境で試す【未検証】。 |
-| 404 | 存在しないパスか、存在しない（または削除済みの）Job、Candidate。API Gateway は存在しないパスも 404 にそろえている。 |
+| 422（`resource_limit_exceeded`） | Info（100 件）か Document（20 件）の件数の上限を超えた。利用者に、不要なものを消してもらう。Tag の 20 個の上限を超えたときは、入力の誤りとして 400（`invalid_request`）になる。 |
+| 409（`concurrent_update`） | 同じ Project や Event への同時の書き込み（更新、Info の登録、Event や Document の作成、削除）が競合して、3 回のやり直しでも解けなかった。DynamoDB のトランザクションの競合（`TransactionConflict`）も含む。`retryable` は true。少し待って送り直す。 |
+| 503（`service_unavailable`）で、`/health` は 200 | DynamoDB が一時的に使えない（スロットリングなど）か、Owner の削除を途中で止めた（「Owner 単位の削除の依頼に応える」）。`retryable` は true。少し待って送り直す。多発するなら、テーブルのメトリクス（スロットリング）を見る。 |
+| 404 | 存在しないパスか、存在しない（または削除済みの）Project、Event、Job、Candidate。別の API_Client や別の Owner_ID のデータも、存在しないものと同じ 404 になる。API Gateway は存在しないパスも 404 にそろえている。 |
 
 利用者から問い合わせがあったときは、Correlation_ID か `job_id` を聞いて、`search-by-correlation-id` か `search-by-job-id` で、どの操作で何が起きたかを探す。
 
@@ -622,11 +598,16 @@ aws logs get-query-results --region ap-northeast-1 --query-id "$QID"
 ---
 
 # 既知の制限
+- Event 検索（`GET /v1/events`）の並びは、Project をまたぐと、厳密な作成の新しい順にならない。
+- Info の key に使える文字は、文字（漢字、かな、英字など）、数字、`_`、半角の `-` と `~` に限る。key はパスにも入るので、パスの正規化やルーティングで別の意味に解釈されうる文字（半角の `.`、半角の空白、`(`、`+`、`;` などの半角の記号）と、全角の記号（`・`、`（` など）を含む key は 400 `invalid_request` になる。API Gateway が、日本語の key のパスを `event["path"]` に復号して渡すか、エンコードしたまま渡すかは、AWS 上で確かめていない【要確認】。どちらでも同じ結果になるよう作っている（復号されたときは、ハンドラが key に使えない文字をエンコードし直す）。dev に初めてデプロイしたときに、`PUT .../info/会場`、`PUT .../info/会場・アクセス`、`PUT .../info/a.b` が、それぞれ 201、400、400 になることを確かめる。`%2F` が `/` に復号されて届いたとき（`PUT .../info/a%2Fb`）も、key の残り全体を検証して 400 にする。`DELETE /v1/owners/{owner_id}` の `owner_id` は、Powertools と同じく API Gateway が復号したパスを渡す前提で読む（`owner_id` は `%` を含められるので、ハンドラでは復号し直さない）。ローカルの `--no-sam`（`local_gateway.py`）も、パスを復号してハンドラに渡す。dev では、日本語の `owner_id`（例: `利用者`）で Project を作り、`DELETE /v1/owners/%E5%88%A9%E7%94%A8%E8%80%85` の後にその Project が 404 になることも確かめる。
+- 生成のとき、同じ Project と Event の直近 50 件の案の本文を、重複を避けるためにモデルへの入力に入れる。この部分は背景資料の 12,000 文字の予算に数えないので、長い案の多い Project では、入力が大きくなり応答時間が延びることがある。
 
+- 生成のモデルを呼んでいる間（Sync_Timeout まで）に、その Project が削除され、しかも同じ間に削除ワーカー（1 時間ごと）が Project の根まで消し終えると、そのあとに保存した Generation_Job と Candidate が残ることがある。残った項目は根がないので API からは届かない（404）が、物理削除は保持期間の終了（削除ワーカーと TTL）まで遅れる。Job と Candidate の書き込みを Project の根の確認と同じトランザクションにすれば防げるが、書き込みの容量が 2 倍になるので、初版では行わない。
+- 削除ワーカーは、起動のたびにテーブルを先頭から Scan する。保持中の Job と Candidate が非常に多く（目安として数 GB）、1 回の起動（5 分）で Scan を終えられない規模になると、削除済みの Project と Event の配下を消すのが遅れる。そこまでの規模では、Scan の続きの位置を保存する仕組みか、削除の印の索引（GSI）が要る。期限切れの Job と Candidate は、TTL でも消える。
 - コールバック、PubSub、Content_Policy の本番実装（Guardrails）は、初版にない。Content_Policy は素通りの実装で、エラーコードだけを予約している。
 - アラームと運用者への通知（CloudWatch Alarms と SNS）は、初版にない。ログとメトリクスまでを作っている。
 - プロジェクト単位のレート制限は、初版にない。流量は API_Client 単位である。
 - `set-limits --rate-limit-per-second` は保存されるだけで、実際の 1 秒あたりの上限には使われない。上限は Usage Plan（`EnvConfig`）で決まる。
-- Nova Lite の出力を解析できず 500 になることが、dev の測定で約 2% あった。dev の記録では、失敗したシナリオは実行ごとに違った。提供者側で防ぐ手段は、初版にはない。
+- Nova Lite の出力を解析できず 500 になることが、2.0.0 より前の dev の測定で約 2% あった。そのときの記録では、失敗したシナリオは実行ごとに違った。提供者側で防ぐ手段は、初版にはない。
 - TLS 1.2 以上の強制は、独自ドメインを使うときだけ設定できる（`EnvConfig` の `api_domain_name`、`api_certificate_arn`）。API Gateway の既定のエンドポイントは HTTPS のみだが、TLS の最低バージョンは指定できない。
 - AZ の停止に対する実地確認（障害注入）は、していない（【要確認】）。

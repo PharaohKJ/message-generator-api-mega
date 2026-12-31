@@ -9,7 +9,7 @@ require "tmpdir"
 require_relative "../run_scenarios"
 
 class RunScenariosTest < Minitest::Test
-  ENV_TOKENS = { "TOKEN" => "secret-token", "TOKEN_NO_PERMISSION" => "t2", "TOKEN_OTHER" => "t3" }.freeze
+  ENV_TOKENS = { "TOKEN" => "secret-token", "TOKEN_OTHER" => "t3" }.freeze
 
   # 決めた応答を順に返し、受け取ったリクエストを記録する偽の HTTP 層
   class FakeHttp
@@ -65,9 +65,9 @@ class RunScenariosTest < Minitest::Test
       steps:
         - request:
             method: POST
-            path: /v1/generation-jobs
-            headers: {Authorization: "Bearer ${TOKEN}"}
-            body: {owner_id: "o-${RANDOM_ID}", idempotency_key: "${IDEMPOTENCY_KEY:k}"}
+            path: "/v1/projects/prj_1/generation-jobs?owner_id=o-${RANDOM_ID}"
+            headers: {Authorization: "Bearer ${TOKEN}", Idempotency-Key: "${IDEMPOTENCY_KEY:k}"}
+            body: {instruction: "告知する"}
           expect:
             status: 200
             json:
@@ -77,7 +77,7 @@ class RunScenariosTest < Minitest::Test
             n: {count_of: $.candidates}
         - request:
             method: GET
-            path: "/v1/generation-jobs/{job_id}"
+            path: "/v1/projects/prj_1/generation-jobs/{job_id}?owner_id=o-${RANDOM_ID}"
           expect:
             status: 200
             json:
@@ -90,8 +90,11 @@ class RunScenariosTest < Minitest::Test
                         [200, { "job_id" => "j/1", "count" => 3 }])
     code, out = run_yaml(yaml, http)
     assert_equal 0, code, out
-    assert_equal "http://x.test/v1/generation-jobs/j%2F1", http.requests[1][:uri].to_s
+    assert_match %r{\Ahttp://x\.test/v1/projects/prj_1/generation-jobs/j%2F1\?owner_id=o-\w+\z},
+                 http.requests[1][:uri].to_s
     assert_equal "Bearer secret-token", http.requests[0][:headers]["Authorization"]
+    assert_match(/\A[\h-]{36}\z/, http.requests[0][:headers]["Idempotency-Key"])
+    assert_match %r{\?owner_id=o-\w+\z}, http.requests[0][:uri].to_s
     refute_includes out, "secret-token"
   end
 
@@ -103,17 +106,61 @@ class RunScenariosTest < Minitest::Test
       category: idempotent_retry
       requirements: ["15.3"]
       steps:
-        - request: {method: POST, path: /v1/x, body: {idempotency_key: "${IDEMPOTENCY_KEY:k}"}}
+        - request: {method: POST, path: /v1/x, headers: {Idempotency-Key: "${IDEMPOTENCY_KEY:k}"}, body: {a: 1}}
           expect: {status: 200}
         - reuse_idempotency_key: k
           request: {method: POST, path: /v1/x, body: {a: 1}}
           expect: {status: 200}
+        - reuse_idempotency_key: other
+          request: {method: POST, path: /v1/x, body: {a: 1}}
+          expect: {status: 200}
     YAML
-    http = FakeHttp.new([200, {}], [200, {}])
+    http = FakeHttp.new([200, {}], [200, {}], [200, {}])
     code, = run_yaml(yaml, http)
     assert_equal 0, code
-    keys = http.requests.map { |r| JSON.parse(r[:payload])["idempotency_key"] }
+    keys = http.requests.map { |r| r[:headers]["Idempotency-Key"] }
     assert_equal keys[0], keys[1]
+    refute_equal keys[0], keys[2]
+    assert(http.requests.none? { |r| r[:payload].include?("idempotency_key") })
+  end
+
+  def test_put_and_patch_methods_are_sent_with_a_body
+    yaml = <<~YAML
+      name: s2b
+      description: d
+      operation: putProjectInfo
+      category: normal
+      requirements: ["1.1"]
+      steps:
+        - request: {method: PUT, path: "/v1/projects/p/info/会場?owner_id=o", body: {value: "公園"}}
+          expect: {status: 201}
+        - request: {method: PATCH, path: "/v1/projects/p", body: {name: "x"}}
+          expect: {status: 200}
+        - request: {method: DELETE, path: "/v1/projects/p/info/会場"}
+          expect: {status: 204}
+    YAML
+    http = FakeHttp.new([201, {}], [200, {}], [204, nil])
+    code, out = run_yaml(yaml, http)
+    assert_equal 0, code, out
+    assert_equal %w[PUT PATCH DELETE], http.requests.map { |r| r[:verb] }
+    assert_equal "/v1/projects/p/info/%E4%BC%9A%E5%A0%B4", http.requests[0][:uri].path
+    assert_equal({ "value" => "公園" }, JSON.parse(http.requests[0][:payload]))
+    assert_equal "application/json", http.requests[1][:headers]["Content-Type"]
+  end
+
+  def test_unknown_method_is_config_error
+    yaml = <<~YAML
+      name: s2c
+      description: d
+      operation: getHealth
+      category: normal
+      requirements: ["1.1"]
+      steps:
+        - request: {method: TRACE, path: /health}
+          expect: {status: 200}
+    YAML
+    code, = run_yaml(yaml, FakeHttp.new([200, {}]))
+    assert_equal 2, code
   end
 
   def test_shows_diff_for_status_error_code_and_fields
@@ -124,12 +171,12 @@ class RunScenariosTest < Minitest::Test
       category: invalid_input
       requirements: ["1.1"]
       steps:
-        - request: {method: POST, path: /v1/generation-jobs, body: {}}
+        - request: {method: POST, path: /v1/projects/prj_1/generation-jobs, body: {}}
           expect:
             status: 400
             json:
               $.error_code: validation_error
-              $.errors[*].field: {contains: owner_id}
+              $.errors[*].field: {contains: instruction}
     YAML
     http = FakeHttp.new([422, { "error_code" => "unprocessable", "message" => "m", "errors" => [{ "field" => "platform" }] }])
     code, out = run_yaml(yaml, http)

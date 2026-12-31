@@ -4,7 +4,7 @@ name: platforms_normal
 description: Platform の一覧に x、instagram、facebook（Platform ID は小文字）が含まれ、Platform_Profile の項目を持つ。
 operation: listPlatforms
 category: normal
-requirements: ["7.1", "7.3"]
+requirements: ["10.6"]
 steps:
   - request:
       method: GET
@@ -24,7 +24,7 @@ name: platforms_repeat_same_result
 description: 同じ操作を繰り返しても同じ件数の一覧が返る。
 operation: listPlatforms
 category: idempotent_retry
-requirements: ["7.1"]
+requirements: ["10.6"]
 steps:
   - request:
       method: GET
@@ -46,10 +46,10 @@ steps:
         $.items: {count: "{platform_count}"}
 ---
 name: platforms_auth_failure
-description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。
+description: トークンなしと不正なトークンは 401 になる。一覧は設定の内容で、API_Client ごとのデータを持たない。
 operation: listPlatforms
 category: auth_failure
-requirements: ["1.2", "1.4"]
+requirements: ["1.1"]
 steps:
   - request:
       method: GET
@@ -71,23 +71,12 @@ steps:
       json:
         $.error_code: unauthorized
         $.retryable: false
-  - request:
-      method: GET
-      path: /v1/platforms
-      headers:
-        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
-    gateway: true
-    expect:
-      status: 403
-      json:
-        $.error_code: forbidden
-        $.retryable: false
 ---
 name: style_presets_normal
 description: Style_Preset の一覧に既定の Style_Preset が 1 件だけあり、6 項目の Style_Parameters を持つ。
 operation: listStylePresets
 category: normal
-requirements: ["6.1", "6.6"]
+requirements: ["10.5", "10.6"]
 steps:
   - request:
       method: GET
@@ -113,7 +102,7 @@ name: style_presets_repeat_same_result
 description: 同じ操作を繰り返しても同じ件数の一覧が返る。
 operation: listStylePresets
 category: idempotent_retry
-requirements: ["6.1"]
+requirements: ["10.5"]
 steps:
   - request:
       method: GET
@@ -135,10 +124,10 @@ steps:
         $.items: {count: "{preset_count}"}
 ---
 name: style_presets_auth_failure
-description: トークンなしと不正なトークンは 401、権限のないトークンは 403 になる。
+description: トークンなしと不正なトークンは 401 になる。一覧は設定の内容で、API_Client ごとのデータを持たない。
 operation: listStylePresets
 category: auth_failure
-requirements: ["1.2", "1.4"]
+requirements: ["1.1"]
 steps:
   - request:
       method: GET
@@ -159,15 +148,4 @@ steps:
       status: 401
       json:
         $.error_code: unauthorized
-        $.retryable: false
-  - request:
-      method: GET
-      path: /v1/style-presets
-      headers:
-        Authorization: "Bearer ${TOKEN_NO_PERMISSION}"
-    gateway: true
-    expect:
-      status: 403
-      json:
-        $.error_code: forbidden
         $.retryable: false

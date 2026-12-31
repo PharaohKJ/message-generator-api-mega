@@ -11,36 +11,51 @@ from message_api.app.ports import StoredCandidate
 from message_api.app.references import reference_bodies, resolve_references
 from message_api.domain.enums import ErrorCode, ReferenceMethod
 from message_api.domain.errors import ApiError
-from message_api.domain.models import Candidate
+from message_api.domain.models import Candidate, Scope
 
 NOW = datetime(2025, 1, 1, tzinfo=UTC)
 
 
-def _stored(cid: str, body: str, client: str = "c1", owner: str = "o1", platform: str = "x"):
+SCOPE = Scope("c1", "o1")
+PID = "prj_1"
+
+
+def _stored(
+    cid: str, body: str, client: str = "c1", owner: str = "o1", platform: str = "x", pid: str = PID
+):
     cand = Candidate(candidate_id=cid, body=body, hashtags=(), length=len(body))
     return StoredCandidate(
         candidate=cand,
         client_id=client,
         owner_id=owner,
+        project_id=pid,
         job_id="j",
         platform=platform,
+        generation_mode=None,
         created_at=NOW,
     )
 
 
 class FakeRepo:
-    """get_candidate だけを持つフェイク。他の client は None を返す。"""
+    """get_candidate だけを持つフェイク。別の組・別の Project の Candidate は None を返す。"""
 
     def __init__(self, *stored: StoredCandidate) -> None:
         self._by_id = {s.candidate.candidate_id: s for s in stored}
 
-    def get_candidate(self, candidate_id: str, client_id: str):
+    def get_candidate(self, scope: Scope, project_id: str, candidate_id: str):
         s = self._by_id.get(candidate_id)
-        return s if s is not None and s.client_id == client_id else None
+        if s is None:
+            return None
+        same = (s.client_id, s.owner_id, s.project_id) == (
+            scope.client_id,
+            scope.owner_id,
+            project_id,
+        )
+        return s if same else None
 
 
 def _resolve(repo, inputs):
-    return resolve_references(repo, client_id="c1", owner_id="o1", inputs=inputs)
+    return resolve_references(repo, SCOPE, PID, inputs=inputs)
 
 
 def test_resolves_candidate_and_direct_in_order() -> None:
@@ -60,6 +75,7 @@ def test_missing_and_foreign_candidates_have_same_shape() -> None:
     repo = FakeRepo(
         _stored("other-owner", "a", owner="o2"),
         _stored("other-client", "b", client="c2"),
+        _stored("other-project", "d", pid="prj_2"),
         _stored("ok", "c"),
     )
     with pytest.raises(ApiError) as exc:
@@ -70,6 +86,7 @@ def test_missing_and_foreign_candidates_have_same_shape() -> None:
                 ReferenceInput(candidate_id="ok"),
                 ReferenceInput(candidate_id="other-owner"),
                 ReferenceInput(candidate_id="other-client"),
+                ReferenceInput(candidate_id="other-project"),
             ],
         )
     err = exc.value.error
@@ -79,6 +96,7 @@ def test_missing_and_foreign_candidates_have_same_shape() -> None:
         "reference_messages[0].candidate_id",
         "reference_messages[2].candidate_id",
         "reference_messages[3].candidate_id",
+        "reference_messages[4].candidate_id",
     ]
     # 存在しない場合と他の組の場合で理由の形が同じ
     assert {i.reason.split(" ", 2)[2] for i in err.errors} == {"は見つかりません"}

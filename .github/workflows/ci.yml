@@ -71,7 +71,7 @@ jobs:
       - name: Test_Scenario を Mock_Model で実行する
         run: |
           set -euo pipefail
-          export TOKEN=ci-token-main TOKEN_NO_PERMISSION=ci-token-noperm TOKEN_OTHER=ci-token-other
+          export TOKEN=ci-token-main TOKEN_OTHER=ci-token-other
           export API_PORT=3000 MOTO_PORT=5555
           verification/local/start_local.sh --no-sam > start_local.log 2>&1 &
           START_PID=$!

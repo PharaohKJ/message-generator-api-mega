@@ -1,0 +1,2125 @@
+# 認証の失敗（すべての /v1 の操作）と、Owner と API_Client の分離。
+# 操作ごとの許可はない。認証できた API_Client は、すべての操作を呼べる。各操作の auth_failure は、
+# 401 の確認と、別の API_Client（TOKEN_OTHER）が TOKEN の API_Client のデータに届かないことの確認を持つ。
+# 401 のステップは API Gateway の応答に依存するので gateway: true を付ける。
+name: create_project_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）が作った Project は、TOKEN の API_Client からは読めず（404）、一覧にも現れない。
+operation: createProject
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    body: &id001 {name: 企画}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {name: 別の企画}
+  expect: {status: 201}
+  capture: {other_project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{other_project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: list_projects_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）の一覧に、TOKEN の API_Client の Project が現れない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: listProjects
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+---
+name: get_project_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project を読めない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: getProject
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: update_project_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project を書き換えられない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: updateProject
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    body: &id001 {name: 企画}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {name: 乗っ取り}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 夏祭り}
+---
+name: delete_project_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project を削除できない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: deleteProject
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 夏祭り}
+---
+name: search_events_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）の Tag 検索に、TOKEN の API_Client の Event が現れない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: searchEvents
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/events?owner_id=owner-${RANDOM_ID}&tag=live'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+---
+name: create_event_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project に Event
+  を作れない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: createEvent
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}
+    body: &id001 {name: 前夜祭}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {name: 割り込み}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: list_events_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project の Event
+  を一覧できない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: listEvents
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: get_event_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event を読めない。同じ owner_id
+  を指定しても、存在しないものと同じ扱いになる。
+operation: getEvent
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: update_event_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event を書き換えられない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: updateEvent
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    body: &id001 {name: 前夜祭}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}/events/{event_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {name: 乗っ取り}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 前夜祭}
+---
+name: delete_event_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event を削除できない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: deleteEvent
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/events/evt_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/events/{event_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 前夜祭}
+---
+name: list_project_info_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project の Info を一覧できない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: listProjectInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/info?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: get_project_info_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project の Info を読めない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: getProjectInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: put_project_info_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project の Info を書き換えられない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: putProjectInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    body: &id001 {value: 公園}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {value: 乗っ取り}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: 中央公園}
+---
+name: delete_project_info_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project の Info を削除できない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: deleteProjectInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: 中央公園}
+---
+name: list_event_info_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event の Info を一覧できない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: listEventInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x/info?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: get_event_info_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event の Info を読めない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: getEventInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: put_event_info_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event の Info を書き換えられない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: putEventInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    body: &id001 {value: 公園}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PUT
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {value: 乗っ取り}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: 中央公園}
+---
+name: delete_event_info_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event の Info を削除できない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: deleteEventInfo
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/events/evt_x/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 中央公園}
+  expect: {status: 201}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.value: 中央公園}
+---
+name: create_project_document_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project に Document
+  を作れない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: createProjectDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}
+    body: &id001 {title: 説明, body: 本文}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {title: 割り込み, body: x}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: list_project_documents_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project の Document
+  を一覧できない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: listProjectDocuments
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {title: 説明, body: 毎年の夏祭りです}
+  expect: {status: 201}
+  capture: {document_id: $.document_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: get_project_document_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project の Document
+  を読めない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: getProjectDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {title: 説明, body: 毎年の夏祭りです}
+  expect: {status: 201}
+  capture: {document_id: $.document_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: update_project_document_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project の Document
+  を書き換えられない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: updateProjectDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    body: &id001 {title: 説明}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {title: 説明, body: 毎年の夏祭りです}
+  expect: {status: 201}
+  capture: {document_id: $.document_id}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {title: 乗っ取り}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.title: 説明}
+---
+name: delete_project_document_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project の Document
+  を削除できない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: deleteProjectDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {title: 説明, body: 毎年の夏祭りです}
+  expect: {status: 201}
+  capture: {document_id: $.document_id}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.title: 説明}
+---
+name: create_event_document_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event に Document
+  を作れない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: createEventDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}
+    body: &id001 {title: 説明, body: 本文}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events/{event_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {title: 割り込み, body: x}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: list_event_documents_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event の Document
+  を一覧できない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: listEventDocuments
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events/{event_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {title: 説明, body: 毎年の夏祭りです}
+  expect: {status: 201}
+  capture: {document_id: $.document_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: get_event_document_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event の Document
+  を読めない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: getEventDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events/{event_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {title: 説明, body: 毎年の夏祭りです}
+  expect: {status: 201}
+  capture: {document_id: $.document_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: update_event_document_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event の Document
+  を書き換えられない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: updateEventDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    body: &id001 {title: 説明}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events/{event_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {title: 説明, body: 毎年の夏祭りです}
+  expect: {status: 201}
+  capture: {document_id: $.document_id}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}/events/{event_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {title: 乗っ取り}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.title: 説明}
+---
+name: delete_event_document_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Event の Document
+  を削除できない。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: deleteEventDocument
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/projects/prj_x/events/evt_x/documents/doc_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events/{event_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {title: 説明, body: 毎年の夏祭りです}
+  expect: {status: 201}
+  capture: {document_id: $.document_id}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/events/{event_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}/documents/{document_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.title: 説明}
+---
+name: create_generation_job_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Project で生成できない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: createGenerationJob
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs?owner_id=owner-${RANDOM_ID}
+    body: &id001 {instruction: 告知する}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {instruction: 告知する}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: get_generation_job_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Generation_Job を読めない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: getGenerationJob
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/generation-jobs/job_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/generation-jobs/job_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 開催を告知する}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, candidate_id: '$.candidates[0].candidate_id'}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: create_regeneration_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Generation_Job を再生成できない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: createRegeneration
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs/job_x/regenerations?owner_id=owner-${RANDOM_ID}
+    body: &id001 {}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects/prj_x/generation-jobs/job_x/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+    body: *id001
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 開催を告知する}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, candidate_id: '$.candidates[0].candidate_id'}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.status: succeeded}
+---
+name: search_candidates_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の生成履歴を検索できない。同じ owner_id
+  を指定しても、存在しないものと同じ扱いになる。
+operation: searchCandidates
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/candidates?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 開催を告知する}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, candidate_id: '$.candidates[0].candidate_id'}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: get_candidate_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）は、TOKEN の API_Client の Candidate を読めない。同じ
+  owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: getCandidate
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: GET, path: '/v1/projects/prj_x/candidates/cand_x?owner_id=owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/candidates/cand_x?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 開催を告知する}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, candidate_id: '$.candidates[0].candidate_id'}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/candidates/{candidate_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: delete_owner_data_auth_failure
+description: トークンなしと不正なトークンは 401 になる。別の API_Client（TOKEN_OTHER）が同じ owner_id を削除しても、TOKEN の API_Client
+  の Project は残る。同じ owner_id を指定しても、存在しないものと同じ扱いになる。
+operation: deleteOwnerData
+category: auth_failure
+requirements: ['1.1', '1.2']
+steps:
+- request: {method: DELETE, path: '/v1/owners/owner-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  gateway: true
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.retryable: false
+      $.job_id: null
+      $.errors: {count: 0}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 202
+    json: {$.owner_id: 'owner-${RANDOM_ID}'}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 夏祭り}
+---
+name: auth_token_is_not_shown_in_errors
+description: 認証の失敗の応答に、送ったトークンを含めない。
+operation: listProjects
+category: behavior
+requirements: ['1.1', '18.2']
+steps:
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer invalid-token-${RANDOM_ID}'}
+  expect:
+    status: 401
+    json:
+      $.error_code: unauthorized
+      $.message: {not_contains: invalid-token-}
+---
+name: auth_owner_id_rules_apply_to_every_v1_operation
+description: 'owner_id がない、または # を含むと、どの /v1 の操作でも 400 になる。'
+operation: getProject
+category: behavior
+requirements: ['1.3']
+steps:
+- request:
+    method: GET
+    path: /v1/projects/prj_x
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?owner_id=a%23b
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?owner_id=ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?owner_id=oooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/events?tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects/prj_x/candidates
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+---
+name: auth_other_client_sees_nothing
+description: 別の API_Client は、同じ Owner_ID を指定しても、TOKEN の API_Client のデータを読めず、書き換えられず、削除できない（404）。
+operation: getProject
+category: behavior
+requirements: ['1.2', '1.4', '1.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {name: 乗っ取り}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {value: x}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 夏祭り}

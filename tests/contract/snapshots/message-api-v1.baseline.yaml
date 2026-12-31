@@ -1,16 +1,28 @@
 openapi: 3.0.3
 info:
   title: Message_API
-  version: 1.0.0
+  version: 2.1.0
   description: |
-    イベントに関するメッセージ（初版は SNS 投稿文）を生成・校正する API のメジャーバージョン 1 の定義（スケルトン）。
-
-    - ヘルスチェックを除くすべてのパスは `/v1` から始める（要件 17.5）。
-    - 同じメジャーバージョンの中では、項目・値の選択肢の追加だけで拡張する（要件 17.6）。
-    - 入力の文字数の上限と下限は、Unicode コードポイントの数で判定する（要件 14.10）。
+    プロジェクト・イベントの情報と、呼び出し側の指示文から、シェア用の文章（初版は SNS 投稿文）を
+    生成・校正する API。
+    - Project と Event を作り、それぞれに Info（key と value）、Document（説明文）、検索用の Tag を付ける。
+    - 生成は、Project（と任意の Event）の情報を背景資料にして、呼び出し側の `instruction` に沿った文章を作る。
+    - ヘルスチェックを除くすべてのパスは `/v1` から始める。この `/v1` は URL の世代を表す。
+      `info.version` のメジャーバージョンとは一致するとは限らない（2.0.0 でも `/v1` のまま）。
+      既存の入出力を壊す変更をしてメジャーバージョンを上げるときに、旧版と併存させるなら `/v2` を使う。
+    - 以後、インタフェースを変えるときは `info.version` を同じ変更の中で更新する。
+      項目や値の選択肢の追加は minor、既存の入出力を壊す変更は major を上げる。
+    - 認証できた API_Client は、すべての操作を呼べる（操作ごとの許可はない）。データは API_Client と
+      `owner_id` の組で分ける。別の API_Client が作ったデータは、同じ `owner_id` を指定しても読めず、
+      書き換えられず、削除できない（存在しないものと同じ 404 になり、一覧と検索にも現れない）。
+    - すべての `/v1` の操作で、クエリパラメータ `owner_id`（1〜128 文字）が必須。ただし
+      `DELETE /v1/owners/{owner_id}` はパスで受け、`GET /v1/platforms` と `GET /v1/style-presets` は不要。
+    - 入力の文字数の上限と下限は、Unicode コードポイントの数で判定する。
       `minLength` / `maxLength` はコードポイント単位の文字数を表す。
     - 日時はタイムゾーン付きの ISO 8601 形式（`format: date-time`）で受け渡す。
-    - HTTP ステータスが 4xx または 5xx の応答は、すべて共通のエラー形式（`ErrorResponse`）で返す（要件 14.1）。
+    - 一覧は `items` と、次のページがあるときだけ `next_cursor` を持つ。`limit` と `cursor` で進める。
+    - パスの ID の形が不正なものは、存在しないものと同じ 404 にする。
+    - HTTP ステータスが 4xx または 5xx の応答は、すべて共通のエラー形式（`ErrorResponse`）で返す。
 servers:
   - url: https://api.example.com
     description: プレースホルダ。環境ごとの接続先は IaC の出力で決まる。
@@ -21,13 +33,20 @@ tags:
     description: 稼働の確認
   - name: catalog
     description: Platform と Style_Preset の一覧
+  - name: projects
+    description: Project の CRUD と Tag 検索
+  - name: events
+    description: Event の CRUD と Tag 検索
+  - name: info
+    description: Project と Event の Info（key と value）
+  - name: documents
+    description: Project と Event の Document（説明文）
   - name: generation-jobs
     description: 生成・校正・再生成と Generation_Job の取得
   - name: candidates
-    description: これまでに提示した文章（Message_History）
+    description: これまでに提示した文章（生成履歴）
   - name: owners
     description: Owner_ID 単位のデータ削除
-
 paths:
   /health:
     get:
@@ -58,7 +77,7 @@ paths:
       operationId: listPlatforms
       tags: [catalog]
       summary: Platform の一覧の取得
-      description: 必要な権限は platforms:read。
+      description: 投稿先（Platform）と、その文字数とハッシュタグ数の上限の一覧。設定の内容で、`owner_id` は不要。
       responses:
         "200":
           description: 提供しているすべての Platform。
@@ -82,7 +101,7 @@ paths:
       operationId: listStylePresets
       tags: [catalog]
       summary: Style_Preset の一覧の取得
-      description: 必要な権限は style_presets:read。
+      description: Style_Preset の一覧。設定の内容で、`owner_id` は不要。
       responses:
         "200":
           description: 提供しているすべての Style_Preset。
@@ -101,18 +120,1054 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
-  /v1/generation-jobs:
+  /v1/projects:
+    post:
+      operationId: createProject
+      tags: [projects]
+      summary: Project の作成
+      description: |
+        Project を作る。`tags` と、最初の `info`（key: value のオブジェクト）も同時に登録できる。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectCreate"
+      responses:
+        "201":
+          description: 作成した Project。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    get:
+      operationId: listProjects
+      tags: [projects]
+      summary: Project の一覧・Tag 検索
+      description: |
+        Owner の Project を新しい順に返す。`tag` を指定すると、すべての Tag を持つ Project だけに絞る（AND）。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/TagQuery"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Project のページ。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProjectPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}:
+    get:
+      operationId: getProject
+      tags: [projects]
+      summary: Project の取得
+      description: |
+        Project を返す。削除済みの Project と、別の Owner または別の API_Client の Project は 404。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Project。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    patch:
+      operationId: updateProject
+      tags: [projects]
+      summary: Project の更新
+      description: |
+        部分更新。渡さない項目は変えない。`tags` を渡すと置き換える。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ProjectUpdate"
+      responses:
+        "200":
+          description: 更新後の Project。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Project"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      operationId: deleteProject
+      tags: [projects]
+      summary: Project の削除
+      description: |
+        Project を削除の対象にする。配下の Event、Info、Document、Tag は取得できなくなり、物理削除は後で行う。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "204":
+          description: 削除した。本文はない。
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/events:
+    get:
+      operationId: searchEvents
+      tags: [events]
+      summary: Event の Tag 検索（Owner 全体）
+      description: |
+        Owner のすべての Project をまたいで、`tag` をすべて持つ Event を探す（AND、1 個以上必須）。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/TagQuery"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Event のページ。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/events:
+    post:
+      operationId: createEvent
+      tags: [events]
+      summary: Event の作成
+      description: |
+        Project の配下に Event を作る。`ends_at` は `starts_at` 以降でなければならない。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventCreate"
+      responses:
+        "201":
+          description: 作成した Event。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    get:
+      operationId: listEvents
+      tags: [events]
+      summary: Event の一覧・Tag 検索
+      description: |
+        Project の Event を新しい順に返す。`tag` で絞り込める（AND）。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/TagQuery"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Event のページ。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EventPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/events/{event_id}:
+    get:
+      operationId: getEvent
+      tags: [events]
+      summary: Event の取得
+      description: |
+        Event を返す。`project_id` が Event の Project と一致しないときと、削除済みの Event は 404。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Event。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    patch:
+      operationId: updateEvent
+      tags: [events]
+      summary: Event の更新
+      description: |
+        部分更新。`null` を渡せるのは `starts_at` と `ends_at` だけ（日時を消す）。変更後の組み合わせで `ends_at` が `starts_at` より前なら 400。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EventUpdate"
+      responses:
+        "200":
+          description: 更新後の Event。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      operationId: deleteEvent
+      tags: [events]
+      summary: Event の削除
+      description: |
+        Event と、その Info、Document、Tag を削除の対象にする。生成の履歴は残る。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "204":
+          description: 削除した。本文はない。
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/info:
+    get:
+      operationId: listProjectInfo
+      tags: [info]
+      summary: Project の Info の一覧
+      description: |
+        Project の Info を key の昇順で返す。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Info の一覧。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/info/{key}:
+    get:
+      operationId: getProjectInfo
+      tags: [info]
+      summary: Project の Info の取得
+      description: |
+        `key` は URL エンコードして渡す。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/InfoKey"
+      responses:
+        "200":
+          description: Info。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    put:
+      operationId: putProjectInfo
+      tags: [info]
+      summary: Project の Info の登録
+      description: |
+        同じ `key` があれば上書きする（新規は 201、上書きは 200）。件数の上限を超えると 422 resource_limit_exceeded。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/InfoKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InfoPut"
+      responses:
+        "201":
+          description: 新しく登録した Info。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoItem"
+        "200":
+          description: 上書きした Info。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      operationId: deleteProjectInfo
+      tags: [info]
+      summary: Project の Info の削除
+      description: |
+        Info を削除する（その場で物理削除）。存在しなければ 404。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/InfoKey"
+      responses:
+        "204":
+          description: 削除した。本文はない。
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/events/{event_id}/info:
+    get:
+      operationId: listEventInfo
+      tags: [info]
+      summary: Event の Info の一覧
+      description: |
+        Event の Info を key の昇順で返す。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Info の一覧。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/events/{event_id}/info/{key}:
+    get:
+      operationId: getEventInfo
+      tags: [info]
+      summary: Event の Info の取得
+      description: |
+        `key` は URL エンコードして渡す。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/InfoKey"
+      responses:
+        "200":
+          description: Info。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    put:
+      operationId: putEventInfo
+      tags: [info]
+      summary: Event の Info の登録
+      description: |
+        同じ `key` があれば上書きする（新規は 201、上書きは 200）。件数の上限を超えると 422 resource_limit_exceeded。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/InfoKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InfoPut"
+      responses:
+        "201":
+          description: 新しく登録した Info。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoItem"
+        "200":
+          description: 上書きした Info。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoItem"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      operationId: deleteEventInfo
+      tags: [info]
+      summary: Event の Info の削除
+      description: |
+        Info を削除する（その場で物理削除）。存在しなければ 404。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/InfoKey"
+      responses:
+        "204":
+          description: 削除した。本文はない。
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/documents:
+    post:
+      operationId: createProjectDocument
+      tags: [documents]
+      summary: Project の Document の作成
+      description: |
+        説明文などの文章を登録する。1 件 10,000 文字まで、20 件まで。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentCreate"
+      responses:
+        "201":
+          description: 作成した Document。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    get:
+      operationId: listProjectDocuments
+      tags: [documents]
+      summary: Project の Document の一覧
+      description: |
+        古い順に返す。各件は本文の代わりに `body_length` を持つ。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+      responses:
+        "200":
+          description: Document の一覧。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/documents/{document_id}:
+    get:
+      operationId: getProjectDocument
+      tags: [documents]
+      summary: Project の Document の取得
+      description: |
+        Document を `body` つきで返す。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Document。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    patch:
+      operationId: updateProjectDocument
+      tags: [documents]
+      summary: Project の Document の更新
+      description: |
+        部分更新。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/DocumentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentUpdate"
+      responses:
+        "200":
+          description: 更新後の Document。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      operationId: deleteProjectDocument
+      tags: [documents]
+      summary: Project の Document の削除
+      description: |
+        Document を削除する（その場で物理削除）。存在しなければ 404。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "204":
+          description: 削除した。本文はない。
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/events/{event_id}/documents:
+    post:
+      operationId: createEventDocument
+      tags: [documents]
+      summary: Event の Document の作成
+      description: |
+        説明文などの文章を登録する。1 件 10,000 文字まで、20 件まで。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentCreate"
+      responses:
+        "201":
+          description: 作成した Document。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    get:
+      operationId: listEventDocuments
+      tags: [documents]
+      summary: Event の Document の一覧
+      description: |
+        古い順に返す。各件は本文の代わりに `body_length` を持つ。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+      responses:
+        "200":
+          description: Document の一覧。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/events/{event_id}/documents/{document_id}:
+    get:
+      operationId: getEventDocument
+      tags: [documents]
+      summary: Event の Document の取得
+      description: |
+        Document を `body` つきで返す。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "200":
+          description: Document。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    patch:
+      operationId: updateEventDocument
+      tags: [documents]
+      summary: Event の Document の更新
+      description: |
+        部分更新。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/DocumentId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentUpdate"
+      responses:
+        "200":
+          description: 更新後の Document。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Document"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      operationId: deleteEventDocument
+      tags: [documents]
+      summary: Event の Document の削除
+      description: |
+        Document を削除する（その場で物理削除）。存在しなければ 404。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/EventId"
+        - $ref: "#/components/parameters/DocumentId"
+      responses:
+        "204":
+          description: 削除した。本文はない。
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+  /v1/projects/{project_id}/generation-jobs:
     post:
       operationId: createGenerationJob
       tags: [generation-jobs]
       summary: 生成・校正の依頼
       description: |
-        Generation_Mode（generate / from_bullets / proofread）で処理を分ける。必要な権限は jobs:create。
-        Generation_Mode ごとの必須項目は次のとおり。
-
-        - generate: event_info（event_name を含む）
-        - from_bullets: bullet_points（event_info は任意）
-        - proofread: draft_message（候補数の指定にかかわらず Candidate は 1 件）
+        Project の情報（Info、Document）と、呼び出し側の `instruction` をもとに投稿文を作る。
+        `event_id` を渡すと、その Event の情報も使う。
+        処理の種類は本文で決まる。
+        - `bullet_points` も `draft_message` もない: generate（`instruction` が必須）
+        - `bullet_points` がある: from_bullets（`instruction` が必須）
+        - `draft_message` がある: proofread（`instruction` は校正の方針として任意）
+        `bullet_points` と `draft_message` は同時に指定できない。
+        廃止した項目と未知の項目は 400 invalid_request になる。
+        `Idempotency-Key` ヘッダは任意。同じキーで同じ本文を再送すると、前の結果を返す。
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -146,20 +1201,23 @@ paths:
           $ref: "#/components/responses/InternalServerError"
         "504":
           $ref: "#/components/responses/GatewayTimeout"
-
-  /v1/generation-jobs/{job_id}:
+  /v1/projects/{project_id}/generation-jobs/{job_id}:
     get:
       operationId: getGenerationJob
       tags: [generation-jobs]
       summary: Generation_Job の取得
       description: |
         取得した時点の状態を持つ Result_Envelope を返す。状態が queued / processing / failed のときも
-        HTTP ステータスは 200 で、状態とエラーは本文で示す（要件 2.6、17.4）。必要な権限は jobs:read。
+        HTTP ステータスは 200 で、状態とエラーは本文で示す。
       parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
         - $ref: "#/components/parameters/JobId"
       responses:
         "200":
           $ref: "#/components/responses/EnvelopeOk"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -172,17 +1230,19 @@ paths:
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
           $ref: "#/components/responses/InternalServerError"
-
-  /v1/generation-jobs/{job_id}/regenerations:
+  /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations:
     post:
       operationId: createRegeneration
       tags: [generation-jobs]
       summary: 再生成の依頼
       description: |
         元の Generation_Job（状態が succeeded のもの）を親にして、新しい Generation_Job を作る。
-        必要な権限は jobs:regenerate。
+        本文の項目はすべて任意（`{}` でよい）。`instruction` は追加の指示になる。
       parameters:
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
         - $ref: "#/components/parameters/JobId"
+        - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
         required: true
         content:
@@ -216,75 +1276,23 @@ paths:
           $ref: "#/components/responses/InternalServerError"
         "504":
           $ref: "#/components/responses/GatewayTimeout"
-
-  /v1/candidates:
+  /v1/projects/{project_id}/candidates:
     get:
       operationId: searchCandidates
       tags: [candidates]
-      summary: Message_History の検索（これまでに提示した文章の一覧）
+      summary: 生成履歴（Candidate の一覧）の検索
       description: |
-        呼び出し元の API_Client と指定した Owner_ID に属する Candidate を、作成日時の新しい順に返す。
-        該当がなければ空の一覧を返す。必要な権限は candidates:read。
+        Project の Candidate を作成日時の新しい順に返す。該当がなければ空の一覧を返す。
       parameters:
-        - name: owner_id
-          in: query
-          required: true
-          description: Owner_ID。
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 128
-        - name: platform
-          in: query
-          required: false
-          description: Platform の ID（完全一致）。
-          schema:
-            $ref: "#/components/schemas/PlatformId"
-        - name: event_ref
-          in: query
-          required: false
-          description: Event_Ref（完全一致）。
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 100
-        - name: created_from
-          in: query
-          required: false
-          description: 作成日時の範囲の開始日時（この日時を含む）。タイムゾーン付きの ISO 8601 形式。
-          schema:
-            type: string
-            format: date-time
-        - name: created_to
-          in: query
-          required: false
-          description: 作成日時の範囲の終了日時（この日時を含む）。開始日時より前の値は invalid_request になる。
-          schema:
-            type: string
-            format: date-time
-        - name: keyword
-          in: query
-          required: false
-          description: 本文に含まれる文字列（部分一致）。Unicode コードポイント単位で 1 文字以上 100 文字以下。
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 100
-        - name: limit
-          in: query
-          required: false
-          description: 1 ページあたりの件数。
-          schema:
-            type: integer
-            minimum: 1
-            maximum: 100
-            default: 20
-        - name: cursor
-          in: query
-          required: false
-          description: 前のページの next_cursor。発行した検索と同じ API_Client、Owner_ID、検索条件でだけ使える。
-          schema:
-            type: string
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/FilterEventId"
+        - $ref: "#/components/parameters/FilterPlatform"
+        - $ref: "#/components/parameters/CreatedFrom"
+        - $ref: "#/components/parameters/CreatedTo"
+        - $ref: "#/components/parameters/Keyword"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
           description: 検索結果のページ。
@@ -298,28 +1306,25 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
           $ref: "#/components/responses/InternalServerError"
-
-  /v1/candidates/{candidate_id}:
+  /v1/projects/{project_id}/candidates/{candidate_id}:
     get:
       operationId: getCandidate
       tags: [candidates]
       summary: Candidate の取得
-      description: 必要な権限は candidates:read。
+      description: |
+        その Project の Candidate を返す。ほかの Project の Candidate は 404。
       parameters:
-        - name: candidate_id
-          in: path
-          required: true
-          description: Candidate_ID。
-          schema:
-            type: string
-            minLength: 1
-            maxLength: 128
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/ProjectId"
+        - $ref: "#/components/parameters/CandidateId"
       responses:
         "200":
           description: Candidate。
@@ -327,6 +1332,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CandidateRecord"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -339,7 +1346,6 @@ paths:
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
           $ref: "#/components/responses/InternalServerError"
-
   /v1/owners/{owner_id}:
     delete:
       operationId: deleteOwnerData
@@ -348,7 +1354,9 @@ paths:
       description: |
         呼び出し元の API_Client に属する、指定した Owner_ID のデータだけを削除の対象にする。
         受け付けた時点で取得・検索・参照の対象から外し、物理削除は受付から 24 時間以内に行う。
-        必要な権限は owners:delete。
+        受付の処理を最後まで終えられなかったとき（処理の時間切れ、同時の書き込みとの競合が続いたとき）は
+        503 service_unavailable（retryable=true）を返す。それまでに受け付けた分は取り消さないので、
+        同じ要求を送り直すと残りを受け付ける。
       parameters:
         - name: owner_id
           in: path
@@ -377,15 +1385,49 @@ paths:
           $ref: "#/components/responses/ServiceUnavailable"
         "500":
           $ref: "#/components/responses/InternalServerError"
-
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
-      description: "API_Client ごとに発行した秘密トークンを Authorization ヘッダの bearer トークンで渡す。/health を除くすべての操作で必須。"
-
+      description: "API_Client ごとに発行した秘密トークンを Authorization ヘッダの bearer トークンで渡す。/health を除くすべての操作で必須。操作ごとの許可はなく、認証できればすべての操作を呼べる。"
   parameters:
+    OwnerId:
+      name: owner_id
+      in: query
+      required: true
+      description: Owner_ID。Unicode コードポイント単位で 1 文字以上 128 文字以下。`#` と制御文字は使えない。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    ProjectId:
+      name: project_id
+      in: path
+      required: true
+      description: Project_ID（`prj_` で始まる）。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    EventId:
+      name: event_id
+      in: path
+      required: true
+      description: Event_ID（`evt_` で始まる）。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    DocumentId:
+      name: document_id
+      in: path
+      required: true
+      description: Document_ID（`doc_` で始まる）。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
     JobId:
       name: job_id
       in: path
@@ -395,14 +1437,126 @@ components:
         type: string
         minLength: 1
         maxLength: 128
-
+    CandidateId:
+      name: candidate_id
+      in: path
+      required: true
+      description: Candidate_ID。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    InfoKey:
+      name: key
+      in: path
+      required: true
+      description: |
+        Info の key。URL エンコードして渡す（日本語も可）。1〜100 文字。
+        使える文字は、文字（漢字、かな、英字など。全角を含む）、数字、`_`、半角の `-` と `~` だけ。
+        key はパスの 1 セグメントに入るので、パスの正規化やルーティングで別の意味に解釈されうる文字は
+        使えない。半角の `.`（`.` と `..` の key はパスの正規化で取り除かれ、親の Project や Event の
+        操作として届く）、半角の空白（`%20` と `+` のどちらで送るかがクライアントで分かれる）、ほかの
+        半角の記号（`( ) ! * ' : @ , ; = + & $ < > [ ] { } | ^` など）、全角の記号（`・`、`（`、`）`、
+        `、`、`〜`、`！` など）、全角の空白、`/`、`%`、`#`、`?`、制御文字などは使えない。使えない文字を
+        含む key は、パスが復号されて届いても、404 ではなく 400 invalid_request（`errors` の
+        `field` は `key`）になる。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+    Limit:
+      name: limit
+      in: query
+      required: false
+      description: 1 ページあたりの件数。
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: 前のページの next_cursor。発行した一覧と同じ API_Client、Owner_ID、操作、検索条件でだけ使える。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 4096
+    TagQuery:
+      name: tag
+      in: query
+      required: false
+      description: |
+        検索用の Tag。複数指定すると、すべてを持つものだけに絞る（AND。5 個まで）。
+        `GET /v1/events` では 1 個以上が必須。大文字小文字と全角半角、先頭の `#` は区別しない。
+      style: form
+      explode: true
+      schema:
+        type: array
+        maxItems: 5
+        items:
+          type: string
+          minLength: 1
+          maxLength: 50
+    FilterEventId:
+      name: event_id
+      in: query
+      required: false
+      description: この Event の生成履歴だけに絞る。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+    FilterPlatform:
+      name: platform
+      in: query
+      required: false
+      description: Platform の ID（完全一致）。
+      schema:
+        $ref: "#/components/schemas/PlatformId"
+    CreatedFrom:
+      name: created_from
+      in: query
+      required: false
+      description: 作成日時の範囲の開始日時（この日時を含む）。タイムゾーン付きの ISO 8601 形式。
+      schema:
+        type: string
+        format: date-time
+    CreatedTo:
+      name: created_to
+      in: query
+      required: false
+      description: 作成日時の範囲の終了日時（この日時を含む）。開始日時より前の値は invalid_request になる。
+      schema:
+        type: string
+        format: date-time
+    Keyword:
+      name: q
+      in: query
+      required: false
+      description: 本文に含まれる文字列（部分一致）。Unicode コードポイント単位で 1 文字以上 200 文字以下。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 200
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        再送を見分けるキー（任意）。大文字と小文字を区別する。1 文字以上 255 文字以下。
+        同じキーで同じ本文を再送すると前の結果を返し、本文が違うと 409 idempotency_key_conflict になる。
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
   headers:
     RetryAfter:
       description: 再送できるまでの秒数（1 以上の整数）。
       schema:
         type: integer
         minimum: 1
-
   responses:
     EnvelopeOk:
       description: |
@@ -415,44 +1569,50 @@ components:
     EnvelopeAccepted:
       description: |
         Job_ID と現在の状態（queued または processing）を持つ Result_Envelope。
-        処理中の Generation_Job への再送（要件 15.5）、または将来版の非同期の返し方で使う。
+        処理中の Generation_Job への再送で返す。
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ResultEnvelope"
     BadRequest:
       description: |
-        入力の検証の失敗。error_code は invalid_request、unsupported_value、unsupported_delivery_mode、
-        unknown_style_preset、reference_not_found、candidate_not_in_parent_job のいずれか。
+        入力の検証の失敗（`owner_id` がない、未知の項目、範囲外の値、不正なカーソル、不正な Tag、
+        廃止した項目など）。error_code は invalid_request、unsupported_value、unknown_style_preset、
+        reference_not_found、candidate_not_in_parent_job のいずれか。
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Unauthorized:
-      description: 認証情報がない、または無効（error_code は unauthorized、retryable=false）。
+      description: 認証情報がない、または無効（error_code は unauthorized）。
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Forbidden:
-      description: 認証済みだが、その操作が許可されていない（error_code は forbidden、retryable=false）。
+      description: |
+        API Gateway が呼び出しを拒否した（error_code は forbidden）。API_Client の API キー（流量キー）が
+        無効なときなど、運用の設定の誤りで起きる。操作ごとの許可はないので、認証できた API_Client が
+        操作の種類によって拒否されることはない。
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     NotFound:
       description: |
-        Job または Candidate が存在しない、呼び出し元に属さない、または削除の対象（error_code は not_found）。
-        どの場合も同じ応答にする。冪等な再送で、対応する Generation_Job が削除の対象のときも返す。
+        Project、Event、Info、Document、Job、Candidate が存在しない、呼び出し元の Owner に属さない、
+        または削除の対象（error_code は not_found）。パスの ID の形が不正な場合も含め、どれも同じ応答にする。
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     Conflict:
       description: |
-        error_code は parent_job_not_succeeded（元の Generation_Job が succeeded でない。
-        元が queued / processing なら retryable=true、failed なら false）、
-        または idempotency_key_conflict（同じ Idempotency_Key で操作の種類か本文が違う。retryable=false）。
+        error_code は次のいずれか。
+        parent_job_not_succeeded（元の Generation_Job が succeeded でない。元が queued / processing なら
+        retryable=true、failed なら false）、
+        idempotency_key_conflict（同じ Idempotency-Key で操作の種類か本文が違う。retryable=false）、
+        concurrent_update（同時の書き込みと競合し、3 回やり直しても解消しなかった。retryable=true）。
       content:
         application/json:
           schema:
@@ -465,8 +1625,10 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
     UnprocessableEntity:
       description: |
-        Generation_Job を failed にした。error_code は length_limit_unmet、no_new_candidate、
-        content_policy_violation（初版では発生しない、予約）のいずれか。job_id を含む。
+        error_code は次のいずれか。
+        resource_limit_exceeded（Info は 100 件、Document は 20 件の上限。retryable=false）、
+        length_limit_unmet と no_new_candidate（Generation_Job を failed にした。job_id を含む）、
+        content_policy_violation（予約。現状は発生しない）。
       content:
         application/json:
           schema:
@@ -488,7 +1650,7 @@ components:
       description: |
         error_code は model_unavailable（生成モデルが使えない）、
         service_unavailable（サービスが一時的に使えない）、
-        または content_check_unavailable（初版では発生しない、予約）。retryable=true。
+        または content_check_unavailable（予約。現状は発生しない）。retryable=true。
         Generation_Job を作成した後の失敗では job_id を含む。
       content:
         application/json:
@@ -503,18 +1665,13 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
     GatewayTimeout:
-      description: Sync_Timeout 以内に完了しなかった（error_code は timeout、retryable=true、job_id を含む）。
+      description: 同期の処理が時間内に完了しなかった（error_code は timeout、retryable=true、job_id を含む）。
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
-
   schemas:
     # ---- 列挙 ----
-    MessageType:
-      type: string
-      description: メッセージの種類。初版は sns_post だけ。値の追加で拡張する。
-      enum: [sns_post]
     GenerationMode:
       type: string
       description: 依頼する処理の種類。
@@ -527,29 +1684,21 @@ components:
       type: string
       description: Generation_Job の状態。
       enum: [queued, processing, succeeded, failed]
-    DeliveryMode:
-      type: string
-      description: |
-        結果の返し方。省略可。省略時は sync として扱う。
-        初版は sync だけに対応する。callback と pubsub は API 契約として予約した値で、
-        初版で指定すると HTTP ステータス 400、エラーコード unsupported_delivery_mode になる。
-      enum: [sync, callback, pubsub]
-      default: sync
     ErrorCode:
       type: string
       description: |
         エラーコード。値の追加だけで拡張する。
-        content_policy_violation と content_check_unavailable は、初版では発生しない（予約）。
+        content_policy_violation と content_check_unavailable は、現状では発生しない（予約）。
         あとで Content_Policy による検査を有効にしたときに使う。
-        invalid_callback_url も、初版では発生しない（予約）。次版の Callback_Delivery（要件 18.8）で使う。
+        resource_limit_exceeded は Info と Document の件数の上限（HTTP 422、retryable=false）、
+        concurrent_update は同時の書き込みとの競合（HTTP 409、retryable=true）。
         internal_error は予期しない障害（HTTP 500、retryable=false）、
-        service_unavailable はサービスが一時的に使えない状態（HTTP 503、retryable=true。ヘルスチェックの異常など）。
+        service_unavailable はサービスが一時的に使えない状態（HTTP 503、retryable=true。ヘルスチェックの異常、保存先の一時的な障害、Owner の削除の受付の途中など）。
       enum:
         - unauthorized
         - forbidden
         - invalid_request
         - unsupported_value
-        - unsupported_delivery_mode
         - unknown_style_preset
         - reference_not_found
         - candidate_not_in_parent_job
@@ -565,7 +1714,8 @@ components:
         - rate_limit_exceeded
         - daily_quota_exceeded
         - timeout
-        - invalid_callback_url
+        - resource_limit_exceeded
+        - concurrent_update
         - internal_error
         - service_unavailable
     PlatformId:
@@ -579,64 +1729,6 @@ components:
       enum: [typo, grammar, notation, style, length_adjustment]
 
     # ---- 入力の部品 ----
-    EventInfo:
-      type: object
-      description: |
-        イベントに関する情報。文字数は Unicode コードポイント単位。
-        Generation_Mode が generate のとき event_name は必須で、空白文字だけの値は欠落として扱う。
-      properties:
-        event_ref:
-          type: string
-          description: Rails_App 側でイベントを識別する ID。
-          maxLength: 100
-        event_name:
-          type: string
-          minLength: 1
-          maxLength: 200
-        starts_at:
-          type: string
-          format: date-time
-          description: 開始日時。タイムゾーン付きの ISO 8601 形式。
-        ends_at:
-          type: string
-          format: date-time
-          description: 終了日時。開始日時より前の値は invalid_request になる。
-        venue:
-          type: string
-          description: 開催場所。
-          maxLength: 500
-        summary:
-          type: string
-          description: 概要。
-          maxLength: 5000
-        url:
-          type: string
-          format: uri
-          description: http または https で始まる絶対 URL。
-          maxLength: 2048
-        audience:
-          type: string
-          description: 対象者。
-          maxLength: 500
-        organizer:
-          type: string
-          description: 主催者。
-          maxLength: 200
-        extra_fields:
-          type: array
-          description: 追加項目（キーと値の組）。
-          maxItems: 20
-          items:
-            type: object
-            required: [key, value]
-            properties:
-              key:
-                type: string
-                minLength: 1
-                maxLength: 100
-              value:
-                type: string
-                maxLength: 500
     StyleParameters:
       type: object
       description: |
@@ -711,109 +1803,355 @@ components:
           type: string
           description: 実際に使った本文。
 
-    # ---- リクエスト ----
-    GenerationRequest:
+    # ---- Project ----
+    Tags:
+      type: array
+      description: |
+        検索用の Tag。1 個 50 文字以下で、20 個まで。保存時に正規化する
+        （NFKC、前後の空白と先頭の `#` を除去、小文字化）。応答では昇順に並べて返す。
+      maxItems: 20
+      items:
+        type: string
+        minLength: 1
+        maxLength: 50
+    InfoMap:
       type: object
       description: |
-        生成・校正の依頼。Delivery_Mode と Callback_URL を除く項目の名前・型・必須かどうかは、
-        Delivery_Mode の値によって変えない（要件 17.8）。
-      required: [generation_mode, owner_id, idempotency_key, platform]
+        作成と同時に登録する Info（key と value のオブジェクト）。50 件まで。key は 1〜100 文字で、
+        使える文字はパラメータ InfoKey と同じ（文字、数字、`_`、半角の `-` と `~`。`.` と `..` の key、
+        半角の空白や `.` を含む key も使えない）。使えない文字を含むと 400 invalid_request（`errors` の
+        `field` は `info.<key>`）。value は 1〜2,000 文字。
+      maxProperties: 50
+      additionalProperties:
+        type: string
+        minLength: 1
+        maxLength: 2000
+    Project:
+      type: object
+      required: [project_id, name, tags, created_at, updated_at]
       properties:
-        generation_mode:
-          $ref: "#/components/schemas/GenerationMode"
-        message_type:
-          allOf:
-            - $ref: "#/components/schemas/MessageType"
-          description: 省略時は sns_post。
-        owner_id:
+        project_id:
           type: string
-          description: Owner_ID。Unicode コードポイント単位で 1 文字以上 128 文字以下。
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        tags:
+          $ref: "#/components/schemas/Tags"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ProjectCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        tags:
+          $ref: "#/components/schemas/Tags"
+        info:
+          $ref: "#/components/schemas/InfoMap"
+    ProjectUpdate:
+      type: object
+      additionalProperties: false
+      description: 渡した項目だけを変える。`null` は指定できない。
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        tags:
+          $ref: "#/components/schemas/Tags"
+    ProjectPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Project"
+        next_cursor:
+          type: string
+          description: 次のページがあるときだけ値を持つ。
+    # ---- Event ----
+    Event:
+      type: object
+      required: [event_id, project_id, name, starts_at, ends_at, tags, created_at, updated_at]
+      properties:
+        event_id:
+          type: string
+        project_id:
+          type: string
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        starts_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 渡されたオフセットのまま返す。
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 渡されたオフセットのまま返す。
+        tags:
+          $ref: "#/components/schemas/Tags"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    EventCreate:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        starts_at:
+          type: string
+          format: date-time
+        ends_at:
+          type: string
+          format: date-time
+          description: starts_at と同時に指定するとき、starts_at 以降でなければならない。
+        tags:
+          $ref: "#/components/schemas/Tags"
+        info:
+          $ref: "#/components/schemas/InfoMap"
+    EventUpdate:
+      type: object
+      additionalProperties: false
+      description: |
+        渡した項目だけを変える。`null` を渡せるのは `starts_at` と `ends_at` だけ（日時を消す）。
+        変更後の組み合わせで ends_at が starts_at より前なら 400。
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        starts_at:
+          type: string
+          format: date-time
+          nullable: true
+        ends_at:
+          type: string
+          format: date-time
+          nullable: true
+        tags:
+          $ref: "#/components/schemas/Tags"
+    EventPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Event"
+        next_cursor:
+          type: string
+          description: 次のページがあるときだけ値を持つ。
+    # ---- Info ----
+    InfoItem:
+      type: object
+      required: [key, value, created_at, updated_at]
+      properties:
+        key:
+          type: string
+          minLength: 1
+          maxLength: 100
+        value:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    InfoPut:
+      type: object
+      additionalProperties: false
+      required: [value]
+      properties:
+        value:
+          type: string
+          minLength: 1
+          maxLength: 2000
+    InfoList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/InfoItem"
+    # ---- Document ----
+    Document:
+      type: object
+      required: [document_id, title, body, created_at, updated_at]
+      properties:
+        document_id:
+          type: string
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        body:
+          type: string
+          minLength: 1
+          maxLength: 10000
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    DocumentSummary:
+      type: object
+      description: 一覧の 1 件。本文の代わりに、本文の文字数（コードポイント数）を持つ。
+      required: [document_id, title, body_length, created_at, updated_at]
+      properties:
+        document_id:
+          type: string
+        title:
+          type: string
+        body_length:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    DocumentCreate:
+      type: object
+      additionalProperties: false
+      required: [title, body]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        body:
+          type: string
+          minLength: 1
+          maxLength: 10000
+    DocumentUpdate:
+      type: object
+      additionalProperties: false
+      description: 渡した項目だけを変える。`null` は指定できない。
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        body:
+          type: string
+          minLength: 1
+          maxLength: 10000
+    DocumentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentSummary"
+    # ---- 生成のリクエスト ----
+    GenerationRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        生成・校正の依頼。`owner_id` はクエリ、`Idempotency-Key` はヘッダで渡す。
+        処理の種類（generate / from_bullets / proofread）は、`bullet_points` と `draft_message` の有無で決まる。
+        廃止した項目（`event_info`、`project_context`、`fixed_hashtags`、`allow_additional_hashtags`、
+        `reserved_length`、`include_event_url`、`content_instruction`、`style_instruction`、
+        `schedule_tentative`、`related_urls`、`generation_mode`、`message_type`、`delivery_mode`）は 400 になる。
+      properties:
+        instruction:
+          type: string
+          minLength: 1
+          maxLength: 2000
+          description: |
+            生成の指示文。generate と from_bullets では必須。proofread では任意で、校正の方針として使う。
+        event_id:
+          type: string
           minLength: 1
           maxLength: 128
-        idempotency_key:
-          type: string
-          description: 再送を見分けるキー。大文字と小文字を区別する。1 文字以上 255 文字以下。
-          minLength: 1
-          maxLength: 255
-        correlation_id:
-          type: string
-          description: 処理の追跡用の ID。受け取った値のまま Result_Envelope に含める。
-          minLength: 1
-          maxLength: 128
+          description: 同じ Project の Event。省略すると Event の内容を入れない。
         platform:
           $ref: "#/components/schemas/PlatformId"
-        event_info:
-          $ref: "#/components/schemas/EventInfo"
+        candidate_count:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: 案の数。既定 3。proofread では無視する。
         bullet_points:
           type: array
-          description: 要点の箇条書き。from_bullets では必須。各項目は空白文字以外を 1 文字以上含む。
           minItems: 1
           maxItems: 20
+          description: 指定すると from_bullets。draft_message と同時には指定できない。
           items:
             type: string
             minLength: 1
             maxLength: 200
-            pattern: "\\S"
         draft_message:
           type: string
-          description: 校正の対象の下書き。proofread では必須。Unicode コードポイント単位で 1 文字以上 5,000 文字以下。
           minLength: 1
           maxLength: 5000
+          description: 指定すると proofread。bullet_points と同時には指定できない。
         proofread_level:
           $ref: "#/components/schemas/ProofreadLevel"
         style_preset_id:
           type: string
-          description: Style_Preset の ID。存在しない値は unknown_style_preset になる。
           minLength: 1
           maxLength: 128
         style_parameters:
           $ref: "#/components/schemas/StyleParameters"
-        style_instruction:
-          type: string
-          description: 自由記述のスタイル指示。Unicode コードポイント単位で 500 文字以下。
-          maxLength: 500
-        candidate_count:
+        max_length:
           type: integer
-          description: 候補数（generate と from_bullets）。省略時は 3。proofread では Candidate は 1 件。
           minimum: 1
-          maximum: 5
-          default: 3
+          description: 本文の文字数の上限。Platform の上限より小さくなければならない。
         reference_messages:
           type: array
-          description: 参考にする過去の投稿文。Candidate_ID による指定と本文の直接指定を合わせて 5 件以下。
-          minItems: 0
           maxItems: 5
           items:
             $ref: "#/components/schemas/ReferenceMessageInput"
-        delivery_mode:
-          $ref: "#/components/schemas/DeliveryMode"
-    RegenerationRequest:
-      type: object
-      description: |
-        再生成の依頼。元の Generation_Job の入力を引き継ぎ、指定した項目だけを上書きする。
-        reference_messages を指定した場合は、引き継いだ一覧の全体を置き換える。
-      required: [owner_id, idempotency_key, additional_instruction]
-      properties:
-        owner_id:
-          type: string
-          minLength: 1
-          maxLength: 128
-        idempotency_key:
-          type: string
-          minLength: 1
-          maxLength: 255
         correlation_id:
           type: string
           minLength: 1
           maxLength: 128
-        additional_instruction:
+    RegenerationRequest:
+      type: object
+      additionalProperties: false
+      description: 再生成の依頼。項目はすべて任意（`{}` でよい）。
+      properties:
+        instruction:
           type: string
-          description: 追加指示。Unicode コードポイント単位で 1 文字以上 500 文字以下。
           minLength: 1
-          maxLength: 500
+          maxLength: 2000
+          description: 追加の指示。
         candidate_id:
           type: string
-          description: 書き直す対象の Candidate_ID。元の Generation_Job の Candidate でなければ candidate_not_in_parent_job になる。
+          minLength: 1
+          maxLength: 128
+          description: 元の Generation_Job の案のうち、作り直す対象の案。
+        style_preset_id:
+          type: string
           minLength: 1
           maxLength: 128
         style_parameters:
@@ -824,17 +2162,60 @@ components:
           maximum: 5
         reference_messages:
           type: array
-          minItems: 0
           maxItems: 5
           items:
             $ref: "#/components/schemas/ReferenceMessageInput"
-        delivery_mode:
-          $ref: "#/components/schemas/DeliveryMode"
-
+        correlation_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+    # ---- 生成の結果 ----
+    ContextItemName:
+      type: object
+      required: [kind, name]
+      properties:
+        kind:
+          type: string
+          description: event_info、project_info、event_document、project_document のいずれか。
+        name:
+          type: string
+    Context:
+      type: object
+      description: 生成に使った背景資料（Context）の要約。
+      required: [budget_chars, used_chars, truncated, included_counts, truncated_items, omitted_items]
+      properties:
+        budget_chars:
+          type: integer
+          description: Context の文字数の予算（12,000）。
+        used_chars:
+          type: integer
+          minimum: 0
+        truncated:
+          type: boolean
+          description: truncated_items と omitted_items のどちらかが空でないときに true。
+        included_counts:
+          type: object
+          description: 区分（event_info、project_info、event_document、project_document）ごとに入れた件数。
+          additionalProperties:
+            type: integer
+        truncated_items:
+          type: array
+          description: 途中で切り詰めた Document。
+          items:
+            $ref: "#/components/schemas/ContextItemName"
+        omitted_items:
+          type: array
+          description: 予算に入らず、入れなかった項目。
+          items:
+            $ref: "#/components/schemas/ContextItemName"
     # ---- 結果 ----
     BulletReflection:
       type: object
-      description: Bullet_Points の 1 項目の反映状況（from_bullets）。
+      description: |
+        Bullet_Points の 1 項目の反映状況（from_bullets）。
+        本文が項目を表記の違い（全角半角、大文字小文字、空白、記号）を除いて含むか、
+        生成モデルが「その項目の内容を盛り込んだ」と答えた項目を reflected とする。
+        言い換えや要約で盛り込まれた項目も、モデルが答えれば reflected になる。
       required: [index, status]
       properties:
         index:
@@ -868,38 +2249,36 @@ components:
     ConsistencyWarning:
       type: object
       description: |
-        日時・URL が Event_Info と食い違う、または記載がないことを示す警告（要件 12.5）。
-        value_type から end までは、kind が mismatch のときだけ値を持つ。
-      required: [kind, target, event_field, event_values]
+        日付・曜日・時刻が根拠の値と食い違うことを示す警告。URL の不一致は警告だけで、作り直しはしない。
+        根拠は Event の開始・終了日時、instruction、bullet_points、draft_message、Context に入れた Info と Document、
+        Project 名、Event 名。
+      required: [target, value_type, matched_text, start, end, sources, expected_values, message]
       properties:
-        kind:
-          type: string
-          description: mismatch（不一致）または missing（記載漏れ）。値の追加で拡張する。
         target:
           type: string
           description: 照合の対象。candidate または draft_message。値の追加で拡張する。
-        event_field:
-          type: string
-          description: 照合に使った Event_Info の項目名。
-        event_values:
-          type: array
-          items:
-            type: string
         value_type:
           type: string
-          nullable: true
           description: 値の種類。date、time、url のいずれか。
         matched_text:
           type: string
-          nullable: true
         start:
           type: integer
-          nullable: true
           minimum: 0
         end:
           type: integer
-          nullable: true
           minimum: 0
+        sources:
+          type: array
+          description: 根拠の出どころ（例 `event.starts_at`、`info:会場`、`document:説明文`、`instruction`、`today`）。`today` は今日の日付（日本時間）で、ほかに日付の根拠があるときだけ照合に使う。expected_values と同じ順。
+          items:
+            type: string
+        expected_values:
+          type: array
+          items:
+            type: string
+        message:
+          type: string
     Warning:
       type: object
       description: Candidate または Result_Envelope の警告（文字数超過、整合性、不足件数など）。
@@ -908,9 +2287,11 @@ components:
         kind:
           type: string
           description: |
-            警告の種別を表す識別子。値の追加で拡張する。初版は length_exceeded、hashtag_exceeded、
-            length_shortfall、duplicate_shortfall、hashtag_count_capped、consistency
-            （content_policy_removed は初版では発生しない、予約）。
+            警告の種別を表す識別子。値の追加で拡張する。length_exceeded、hashtag_exceeded、
+            length_shortfall、duplicate_shortfall、hashtag_count_capped、consistency、context_truncated
+            （content_policy_removed は現状では発生しない、予約）。
+            context_truncated は、Context が予算に入らず切り詰めまたは省略したことを示し、
+            details に応答の `context` と同じ内容を持つ。
           maxLength: 64
         message:
           type: string
@@ -920,9 +2301,12 @@ components:
           description: 種別ごとの数値など（上限、実際の値、不足した件数）。なければ null。
           additionalProperties: true
         consistency:
-          allOf:
-            - $ref: "#/components/schemas/ConsistencyWarning"
           nullable: true
+          anyOf:
+            - $ref: "#/components/schemas/ConsistencyWarning"
+            - type: object
+              nullable: true
+              enum: [null]
           description: kind が consistency のときだけ値を持つ。それ以外は null。
     Candidate:
       type: object
@@ -963,42 +2347,43 @@ components:
           items:
             $ref: "#/components/schemas/Change"
     CandidateRecord:
-      description: Message_History の Candidate。Candidate に、生成元の情報と作成日時を加えたもの。
+      description: 生成履歴の Candidate。Candidate に、生成元の情報と作成日時を加えたもの。
       allOf:
         - $ref: "#/components/schemas/Candidate"
         - type: object
-          required: [job_id, generation_mode, platform, created_at]
+          required: [job_id, project_id, event_id, generation_mode, platform, created_at]
           properties:
             job_id:
               type: string
+            project_id:
+              type: string
+            event_id:
+              type: string
+              nullable: true
+              description: Event を指定せずに生成したときは null。
             generation_mode:
               $ref: "#/components/schemas/GenerationMode"
             platform:
               $ref: "#/components/schemas/PlatformId"
-            event_name:
-              type: string
-              nullable: true
-              description: 記録されていなければ null。
-            event_ref:
-              type: string
-              nullable: true
-              description: 記録されていなければ null。
             created_at:
               type: string
               format: date-time
     CandidateSummary:
       type: object
       description: |
-        Message_History の検索結果の 1 件（要件 8.7）。Candidate_ID、Job_ID、本文、Generation_Mode、
-        Platform、イベント名、Event_Ref、作成日時だけを持つ。ハッシュタグ、文字数、警告、反映状況、
-        変更一覧は含めない。それらは `GET /v1/candidates/{candidate_id}`（CandidateRecord）で取得する。
-      required:
-        [candidate_id, job_id, body, generation_mode, platform, event_name, event_ref, created_at]
+        生成履歴の検索結果の 1 件。ハッシュタグ、文字数、警告、反映状況、変更一覧は含めない。
+        それらは `GET /v1/projects/{project_id}/candidates/{candidate_id}`（CandidateRecord）で取得する。
+      required: [candidate_id, job_id, project_id, event_id, body, generation_mode, platform, created_at]
       properties:
         candidate_id:
           type: string
         job_id:
           type: string
+        project_id:
+          type: string
+        event_id:
+          type: string
+          nullable: true
         body:
           type: string
         generation_mode:
@@ -1011,20 +2396,12 @@ components:
           description: 生成元の Generation_Job を引けないときだけ null。
         platform:
           $ref: "#/components/schemas/PlatformId"
-        event_name:
-          type: string
-          nullable: true
-          description: 記録されていなければ null。
-        event_ref:
-          type: string
-          nullable: true
-          description: 記録されていなければ null。
         created_at:
           type: string
           format: date-time
     CandidatePage:
       type: object
-      required: [items, next_cursor]
+      required: [items]
       properties:
         items:
           type: array
@@ -1032,8 +2409,7 @@ components:
             $ref: "#/components/schemas/CandidateSummary"
         next_cursor:
           type: string
-          nullable: true
-          description: 次のページがあるときだけ値を持つ。なければ null。
+          description: 次のページがあるときだけ値を持つ。
     ErrorDetail:
       type: object
       description: Result_Envelope に含めるエラー。
@@ -1050,12 +2426,15 @@ components:
     ResultEnvelope:
       type: object
       description: |
-        Generation_Job の結果を表す共通の形式。同期レスポンス、202 の応答、Job_ID による取得、
-        （次版以降の）コールバックと Completion_Event のどれでも、同じ項目名と型で返す（要件 17.3）。
+        Generation_Job の結果を表す共通の形式。生成・校正・再生成の応答、202 の応答、Job_ID による取得の
+        どれでも、同じ項目名と型で返す。
       required:
         - job_id
         - status
-        - message_type
+        - project_id
+        - event_id
+        - instruction
+        - context
         - generation_mode
         - platform
         - style_parameters
@@ -1067,14 +2446,30 @@ components:
       properties:
         job_id:
           type: string
+        project_id:
+          type: string
+        event_id:
+          type: string
+          nullable: true
+          description: 生成の依頼に event_id を指定しなかったときは null。
+        instruction:
+          type: string
+          nullable: true
+          description: 依頼の指示文。proofread で指定しなかったときは null。
+        context:
+          nullable: true
+          anyOf:
+            - $ref: "#/components/schemas/Context"
+            - type: object
+              nullable: true
+              enum: [null]
+          description: 生成に使った背景資料の要約。生成が始まる前に失敗した Job は null。
         parent_job_id:
           type: string
           nullable: true
           description: 再生成で作成した Generation_Job の場合の元の Job_ID。それ以外は null。
         status:
           $ref: "#/components/schemas/JobStatus"
-        message_type:
-          $ref: "#/components/schemas/MessageType"
         generation_mode:
           $ref: "#/components/schemas/GenerationMode"
         platform:

@@ -9,7 +9,7 @@
 # 形式は scenarios/SCHEMA.md に従う。Ruby の標準ライブラリだけを使う（gem には依存しない）。
 #
 # 使い方:
-#   MESSAGE_API_BASE_URL=http://127.0.0.1:3000 TOKEN=... TOKEN_NO_PERMISSION=... TOKEN_OTHER=... \
+#   MESSAGE_API_BASE_URL=http://127.0.0.1:3000 TOKEN=... TOKEN_OTHER=... \
 #     ruby verification/run_scenarios.rb [オプション]
 #
 # オプション:
@@ -19,7 +19,7 @@
 #   --skip-mock         名前に mock を含むシナリオを外す（実際の生成モデルに向けるとき）
 #   --skip-nondeterministic  real_model: skip の印があるシナリオを外す（実際の生成モデルは文面が毎回変わり、
 #                       固定の文面や変更一覧を期待するシナリオが成立しないため）。外した件数を表示する
-#   --skip-gateway      gateway: true の印があるステップ（API Gateway の 401・403 の応答に依存するもの）を
+#   --skip-gateway      gateway: true の印があるステップ（API Gateway の 401 の応答に依存するもの）を
 #                       外す（SAM Local は本物の API Gateway と違う応答を返すため）。外した件数と理由を表示する
 #   --list              実行せず、シナリオの一覧を表示する
 #   --timeout SECONDS   1 リクエストの待ち時間（既定 60 秒）
@@ -44,9 +44,10 @@ module ScenarioRunner
 
   DEFAULT_DIR = File.join(__dir__, "scenarios")
   DEFAULT_TIMEOUT = 60
-  TOKEN_VARS = %w[TOKEN TOKEN_NO_PERMISSION TOKEN_OTHER].freeze
+  TOKEN_VARS = %w[TOKEN TOKEN_OTHER].freeze
   CATEGORIES = %w[normal invalid_input idempotent_retry auth_failure behavior].freeze
   REAL_MODEL_VALUES = %w[skip].freeze
+  METHODS = %w[GET POST PUT PATCH DELETE].freeze
 
   # JSONPath の小さな部分集合（$、.名前、[添字]、[*]）
   module JsonPath
@@ -253,7 +254,10 @@ module ScenarioRunner
     end
 
     def call(verb, uri, headers, payload)
-      klass = { "GET" => Net::HTTP::Get, "POST" => Net::HTTP::Post, "DELETE" => Net::HTTP::Delete }.fetch(verb)
+      klass = {
+        "GET" => Net::HTTP::Get, "POST" => Net::HTTP::Post, "PUT" => Net::HTTP::Put,
+        "PATCH" => Net::HTTP::Patch, "DELETE" => Net::HTTP::Delete
+      }.fetch(verb)
       req = klass.new(uri.request_uri, headers)
       req.body = payload if payload
       http = Net::HTTP.new(uri.host, uri.port)
@@ -267,7 +271,7 @@ module ScenarioRunner
 
   # 1 つのシナリオを実行する。置き換え（${...}、{名前}）はシナリオごとの状態を持つ。
   class ScenarioRun
-    DOLLAR = /\$\{(TOKEN_NO_PERMISSION|TOKEN_OTHER|TOKEN|RANDOM_ID|IDEMPOTENCY_KEY:[^}]+)\}/
+    DOLLAR = /\$\{(TOKEN_OTHER|TOKEN|RANDOM_ID|IDEMPOTENCY_KEY:[^}]+)\}/
     REF = /\{([A-Za-z_]\w*)\}/
 
     def initialize(scenario, base_url:, env:, http:, skip_gateway: false)
@@ -320,21 +324,18 @@ module ScenarioRunner
     def build_request(step)
       req = step.request
       verb = req["method"].to_s.upcase
-      raise ConfigError, "#{@scenario.name}: method が不正です: #{verb}" unless %w[GET POST DELETE].include?(verb)
+      raise ConfigError, "#{@scenario.name}: method が不正です: #{verb}" unless METHODS.include?(verb)
 
       body = req["body"]
       body = deep_copy(body)
-      if step.reuse_key
-        raise ConfigError, "#{@scenario.name}: reuse_idempotency_key には本文が必要です" unless body.is_a?(Hash)
-
-        body["idempotency_key"] = "${IDEMPOTENCY_KEY:#{step.reuse_key}}"
-      end
       path = substitute(req["path"].to_s, encode: true)
       raise ConfigError, "#{@scenario.name}: path は / で始めてください" unless path.start_with?("/")
 
       path = path.gsub(/[^\x21-\x7e]/) { |c| c.bytes.map { |b| format("%%%02X", b) }.join }
       headers = { "Accept" => "application/json" }
       (req["headers"] || {}).each { |k, v| headers[k.to_s] = substitute(v.to_s) }
+      # 再送: 前のステップと同じ名前の Idempotency-Key ヘッダを付ける
+      headers["Idempotency-Key"] = substitute("${IDEMPOTENCY_KEY:#{step.reuse_key}}") if step.reuse_key
       payload = nil
       unless body.nil?
         headers["Content-Type"] ||= "application/json"
@@ -528,7 +529,7 @@ module ScenarioRunner
       diff = result.failures.find { |f| f[:label] == "HTTP ステータス" }
       return nil unless diff && [401, 403].include?(status)
 
-      "認証・認可に失敗しています。環境変数 TOKEN、TOKEN_NO_PERMISSION、TOKEN_OTHER の値と接続先を確かめてください。"
+      "認証・認可に失敗しています。環境変数 TOKEN、TOKEN_OTHER の値と接続先を確かめてください。"
     end
 
     # エラー応答なら、error_code と message を添える
@@ -544,7 +545,7 @@ module ScenarioRunner
                 "失敗 #{totals[:failed_steps]} 件、未実行 #{totals[:unexecuted_steps]} 件）"
       if totals[:skipped_steps].positive?
         @out.puts "除外: ステップ #{totals[:skipped_steps]} 件（シナリオ #{totals[:excluded]} 件は全ステップが対象）" \
-                  "（理由: --skip-gateway。API Gateway の 401・403 の応答に依存するステップで、" \
+                  "（理由: --skip-gateway。API Gateway の 401 の応答に依存するステップで、" \
                   "SAM Local は本物と違う応答を返す。local_gateway.py 経由と CDK のテストで確かめる）"
       end
       return if failed_names.empty?

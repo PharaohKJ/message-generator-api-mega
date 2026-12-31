@@ -1,6 +1,6 @@
 """Property 4: 日時・URL の照合は定めた規則どおりに判定する
 
-本文の日付・時刻・URL と Event_Info の照合（find_consistency_warnings）を、
+本文の日付・時刻・URL と Event_Info の照合（find_event_info_warnings）を、
 さまざまな表記で組み立てた本文に対するメタモルフィックなプロパティで確かめる。
 
 **Validates: Requirements 12.2, 12.3, 12.4, 12.5, 12.8, 12.9**
@@ -9,18 +9,37 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta, timezone
 
 from hypothesis import given
 from hypothesis import strategies as st
 
-from message_api.domain.consistency import find_consistency_warnings
-from message_api.domain.enums import (
-    ConsistencyKind,
-    ConsistencyTarget,
-    ConsistencyValueType,
-)
-from message_api.domain.models import EventInfo
+from message_api.domain.consistency import ReferenceText, find_consistency_warnings
+from message_api.domain.enums import ConsistencyTarget, ConsistencyValueType
+
+
+@dataclass(frozen=True)
+class Basis:
+    """照合の根拠。Event の開始・終了日時と、Info の値（URL、追加の値）。"""
+
+    start_at: datetime | None = None
+    end_at: datetime | None = None
+    url: str | None = None
+    extra_items: tuple[tuple[str, str], ...] = ()
+
+    def refs(self) -> tuple[ReferenceText, ...]:
+        texts = [] if self.url is None else [ReferenceText("info:URL", self.url)]
+        texts.extend(ReferenceText(f"info:{k}", v) for k, v in self.extra_items)
+        return tuple(texts)
+
+
+def find(body: str, basis: Basis | None, *, target=ConsistencyTarget.CANDIDATE):  # noqa: ANN201
+    basis = basis or Basis()
+    return find_consistency_warnings(
+        body, (basis.start_at, basis.end_at), basis.refs(), target=target, language="ja"
+    )
+
 
 # ---------------------------------------------------------------------------
 # 戦略
@@ -172,7 +191,7 @@ def event_and_matching_body(draw):
     start = draw(start_datetimes())
     use_url = draw(st.booleans())
     parts = draw(url_parts()) if use_url else None
-    event = EventInfo(
+    event = Basis(
         start_at=start,
         url=f"{parts[0]}://{parts[1]}{parts[2]}" if parts else None,
     )
@@ -205,7 +224,7 @@ def test_property4_matching_notations_yield_no_warnings(data) -> None:
     **Validates: Requirements 12.2, 12.3, 12.8, 12.9**
     """
     event, body = data.draw(event_and_matching_body())
-    assert find_consistency_warnings(body, event) == []
+    assert find(body, event) == []
 
 
 # ---------------------------------------------------------------------------
@@ -226,12 +245,8 @@ def test_property4_different_day_is_mismatch(start, shift, data) -> None:
     other = start + timedelta(days=shift)
     date_text, _ = data.draw(date_renderings(other))
     body = f"案内です。{date_text}に開催します。"
-    warnings = find_consistency_warnings(body, EventInfo(start_at=start))
-    mismatches = [
-        w
-        for w in warnings
-        if w.kind is ConsistencyKind.MISMATCH and w.value_type is ConsistencyValueType.DATE
-    ]
+    warnings = find(body, Basis(start_at=start))
+    mismatches = [w for w in warnings if w.value_type is ConsistencyValueType.DATE]
     assert [w.matched_text for w in mismatches] == [date_text]
 
 
@@ -242,12 +257,9 @@ def test_property4_different_year_is_mismatch(start, year_shift, fullwidth) -> N
     **Validates: Requirements 12.3, 12.8**
     """
     date_text = _fw(f"{start.year + year_shift}年{start.month}月{start.day}日", fullwidth)
-    warnings = find_consistency_warnings(f"案内です。{date_text}です。", EventInfo(start_at=start))
+    warnings = find(f"案内です。{date_text}です。", Basis(start_at=start))
     assert any(
-        w.kind is ConsistencyKind.MISMATCH
-        and w.value_type is ConsistencyValueType.DATE
-        and w.matched_text == date_text
-        for w in warnings
+        w.value_type is ConsistencyValueType.DATE and w.matched_text == date_text for w in warnings
     )
 
 
@@ -262,9 +274,9 @@ def test_property4_url_case_difference_in_scheme_and_host_matches(parts, data) -
 
     **Validates: Requirements 12.3, 12.9**
     """
-    event = EventInfo(url=f"{parts[0]}://{parts[1]}{parts[2]}")
+    event = Basis(url=f"{parts[0]}://{parts[1]}{parts[2]}")
     body_url = data.draw(case_variant_urls(parts))
-    assert find_consistency_warnings(f"詳細は{body_url}。", event) == []
+    assert find(f"詳細は{body_url}。", event) == []
 
 
 @given(parts=url_parts(), data=st.data())
@@ -274,16 +286,12 @@ def test_property4_url_tail_difference_is_mismatch(parts, data) -> None:
     **Validates: Requirements 12.3, 12.9**
     """
     scheme, host, tail = parts
-    event = EventInfo(url=f"{scheme}://{host}{tail}")
+    event = Basis(url=f"{scheme}://{host}{tail}")
     new_tail = data.draw(mutated_tails(tail))
     assert new_tail != tail
     body_url = data.draw(case_variant_urls((scheme, host, new_tail)))
-    warnings = find_consistency_warnings(f"詳細は{body_url}。", event)
-    url_mismatches = [
-        w
-        for w in warnings
-        if w.kind is ConsistencyKind.MISMATCH and w.value_type is ConsistencyValueType.URL
-    ]
+    warnings = find(f"詳細は{body_url}。", event)
+    url_mismatches = [w for w in warnings if w.value_type is ConsistencyValueType.URL]
     assert [w.matched_text for w in url_mismatches] == [body_url]
 
 
@@ -305,22 +313,21 @@ def test_property4_no_same_kind_in_event_means_no_mismatch(start, parts, data) -
     body = f"案内です。{date_text} {time_text}。{url}。"
 
     # 値を何も持たない Event_Info: 警告は一切出ない
-    assert find_consistency_warnings(body, EventInfo()) == []
+    assert find(body, Basis()) == []
 
     # URL だけを持つ: 日付・時刻の不一致は出ない
-    only_url = find_consistency_warnings(body, EventInfo(url=url))
-    assert all(w.kind is not ConsistencyKind.MISMATCH for w in only_url)
+    only_url = find(body, Basis(url=url))
+    assert all(w.value_type is not ConsistencyValueType.DATE for w in only_url)
+    assert all(w.value_type is not ConsistencyValueType.TIME for w in only_url)
 
     # 開始日時だけを持つ: URL の不一致は出ない
-    only_start = find_consistency_warnings(body, EventInfo(start_at=start))
+    only_start = find(body, Basis(start_at=start))
     assert all(w.value_type is not ConsistencyValueType.URL for w in only_start)
 
 
 # ---------------------------------------------------------------------------
-# (e) 記載漏れ
+# (e) 記載漏れは警告しない
 # ---------------------------------------------------------------------------
-
-
 @given(
     start=start_datetimes(),
     parts=url_parts(),
@@ -328,50 +335,37 @@ def test_property4_no_same_kind_in_event_means_no_mismatch(start, parts, data) -
     with_url=st.booleans(),
     data=st.data(),
 )
-def test_property4_missing_items_are_reported_once_each(
+def test_property4_missing_items_are_never_reported(
     start, parts, with_start, with_url, data
 ) -> None:
-    """Property 4(e): 本文に開始日時または URL がなければ、項目ごとに記載漏れが 1 件出る。
-
-    **Validates: Requirements 12.4**
+    """Property 4(e): 本文に根拠の値を書かなくても警告は出ない（書いた値が一致していれば）。
+    **Validates: Requirements 14.1**
     """
     url = f"{parts[0]}://{parts[1]}{parts[2]}"
-    event = EventInfo(start_at=start, url=url)
+    event = Basis(start_at=start, url=url)
     pieces = ["案内です"]
     if with_start:
         pieces.append(data.draw(date_renderings(start))[0])
     if with_url:
         pieces.append(data.draw(case_variant_urls(parts)))
-    body = "。".join(pieces) + "。"
-
-    warnings = find_consistency_warnings(body, event)
-    assert all(w.kind is ConsistencyKind.MISSING for w in warnings)
-    expected = []
-    if not with_start:
-        expected.append("starts_at")
-    if not with_url:
-        expected.append("url")
-    assert [w.event_field for w in warnings] == expected
-    for w in warnings:
-        assert len(w.event_values) == 1
-        assert (w.value_type, w.matched_text, w.start, w.end) == (None, None, None, None)
+    assert find("。".join(pieces) + "。", event) == []
 
 
 # ---------------------------------------------------------------------------
-# (f) event_info が None のとき警告は空
+# (f) 根拠がない のとき警告は空
 # ---------------------------------------------------------------------------
 
 
 @given(body=st.text(max_size=200), data=st.data())
 def test_property4_none_event_info_yields_no_warnings(body, data) -> None:
-    """Property 4(f): event_info が None なら、どんな本文でも警告は空（要件 12.10）。
+    """Property 4(f): 根拠がない なら、どんな本文でも警告は空（要件 12.10）。
 
     **Validates: Requirements 12.2, 12.4**
     """
     dt = data.draw(start_datetimes())
     full = f"{body} {data.draw(date_renderings(dt))[0]} {data.draw(time_renderings(dt))} https://Example.com/x"
-    assert find_consistency_warnings(full, None) == []
-    assert find_consistency_warnings(body, None) == []
+    assert find(full, None) == []
+    assert find(body, None) == []
 
 
 # ---------------------------------------------------------------------------
@@ -392,7 +386,7 @@ def arbitrary_event_and_body(draw):
     for i in range(draw(st.integers(0, 2))):
         ex = draw(start_datetimes())
         extras.append((f"追加{i}", f"{draw(date_renderings(ex))[0]} {draw(time_renderings(ex))}"))
-    event = EventInfo(start_at=start, end_at=end, url=url, extra_items=tuple(extras))
+    event = Basis(start_at=start, end_at=end, url=url, extra_items=tuple(extras))
 
     pieces: list[str] = []
     for _ in range(draw(st.integers(0, 6))):
@@ -421,20 +415,14 @@ def test_property4_warning_contents(pair, target) -> None:
     **Validates: Requirements 12.5**
     """
     event, body = pair
-    for w in find_consistency_warnings(body, event, target=target):
-        assert w.kind in (ConsistencyKind.MISMATCH, ConsistencyKind.MISSING)
+    for w in find(body, event, target=target):
         assert w.target is target
-        assert w.event_field
-        assert len(w.event_values) >= 1
-        if w.kind is ConsistencyKind.MISMATCH:
-            assert w.value_type is not None
-            assert w.matched_text
-            assert w.start is not None and w.end is not None
-            assert 0 <= w.start < w.end <= len(body)
-            assert body[w.start : w.end] == w.matched_text
-        else:
-            assert w.event_field in ("starts_at", "url")
-            assert len(w.event_values) == 1
+        assert w.value_type in tuple(ConsistencyValueType)
+        assert w.matched_text
+        assert 0 <= w.start < w.end <= len(body)
+        assert body[w.start : w.end] == w.matched_text
+        assert len(w.sources) == len(w.expected_values) >= 1
+        assert w.message
 
 
 # ---------------------------------------------------------------------------
@@ -451,8 +439,8 @@ def test_property4_deterministic_and_non_destructive(pair) -> None:
     event, body = pair
     event_before = copy.deepcopy(event)
     body_before = str(body)
-    first = find_consistency_warnings(body, event)
-    second = find_consistency_warnings(body, event)
+    first = find(body, event)
+    second = find(body, event)
     assert first == second
     assert event == event_before
     assert body == body_before

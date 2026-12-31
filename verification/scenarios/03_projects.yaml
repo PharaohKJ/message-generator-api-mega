@@ -1,0 +1,920 @@
+# Project の CRUD（createProject、listProjects、getProject、updateProject、deleteProject）。
+name: project_create_normal
+description: name だけで Project を作ると 201 で project_id、name、空の tags、日時を返す。
+operation: createProject
+category: normal
+requirements: ['2.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect:
+    status: 201
+    json:
+      $.project_id: {type: string}
+      $.name: 夏祭り
+      $.tags: {type: array, count: 0}
+      $.created_at: {type: string}
+      $.updated_at: {type: string}
+---
+name: project_create_with_tags_and_info
+description: tags は正規化して重複を除き、info は同時に登録される。
+operation: createProject
+category: normal
+requirements: ['2.3', '6.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 夏祭り
+      tags: [' #Music ', music, 夏]
+      info: {会場: 中央公園, 参加費: 無料}
+  expect:
+    status: 201
+    json:
+      $.tags:
+        count: 2
+        contains_all: [music, 夏]
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 2}
+      $.items[0].key: 会場
+      $.items[0].value: 中央公園
+      $.items[1].key: 参加費
+---
+name: project_create_invalid_input
+description: name が空、tags が多すぎる、未知の項目、owner_id がない、info が不正なときは 400 になる。
+operation: createProject
+category: invalid_input
+requirements: ['2.2', '1.3', '16.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: ''}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: name}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: name}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: x
+      tags: [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19,
+        t20]
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tags}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: x
+      tags: [a#b]
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tags}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: x, unknown: 1}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: unknown}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: x
+      info: {a/b: v}
+  expect:
+    status: 400
+    json: {$.error_code: invalid_request, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: x
+      info: {参加費（税込）: v}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: info.参加費（税込）}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: x
+      info: {'..': v, 参加 費: v}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains_all: [info..., info.参加 費]}
+- request:
+    method: POST
+    path: /v1/projects
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: x}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: x, tags: music}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tags}
+---
+name: project_create_failure_creates_nothing
+description: info の 1 件が不正なら Project は作られない。
+operation: createProject
+category: invalid_input
+requirements: ['2.3']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 失敗する企画
+      info: {ok: v, bad/key: v}
+  expect:
+    status: 400
+    json: {$.error_code: invalid_request, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: project_create_twice_makes_two_projects
+description: Idempotency-Key のない作成は再送の判定をしない。同じ本文を 2 回送ると別の Project になる。
+operation: createProject
+category: behavior
+requirements: ['2.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 同じ名前}
+  expect: {status: 201}
+  capture: {first: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 同じ名前}
+  expect:
+    status: 201
+    json:
+      $.project_id: {ne: '{first}'}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 2}
+---
+name: projects_list_newest_first
+description: Project の一覧は新しい順に返り、next_cursor は次のページがないときは含まれない。
+operation: listProjects
+category: normal
+requirements: ['2.6']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 最初}
+  expect: {status: 201}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 二番目}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 2}
+      $.items[0].name: 二番目
+      $.items[1].name: 最初
+      $.next_cursor: {exists: false}
+---
+name: projects_list_empty
+description: Project がない Owner の一覧は空の配列を返す。
+operation: listProjects
+category: normal
+requirements: ['2.6']
+steps:
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {type: array, count: 0}
+---
+name: projects_list_invalid_input
+description: limit が範囲外、cursor が不正、owner_id がないときは 400 になる。
+operation: listProjects
+category: invalid_input
+requirements: ['2.7', '1.3']
+steps:
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&limit=0
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: limit}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&limit=101
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: limit}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&limit=abc
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: limit}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&cursor=broken
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json: {$.error_code: invalid_request, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=a%23b
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+---
+name: projects_list_repeat_same_result
+description: 同じ一覧を繰り返し取得しても、同じ件数と順序になる。
+operation: listProjects
+category: idempotent_retry
+requirements: ['2.6']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 企画}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+  capture: {first_id: '$.items[0].project_id'}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.items[0].project_id: '{first_id}'
+---
+name: projects_list_paging
+description: limit と cursor で最後までたどると、すべての Project が重複なく 1 回ずつ現れる。
+operation: listProjects
+category: behavior
+requirements: ['2.6']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: p1}
+  expect: {status: 201}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: p2}
+  expect: {status: 201}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: p3}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&limit=2
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 2}
+      $.items[0].name: p3
+      $.items[1].name: p2
+      $.next_cursor: {type: string}
+  capture: {cursor: $.next_cursor}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&limit=2&cursor={cursor}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.items[0].name: p1
+      $.next_cursor: {exists: false}
+---
+name: projects_list_cursor_is_bound_to_owner
+description: 別の Owner の cursor は 400 になる。
+operation: listProjects
+category: behavior
+requirements: ['2.7']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: p1}
+  expect: {status: 201}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: p2}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&limit=1
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 200}
+  capture: {cursor: $.next_cursor}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=other-${RANDOM_ID}&limit=1&cursor={cursor}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json: {$.error_code: invalid_request, $.retryable: false}
+---
+name: projects_list_isolated_by_owner_and_client
+description: 別の Owner、別の API_Client の Project は、同じ Owner_ID を使っても一覧に現れない。
+operation: listProjects
+category: behavior
+requirements: ['1.4', '1.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 自分の企画}
+  expect: {status: 201}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=other-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+---
+name: project_get_normal
+description: 作った Project を取得できる。
+operation: getProject
+category: normal
+requirements: ['2.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 夏祭り
+      tags: [music]
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.project_id: '{project_id}'
+      $.name: 夏祭り
+      $.tags: [music]
+---
+name: project_get_invalid_input
+description: 存在しない Project は 404 not_found になる。
+operation: getProject
+category: invalid_input
+requirements: ['2.4']
+steps:
+- request:
+    method: GET
+    path: /v1/projects/prj_does_not_exist?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/prj_x?
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+---
+name: project_get_repeat_same_result
+description: 同じ取得を繰り返すと、同じ内容を返す。
+operation: getProject
+category: idempotent_retry
+requirements: ['2.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 夏祭り}
+  capture: {updated_at: $.updated_at}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 夏祭り, $.updated_at: '{updated_at}'}
+---
+name: project_get_hidden_from_other_owner_and_client
+description: 別の Owner、別の API_Client からは 404 になり、存在を区別できない。
+operation: getProject
+category: behavior
+requirements: ['1.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=other-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.project_id: '{project_id}'}
+---
+name: project_update_normal
+description: 渡した項目だけを更新する。tags は置き換わり、created_at は変わらない。
+operation: updateProject
+category: normal
+requirements: ['2.5', '6.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 夏祭り
+      tags: [music, 夏]
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 200}
+  capture: {created_at: $.created_at}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 秋祭り}
+  expect:
+    status: 200
+    json:
+      $.name: 秋祭り
+      $.tags: {count: 2}
+      $.created_at: '{created_at}'
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      tags: [Rock]
+  expect:
+    status: 200
+    json:
+      $.name: 秋祭り
+      $.tags: [rock]
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.name: 秋祭り
+      $.tags: [rock]
+---
+name: project_update_invalid_input
+description: name が空・null、未知の項目、存在しない Project は 400 または 404 になる。
+operation: updateProject
+category: invalid_input
+requirements: ['2.2', '16.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: ''}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: name}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: null}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: name}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      tags: [t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15, t16, t17, t18, t19,
+        t20]
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tags}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {unknown: 1}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: unknown}
+- request:
+    method: PATCH
+    path: /v1/projects/prj_does_not_exist?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: x}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: project_update_repeat_same_result
+description: 同じ更新を繰り返しても、結果は同じになる。
+operation: updateProject
+category: idempotent_retry
+requirements: ['2.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 更新後
+      tags: [a]
+  expect:
+    status: 200
+    json: {$.name: 更新後}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 更新後
+      tags: [a]
+  expect:
+    status: 200
+    json:
+      $.name: 更新後
+      $.tags: [a]
+---
+name: project_delete_normal
+description: Project を削除すると 204 を返し、直後の取得は 404、一覧からも消える。
+operation: deleteProject
+category: normal
+requirements: ['7.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: project_delete_invalid_input
+description: 存在しない Project の削除は 404 になる。
+operation: deleteProject
+category: invalid_input
+requirements: ['7.5']
+steps:
+- request:
+    method: DELETE
+    path: /v1/projects/prj_does_not_exist?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: project_delete_repeat
+description: 削除済みの Project をもう一度削除すると 404 になる。
+operation: deleteProject
+category: idempotent_retry
+requirements: ['7.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: project_delete_hides_children
+description: Project を削除すると、配下の Event、Info、Document も 404 になる。
+operation: deleteProject
+category: behavior
+requirements: ['7.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 公園}
+  expect: {status: 201}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {title: 説明, body: 本文}
+  expect: {status: 201}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/info?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/documents?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: x}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}

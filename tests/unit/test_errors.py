@@ -11,7 +11,6 @@ from message_api.domain.enums import (
     ErrorCode,
     GenerationMode,
     JobStatus,
-    MessageType,
     WarningKind,
 )
 from message_api.domain.errors import (
@@ -40,7 +39,7 @@ def _job(status: JobStatus, error=None) -> GenerationJob:
         api_client_id="client",
         owner_id="owner",
         status=status,
-        message_type=MessageType.SNS_POST,
+        project_id="prj_1",
         generation_mode=GenerationMode.GENERATE,
         platform="x",
         input=JobInput(),
@@ -81,6 +80,8 @@ def test_全エラーコードに_http_ステータスが決まっている(code
         (ErrorCode.TIMEOUT, 504),
         (ErrorCode.INTERNAL_ERROR, 500),
         (ErrorCode.SERVICE_UNAVAILABLE, 503),
+        (ErrorCode.RESOURCE_LIMIT_EXCEEDED, 422),
+        (ErrorCode.CONCURRENT_UPDATE, 409),
     ],
 )
 def test_design_の対応表どおりのステータス(code: ErrorCode, status: int) -> None:
@@ -95,6 +96,7 @@ def test_retryable_は規則どおり(code: ErrorCode) -> None:
         ErrorCode.CONTENT_CHECK_UNAVAILABLE,
         ErrorCode.TIMEOUT,
         ErrorCode.SERVICE_UNAVAILABLE,
+        ErrorCode.CONCURRENT_UPDATE,
     }
     assert is_retryable(code) is expected
 

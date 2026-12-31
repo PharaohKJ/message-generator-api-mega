@@ -1,0 +1,414 @@
+# 削除（Owner 単位の deleteOwnerData と、Project・Event の削除が配下に及ぼす影響）。
+name: owner_delete_normal
+description: Owner を削除すると 202 で受け付け、すべての Project（配下の Event、Info、Document、履歴を含む）が見えなくなる。
+operation: deleteOwnerData
+category: normal
+requirements: ['7.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 企画 A}
+  expect: {status: 201}
+  capture: {project_a: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 企画 B}
+  expect: {status: 201}
+  capture: {project_b: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_a}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_a: $.event_id}
+- request:
+    method: PUT
+    path: /v1/projects/{project_a}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {value: 公園}
+  expect: {status: 201}
+- request:
+    method: POST
+    path: /v1/projects/{project_a}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 1}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, cand_id: '$.candidates[0].candidate_id'}
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 202
+    json:
+      $.owner_id: owner-${RANDOM_ID}
+      $.accepted_at: {type: string}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects/{project_a}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_a}/events/{event_a}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_a}/info/会場?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_a}/generation-jobs/{job_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_a}/candidates/{cand_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_a}/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: owner_delete_with_non_ascii_owner_id
+description: パスに日本語の Owner_ID を URL エンコードして渡しても、クエリの owner_id と同じ Owner を削除する。
+operation: deleteOwnerData
+category: normal
+requirements: ['7.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=利用者-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 企画 A}
+  expect: {status: 201}
+  capture: {project_a: $.project_id}
+- request:
+    method: DELETE
+    path: /v1/owners/利用者-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 202
+    json:
+      $.owner_id: 利用者-${RANDOM_ID}
+- request:
+    method: GET
+    path: /v1/projects/{project_a}?owner_id=利用者-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+---
+name: owner_delete_without_projects_is_accepted
+description: Project がない Owner の削除も、同じ形の 202 を返す。
+operation: deleteOwnerData
+category: normal
+requirements: ['7.4']
+steps:
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 202
+    json:
+      $.owner_id: owner-${RANDOM_ID}
+      $.accepted_at: {type: string}
+---
+name: owner_delete_invalid_input
+description: Owner_ID が 129 文字以上のときは 400 になる。
+operation: deleteOwnerData
+category: invalid_input
+requirements: ['1.3']
+steps:
+- request:
+    method: DELETE
+    path: /v1/owners/ooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooooo
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+---
+name: owner_delete_repeat
+description: 同じ Owner の削除を繰り返しても、どちらも 202 を返す。
+operation: deleteOwnerData
+category: idempotent_retry
+requirements: ['7.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 202
+    json: {$.owner_id: 'owner-${RANDOM_ID}'}
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 202
+    json: {$.owner_id: 'owner-${RANDOM_ID}'}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: owner_delete_keeps_other_owners_and_clients
+description: 削除は、その API_Client のその Owner のデータだけに効く。別の Owner、別の API_Client の同じ Owner_ID のデータは残る。
+operation: deleteOwnerData
+category: behavior
+requirements: ['7.4', '1.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 自分の企画}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=keep-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 別の Owner の企画}
+  expect: {status: 201}
+  capture: {keep_project: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+    body: {name: 別の API_Client の企画}
+  expect: {status: 201}
+  capture: {other_project: $.project_id}
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 202}
+- request:
+    method: GET
+    path: /v1/projects/{keep_project}?owner_id=keep-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.name: 別の Owner の企画}
+- request:
+    method: GET
+    path: /v1/projects/{other_project}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 200
+    json: {$.name: 別の API_Client の企画}
+---
+name: owner_delete_does_not_touch_projects_created_after
+description: 削除の受付より後に作った Project は削除されない。
+operation: deleteOwnerData
+category: behavior
+requirements: ['7.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 受付前の企画}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: DELETE
+    path: /v1/owners/owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 202}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 受付後の企画}
+  expect: {status: 201}
+  capture: {after: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.items[0].name: 受付後の企画
+---
+name: event_delete_keeps_history
+description: Event を削除しても、その Event を指定した生成履歴は Project に残り、event_id つきで取得できる。
+operation: deleteEvent
+category: behavior
+requirements: ['7.3']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 前夜祭}
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, event_id: '{event_id}', candidate_count: 1}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, cand_id: '$.candidates[0].candidate_id'}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}/events/{event_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/events/{event_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.items[0].event_id: '{event_id}'
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/candidates/{cand_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.event_id: '{event_id}'}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json: {$.event_id: '{event_id}', $.status: succeeded}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, event_id: '{event_id}'}
+  expect:
+    status: 400
+    json: {$.error_code: reference_not_found, $.retryable: false}
+---
+name: project_delete_hides_history
+description: Project を削除すると、その履歴（Job、Candidate）も取得・検索できなくなる。
+operation: deleteProject
+category: behavior
+requirements: ['7.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する, candidate_count: 1}
+  expect: {status: 200}
+  capture: {job_id: $.job_id, cand_id: '$.candidates[0].candidate_id'}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/generation-jobs/{job_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/candidates/{cand_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: GET
+    path: /v1/projects/{project_id}/candidates?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/generation-jobs?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {instruction: 音楽祭の開催を告知する}
+  expect:
+    status: 404
+    json: {$.error_code: not_found, $.retryable: false}

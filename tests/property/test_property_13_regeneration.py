@@ -15,18 +15,15 @@ from hypothesis import strategies as st
 from message_api.api.validation import ReferenceInput, RegenerationRequest, StyleOverrides
 from message_api.app.regeneration import build_regeneration_input
 from message_api.domain.enums import (
-    DeliveryMode,
     ErrorCode,
     GenerationMode,
     JobStatus,
-    MessageType,
     ProofreadLevel,
     ReferenceMethod,
 )
 from message_api.domain.errors import ApiError
 from message_api.domain.models import (
     Candidate,
-    EventInfo,
     GenerationJob,
     JobInput,
     ReferenceMessage,
@@ -48,10 +45,7 @@ _style = st.builds(
     output_language=_text,
 )
 
-_event = st.one_of(
-    st.none(),
-    st.builds(EventInfo, event_name=_opt_text, venue=_opt_text, summary=_opt_text),
-)
+_event_id = st.one_of(st.none(), _text)
 
 _reference = st.builds(
     ReferenceMessage,
@@ -88,8 +82,8 @@ def _job(**changes: object) -> GenerationJob:
         job_id="parent",
         api_client_id="client",
         owner_id="owner",
+        project_id="prj_1",
         status=JobStatus.SUCCEEDED,
-        message_type=MessageType.SNS_POST,
         generation_mode=GenerationMode.GENERATE,
         platform="x",
         input=JobInput(),
@@ -105,13 +99,15 @@ def _parent(draw: st.DrawFn) -> GenerationJob:
     """succeeded の親 Generation_Job を作る。"""
     mode = draw(st.sampled_from(list(GenerationMode)))
     job_input = JobInput(
-        event_info=draw(_event),
+        instruction=draw(_opt_text),
+        event_id=draw(_event_id),
+        max_length=draw(st.one_of(st.none(), st.integers(min_value=1, max_value=100))),
+        hashtag_count_explicit=draw(st.booleans()),
         bullet_points=draw(
             st.one_of(st.none(), st.lists(_text, max_size=4).map(tuple)),
         ),
         draft_message=draw(_opt_text),
         style_preset_id=draw(_opt_text),
-        style_instruction=draw(_opt_text),
         additional_instruction=draw(_instruction),
         candidate_count=draw(st.one_of(st.none(), st.integers(min_value=1, max_value=5))),
     )
@@ -160,12 +156,10 @@ def _resolve(item: ReferenceInput) -> ReferenceMessage:
 
 
 @st.composite
-def _request(draw: st.DrawFn, owner_id: str) -> RegenerationRequest:
+def _request(draw: st.DrawFn) -> RegenerationRequest:
     return RegenerationRequest(
-        owner_id=owner_id,
-        idempotency_key="key",
-        additional_instruction=draw(_text),
-        delivery_mode=DeliveryMode.SYNC,
+        instruction=draw(st.one_of(st.none(), _text)),
+        style_preset_id=draw(_opt_text),
         style_overrides=draw(_overrides),
         candidate_count=draw(st.one_of(st.none(), st.integers(min_value=1, max_value=5))),
         reference_messages=draw(_reference_inputs),
@@ -175,7 +169,7 @@ def _request(draw: st.DrawFn, owner_id: str) -> RegenerationRequest:
 @st.composite
 def _scenario(draw: st.DrawFn):
     parent = draw(_parent())
-    request = draw(_request(parent.owner_id))
+    request = draw(_request())
     return parent, request, draw(_candidates), draw(_ancestors())
 
 
@@ -199,19 +193,20 @@ def test_inherits_unspecified_items_and_appends_instruction(scenario) -> None:
     plan = _build(parent, request, candidates, ancestors)
 
     assert plan.parent_job_id == parent.job_id
-    assert plan.message_type == parent.message_type
     assert plan.generation_mode == parent.generation_mode
     assert plan.platform == parent.platform
-    assert plan.event_info == parent.input.event_info
+    assert plan.event_id == parent.input.event_id
+    assert plan.instruction == parent.input.instruction
+    assert plan.max_length == parent.input.max_length
     assert plan.bullet_points == parent.input.bullet_points
     assert plan.draft_message == parent.input.draft_message
     assert plan.proofread_level == parent.proofread_level
-    assert plan.style_instruction == parent.input.style_instruction
 
     # 追加指示は、祖先の指示（古い順）、親の指示、今回の指示の順
     chain = [*reversed(ancestors), parent]
     expected = [j.input.additional_instruction for j in chain if j.input.additional_instruction]
-    assert plan.additional_instructions == (*expected, request.additional_instruction)
+    appended = (request.instruction,) if request.instruction else ()
+    assert plan.additional_instructions == (*expected, *appended)
 
 
 @given(_scenario())
@@ -223,21 +218,15 @@ def test_overrides_specified_items_only(scenario) -> None:
     parent, request, candidates, ancestors = scenario
     plan = _build(parent, request, candidates, ancestors)
 
-    # Style_Parameters は指定した項目だけ上書きされ、他は親の値
-    for field in (
-        "tone",
-        "writing_style",
-        "length",
-        "emoji_amount",
-        "hashtag_count",
-        "output_language",
-    ):
-        given_value = getattr(request.style_overrides, field)
-        expected = (
-            given_value if given_value is not None else getattr(parent.style_parameters, field)
-        )
-        assert getattr(plan.style_parameters, field) == expected
-
+    # Style_Preset は指定があれば置き換え、なければ親のもの。個別の指定か Preset があれば、
+    # ハッシュタグ数は明示されたものとして扱う（スタイルの解決は呼び出し側）
+    assert plan.style_preset_id == (request.style_preset_id or parent.input.style_preset_id)
+    explicit = (
+        parent.input.hashtag_count_explicit
+        or request.style_overrides.hashtag_count is not None
+        or request.style_preset_id is not None
+    )
+    assert plan.hashtag_count_explicit is explicit
     # 候補数
     expected_count = (
         request.candidate_count
@@ -310,18 +299,3 @@ def test_parent_not_succeeded_is_409(scenario, status) -> None:
     assert exc.value.error.error_code is ErrorCode.PARENT_JOB_NOT_SUCCEEDED
     assert exc.value.http_status == 409
     assert exc.value.error.retryable is (status is not JobStatus.FAILED)
-
-
-@given(_scenario(), _text)
-def test_owner_mismatch_is_404(scenario, other) -> None:
-    """Property 13: 再生成は元の入力を引き継ぎ、指定で上書きし、元の結果を変えない
-
-    **Validates: Requirements 10.1, 10.9**
-    """
-    parent, request, candidates, ancestors = scenario
-    if other == parent.owner_id:
-        other += "-x"
-    with pytest.raises(ApiError) as exc:
-        _build(parent, replace(request, owner_id=other), candidates, ancestors)
-    assert exc.value.error.error_code is ErrorCode.NOT_FOUND
-    assert exc.value.http_status == 404

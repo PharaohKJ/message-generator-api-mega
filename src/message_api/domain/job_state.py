@@ -18,10 +18,8 @@ from dataclasses import replace
 from datetime import datetime
 
 from message_api.domain.enums import (
-    DeliveryMode,
     GenerationMode,
     JobStatus,
-    MessageType,
     ProofreadLevel,
     can_transition,
 )
@@ -50,7 +48,7 @@ class InvalidTransitionError(ValueError):
         self.to_status = to_status
 
 
-def _new_ulid() -> str:
+def new_ulid() -> str:
     """ULID 風の 26 文字を返す（先頭 10 文字がミリ秒の時刻、残り 16 文字が乱数）。
 
     時刻順に並び、同じミリ秒でも 80 ビットの乱数で衝突しない。
@@ -66,25 +64,24 @@ def _new_ulid() -> str:
 
 def new_job_id() -> str:
     """一意な Job_ID を発行する（要件 2.1）。"""
-    return JOB_ID_PREFIX + _new_ulid()
+    return JOB_ID_PREFIX + new_ulid()
 
 
 def new_candidate_id() -> str:
     """Message_API 全体で一意な Candidate_ID を発行する。"""
-    return CANDIDATE_ID_PREFIX + _new_ulid()
+    return CANDIDATE_ID_PREFIX + new_ulid()
 
 
 def create_job(
     *,
     api_client_id: str,
     owner_id: str,
-    message_type: MessageType,
+    project_id: str,
     generation_mode: GenerationMode,
     platform: str,
     job_input: JobInput,
     style_parameters: StyleParameters,
     now: datetime,
-    delivery_mode: DeliveryMode = DeliveryMode.SYNC,
     proofread_level: ProofreadLevel | None = None,
     reference_messages: tuple[ReferenceMessage, ...] = (),
     parent_job_id: str | None = None,
@@ -103,15 +100,14 @@ def create_job(
         job_id=new_job_id() if job_id is None else job_id,
         api_client_id=api_client_id,
         owner_id=owner_id,
+        project_id=project_id,
         status=JobStatus.QUEUED,
-        message_type=message_type,
         generation_mode=generation_mode,
         platform=platform,
         input=job_input,
         style_parameters=style_parameters,
         created_at=now,
         updated_at=now,
-        delivery_mode=delivery_mode,
         proofread_level=proofread_level,
         reference_messages=reference_messages,
         parent_job_id=parent_job_id,

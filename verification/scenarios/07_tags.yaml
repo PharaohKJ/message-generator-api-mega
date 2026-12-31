@@ -1,0 +1,576 @@
+# 検索用 Tag の検索（Owner 全体の Event、Project、Project 内の Event）と、正規化。
+name: tag_search_events_normal
+description: Owner 全体の Event を Tag で探すと、Project をまたいで見つかり、各件に project_id が含まれる。
+operation: searchEvents
+category: normal
+requirements: ['3.7', '6.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 企画 A}
+  expect: {status: 201}
+  capture: {project_a: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 企画 B}
+  expect: {status: 201}
+  capture: {project_b: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_a}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: A の前夜祭
+      tags: [live, 夏]
+  expect: {status: 201}
+  capture: {event_a: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_b}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: B の前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_b: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_b}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: B の別の会
+      tags: [other]
+  expect: {status: 201}
+  capture: {event_c: $.event_id}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 2}
+      $.items[*].name:
+        contains_all: [A の前夜祭, B の前夜祭]
+      $.items[*].project_id:
+        contains_all: ['{project_a}', '{project_b}']
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live&tag=%E5%A4%8F
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.items[0].event_id: '{event_a}'
+---
+name: tag_search_events_invalid_input
+description: Tag の指定がない、6 個以上、不正な Tag は 400 になる。
+operation: searchEvents
+category: invalid_input
+requirements: ['3.7', '6.3', '6.1']
+steps:
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tag}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=a&tag=b&tag=c&tag=d&tag=e&tag=f
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tag}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=a%23b
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tag}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tag}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live&limit=0
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: limit}
+- request:
+    method: GET
+    path: /v1/events?tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: owner_id}
+---
+name: tag_search_events_repeat_same_result
+description: 同じ検索を繰り返すと、同じ結果になる。
+operation: searchEvents
+category: idempotent_retry
+requirements: ['6.2']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+  capture: {first: '$.items[0].event_id'}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.items[0].event_id: '{first}'
+---
+name: tag_search_events_paging
+description: Tag の検索結果も limit と cursor でページングでき、重複も漏れもない。
+operation: searchEvents
+category: behavior
+requirements: ['6.7']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: e1
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: e2
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: e3
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live&limit=2
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 2}
+      $.next_cursor: {type: string}
+  capture: {cursor: $.next_cursor}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live&limit=2&cursor={cursor}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.next_cursor: {exists: false}
+---
+name: tag_search_events_is_isolated
+description: 別の Owner、別の API_Client の Event は、Tag の検索に現れない。
+operation: searchEvents
+category: behavior
+requirements: ['1.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 夏祭り}
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_id}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 前夜祭
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/events?owner_id=other-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN_OTHER}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: tag_search_events_skips_deleted
+description: 削除した Event と、削除した Project の Event は、Tag の検索に現れない。
+operation: searchEvents
+category: behavior
+requirements: ['6.5']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 残す企画}
+  expect: {status: 201}
+  capture: {keep: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 消す企画}
+  expect: {status: 201}
+  capture: {drop: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{keep}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 残す
+      tags: [live]
+  expect: {status: 201}
+  capture: {e_keep: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{keep}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 消す Event
+      tags: [live]
+  expect: {status: 201}
+  capture: {e_drop: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{drop}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 消す企画の Event
+      tags: [live]
+  expect: {status: 201}
+  capture: {e_drop2: $.event_id}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 3}
+- request:
+    method: DELETE
+    path: /v1/projects/{keep}/events/{e_drop}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: DELETE
+    path: /v1/projects/{drop}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: GET
+    path: /v1/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.items[0].name: 残す
+---
+name: tag_project_search_is_and
+description: 'listProjects に tag を複数指定すると、すべての Tag を持つ Project だけが返る。大文字小文字と # の有無は区別しない。'
+operation: listProjects
+category: behavior
+requirements: ['6.2', '6.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 両方
+      tags: [Music, 夏]
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 片方
+      tags: [music]
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: なし
+      tags: [other]
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&tag=music
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 2}
+      $.items[*].name:
+        contains_all: [両方, 片方]
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&tag=%23MUSIC&tag=%E5%A4%8F
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.items[0].name: 両方
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&tag=nothing
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: tag_project_search_follows_patch
+description: Tag を PATCH で変えると、検索結果にすぐ反映される。外した Tag では見つからなくなる。
+operation: listProjects
+category: behavior
+requirements: ['6.4']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 企画
+      tags: [old]
+  expect: {status: 201}
+  capture: {project_id: $.project_id}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&tag=old
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+- request:
+    method: PATCH
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      tags: [new]
+  expect: {status: 200}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&tag=old
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&tag=new
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+- request:
+    method: DELETE
+    path: /v1/projects/{project_id}?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect: {status: 204}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&tag=new
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 0}
+---
+name: tag_project_search_invalid_input
+description: Tag の指定が 6 個以上、不正な Tag は 400 になる。
+operation: listProjects
+category: invalid_input
+requirements: ['6.3', '6.1']
+steps:
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&tag=a&tag=b&tag=c&tag=d&tag=e&tag=f
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tag}
+- request:
+    method: GET
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}&tag=xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 400
+    json:
+      $.error_code: invalid_request
+      $.retryable: false
+      $.errors[*].field: {contains: tag}
+---
+name: tag_event_search_in_project
+description: listEvents の tag は、その Project の Event だけに絞り込む。
+operation: listEvents
+category: behavior
+requirements: ['6.6']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 企画 A}
+  expect: {status: 201}
+  capture: {project_a: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body: {name: 企画 B}
+  expect: {status: 201}
+  capture: {project_b: $.project_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_a}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: A の Event
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_a}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: A の別の Event
+      tags: [other]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: POST
+    path: /v1/projects/{project_b}/events?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: B の Event
+      tags: [live]
+  expect: {status: 201}
+  capture: {event_id: $.event_id}
+- request:
+    method: GET
+    path: /v1/projects/{project_a}/events?owner_id=owner-${RANDOM_ID}&tag=live
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+  expect:
+    status: 200
+    json:
+      $.items: {count: 1}
+      $.items[0].name: A の Event
+---
+name: tag_normalization_on_create_and_update
+description: '保存時に正規化する。前後の空白、先頭の #、大文字小文字を除き、重複は 1 つにまとめる。'
+operation: createProject
+category: behavior
+requirements: ['6.1']
+steps:
+- request:
+    method: POST
+    path: /v1/projects?owner_id=owner-${RANDOM_ID}
+    headers: {Authorization: 'Bearer ${TOKEN}'}
+    body:
+      name: 企画
+      tags: [' #Music ', music, MUSIC, ＃音楽]
+  expect:
+    status: 201
+    json:
+      $.tags:
+        count: 2
+        contains_all: [music, 音楽]

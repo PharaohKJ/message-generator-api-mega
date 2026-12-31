@@ -2,16 +2,14 @@
 
 - ``Authorization: Bearer <token>`` のトークンを SHA-256 のハッシュで照合する。
   欠落・登録なし・失効のときは ``Exception("Unauthorized")`` を送出し、API Gateway が 401 にする。
-- 認証できたら、API_Client の許可した操作ごとに Allow、許可していない操作ごとに Deny の
-  IAM ポリシーを返す（403 の共通エラー形式はゲートウェイレスポンスの担当で、
-  タスク 6.2、11.2 で定義する）。
-- 約 60 秒のキャッシュは、API Gateway のオーソライザーのキャッシュ
-  （TTL 60 秒、IdentitySource は Authorization ヘッダ）で実現する。
-  ハンドラ内部にキャッシュは持たない。
-  失効・権限変更の反映は最大 60 秒遅れる（要件 1.9）。TTL の設定は CDK 側（タスク 11.2）で行う。
-- キャッシュは Authorization ヘッダだけをキーに、メソッドとパスをまたいで共有される。
-  そのため、呼び出された操作 1 つだけを判定せず、全経路について Allow と Deny を明示した
-  ポリシーを返し、キャッシュを共有しても他の操作を誤って許可しないようにする。
+- 認証できたら、その API_Client に、ステージのすべての経路（``<api>/<stage>/*``）を許可する IAM
+  ポリシーを返す。操作ごとの許可は持たない（要件 1.2）。API_Client の間の分離は、オーソライザーでは
+  なく、データのキー（``CLIENT#<client_id>#...``）で行う。API 層は context の ``api_client_id``
+  から呼び出し元を決め、別の API_Client のデータには到達しない（design の「認可」）。
+- キャッシュは API Gateway のオーソライザーのキャッシュ（TTL 60 秒）で行う。IdentitySource は
+  Authorization ヘッダだけ（CDK で設定）。ポリシーはステージのすべての経路を対象にし、context は
+  経路によらないので、トークンごとのキャッシュを経路をまたいで使ってよい。
+  失効の反映は最大 60 秒遅れる（要件 1.9）。
 """
 
 from __future__ import annotations
@@ -20,17 +18,11 @@ import os
 import re
 from typing import Any, Protocol
 
-from message_api.domain.api_client import (
-    ROUTES,
-    ApiClientConfig,
-    authenticate,
-    hash_token,
-    is_allowed,
-)
+from message_api.domain.api_client import ApiClientConfig, authenticate, hash_token
 
 UNAUTHORIZED_MESSAGE = "Unauthorized"
+
 _BEARER = re.compile(r"^Bearer\s+(\S+)$", re.IGNORECASE)
-_PATH_PARAMETER = re.compile(r"\{[^/}]+\}")
 
 
 class ApiClientLookup(Protocol):
@@ -74,29 +66,35 @@ def resolve_usage_identifier_key(client: ApiClientConfig, event: dict[str, Any])
     return client.usage_identifier_key
 
 
-def _resource_arn(base_arn: str, method: str, pattern: str) -> str:
-    """経路のパターンから IAM の Resource を作る。パスパラメータは * にする。"""
-    return f"{base_arn}/{method}{_PATH_PARAMETER.sub('*', pattern)}"
+def _stage_arn(method_arn: str) -> str:
+    """``methodArn`` から、ステージまでの ARN を取り出す。
+
+    ``arn:aws:execute-api:<region>:<account>:<api>/<stage>/<METHOD>/<path>`` の形で、
+    ``arn:aws:execute-api:<region>:<account>:<api>/<stage>`` を返す。
+    """
+    return "/".join(method_arn.split("/", 2)[:2])
 
 
-def build_policy(client: ApiClientConfig, method_arn: str) -> dict[str, Any]:
-    """全経路について、許可した操作は Allow、それ以外は Deny の IAM ポリシーを作る。"""
-    base_arn = "/".join(method_arn.split("/")[:2])
-    allow: list[str] = []
-    deny: list[str] = []
-    for method, pattern, operation in ROUTES:
-        resource = _resource_arn(base_arn, method, pattern)
-        (allow if is_allowed(client, operation) else deny).append(resource)
-    statements: list[dict[str, Any]] = []
-    if allow:
-        statements.append({"Action": "execute-api:Invoke", "Effect": "Allow", "Resource": allow})
-    if deny:
-        statements.append({"Action": "execute-api:Invoke", "Effect": "Deny", "Resource": deny})
-    return {"Version": "2012-10-17", "Statement": statements}
+def build_policy(method_arn: str) -> dict[str, Any]:
+    """認証できた API_Client に、ステージのすべての経路を許可する IAM ポリシーを作る。
+
+    IAM の Resource の ``*`` は ``/`` もまたぐので、``<stage>/*`` は、すべてのメソッドとパスに
+    一致する。
+    """
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Action": "execute-api:Invoke",
+                "Effect": "Allow",
+                "Resource": [f"{_stage_arn(method_arn)}/*"],
+            }
+        ],
+    }
 
 
 def authorize(event: dict[str, Any], store: ApiClientLookup) -> dict[str, Any]:
-    """認証と権限の判定を行い、応答を返す。
+    """認証を行い、応答を返す。
 
     認証に失敗したら、API Gateway が 401 にする例外を送出する。
     """
@@ -107,13 +105,11 @@ def authorize(event: dict[str, Any], store: ApiClientLookup) -> dict[str, Any]:
     client = authenticate(token, [candidate] if candidate else [])
     if client is None:
         raise Exception(UNAUTHORIZED_MESSAGE)
-
     return {
         "principalId": client.client_id,
-        "policyDocument": build_policy(client, event.get("methodArn", "")),
+        "policyDocument": build_policy(event.get("methodArn", "")),
         "context": {
             "api_client_id": client.client_id,
-            "allowed_operations": ",".join(sorted(client.allowed_operations)),
             "retention_days": client.retention_days,
             "daily_job_limit": client.daily_job_limit,
         },

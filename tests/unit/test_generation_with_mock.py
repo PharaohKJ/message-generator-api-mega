@@ -15,6 +15,7 @@ from message_api.infra.mock_model import (
     MARK_UNAVAILABLE,
     MockGenerationModel,
 )
+from tests.unit.prompt_support import make_context
 
 PROFILE = PlatformProfile(
     max_length=60, count_method="code_points", max_hashtags=2, url_count_method="actual"
@@ -36,6 +37,7 @@ def prompt(*bullets: str) -> Prompt:
         platform_profile=PROFILE,
         style_parameters=STYLE,
         template_version="v1",
+        context=make_context(),
         bullet_points=bullets,
     )
 

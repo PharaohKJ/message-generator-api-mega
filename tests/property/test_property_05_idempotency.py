@@ -542,3 +542,17 @@ def test_store_concurrent_begin_has_single_proceed(
     outcomes = [d.outcome for d in decisions]
     assert outcomes.count(IdemOutcome.PROCEED) == 1
     assert outcomes.count(IdemOutcome.IN_PROGRESS) == threads - 1
+
+
+@given(
+    body=st.dictionaries(st.text(min_size=1, max_size=5), st.integers(), max_size=4),
+    project_a=st.text(min_size=1, max_size=10),
+    project_b=st.text(min_size=1, max_size=10),
+)
+def test_fingerprint_differs_when_the_project_differs(body, project_a, project_b) -> None:
+    """Property 5: 生成の指紋は Project を含む。同じキーでも別の Project への依頼は衝突になる。
+    **Validates: Requirements 15.7**
+    """
+    first = request_fingerprint("create_generation_job", {"project_id": project_a, **body})
+    second = request_fingerprint("create_generation_job", {"project_id": project_b, **body})
+    assert (first == second) is (project_a == project_b)

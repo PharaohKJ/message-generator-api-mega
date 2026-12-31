@@ -3,9 +3,10 @@
 **Validates: Requirements 23.2, 23.3**
 
 リクエストの処理で出るログ（JSON）とメトリクス（EMF）に、認証情報・署名用シークレットの値と、
-利用者の内容（Event_Info、Bullet_Points、Draft_Message、Reference_Message、
-自由記述のスタイル指示、追加指示、Candidate の本文）が、全体としても一部としても現れないことを、
-ランダムな値で確かめる。秘密と内容の値には、識別用の接頭辞 ``SECRET-`` を付ける。
+利用者の内容（Instruction、Project 名・Event 名、Info の key と value、Document の title と body、
+Tag、Bullet_Points、Draft_Message、Reference_Message、追加の指示、Candidate の本文）が、
+全体としても一部としても現れないことを、ランダムな値で確かめる。
+秘密と内容の値には、識別用の接頭辞 ``SECRET-`` を付ける。
 """
 
 from __future__ import annotations
@@ -47,12 +48,17 @@ token_text = st.text(
 ).map(lambda s: MARKER + s)
 
 CONTENT_KEYS = [
+    "instruction",
+    "project_name",
     "event_name",
-    "event_summary",
+    "info_key",
+    "info_value",
+    "document_title",
+    "document_body",
+    "tags",
     "bullet_points",
     "draft_message",
     "reference_message",
-    "style_instruction",
     "additional_instruction",
     "candidate_body",
 ]
@@ -221,7 +227,7 @@ def test_p15_injected_request_fields_are_dropped(secrets: dict[str, Any]) -> Non
         operation=contents["event_name"],
         http_status=400,
         duration_ms=1.5,
-        api_client_id=contents["event_summary"],
+        api_client_id=contents["project_name"],
         job_ids=(contents["draft_message"], "job-1"),
         correlation_id=secrets["auth_header"],
         error_code=contents["candidate_body"],

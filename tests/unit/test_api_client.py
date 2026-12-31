@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections import Counter
+
 import pytest
 
 from message_api.domain.api_client import (
@@ -10,10 +12,11 @@ from message_api.domain.api_client import (
     ApiClientConfig,
     authenticate,
     hash_token,
-    is_allowed,
     operation_for,
     verify_token,
 )
+
+RESOURCE_PREFIXES = {"projects", "events", "info", "documents"}
 
 
 @pytest.mark.parametrize(
@@ -21,13 +24,40 @@ from message_api.domain.api_client import (
     [
         ("GET", "/v1/platforms", "platforms:read"),
         ("GET", "/v1/style-presets", "style_presets:read"),
-        ("POST", "/v1/generation-jobs", "jobs:create"),
-        ("POST", "/v1/generation-jobs/{job_id}/regenerations", "jobs:regenerate"),
-        ("POST", "/v1/generation-jobs/abc/regenerations", "jobs:regenerate"),
-        ("GET", "/v1/generation-jobs/{job_id}", "jobs:read"),
-        ("GET", "/v1/candidates", "candidates:read"),
-        ("GET", "/v1/candidates/{candidate_id}", "candidates:read"),
+        ("POST", "/v1/projects/{project_id}/generation-jobs", "jobs:create"),
+        (
+            "POST",
+            "/v1/projects/{project_id}/generation-jobs/{job_id}/regenerations",
+            "jobs:regenerate",
+        ),
+        ("POST", "/v1/projects/p1/generation-jobs/abc/regenerations", "jobs:regenerate"),
+        ("GET", "/v1/projects/{project_id}/generation-jobs/{job_id}", "jobs:read"),
+        ("GET", "/v1/projects/{project_id}/candidates", "candidates:read"),
+        ("GET", "/v1/projects/{project_id}/candidates/{candidate_id}", "candidates:read"),
         ("DELETE", "/v1/owners/{owner_id}", "owners:delete"),
+        ("POST", "/v1/projects", "projects:write"),
+        ("GET", "/v1/projects", "projects:read"),
+        ("GET", "/v1/projects/p1", "projects:read"),
+        ("PATCH", "/v1/projects/p1", "projects:write"),
+        ("DELETE", "/v1/projects/p1", "projects:write"),
+        ("POST", "/v1/projects/p1/events", "events:write"),
+        ("GET", "/v1/projects/p1/events", "events:read"),
+        ("GET", "/v1/events", "events:read"),
+        ("GET", "/v1/projects/p1/events/e1", "events:read"),
+        ("PATCH", "/v1/projects/p1/events/e1", "events:write"),
+        ("DELETE", "/v1/projects/p1/events/e1", "events:write"),
+        ("GET", "/v1/projects/p1/info", "info:read"),
+        ("GET", "/v1/projects/p1/info/会場", "info:read"),
+        ("PUT", "/v1/projects/p1/info/会場", "info:write"),
+        ("DELETE", "/v1/projects/p1/info/会場", "info:write"),
+        ("GET", "/v1/projects/p1/events/e1/info", "info:read"),
+        ("PUT", "/v1/projects/p1/events/e1/info/k", "info:write"),
+        ("POST", "/v1/projects/p1/documents", "documents:write"),
+        ("GET", "/v1/projects/p1/documents/d1", "documents:read"),
+        ("PATCH", "/v1/projects/p1/events/e1/documents/d1", "documents:write"),
+        ("DELETE", "/v1/projects/p1/events/e1/documents/d1", "documents:write"),
+        ("GET", "/v1/projects/p1/events/e1/documents", "documents:read"),
+        ("PUT", "/v1/projects/p1", None),
         ("get", "/v1/platforms", "platforms:read"),
         ("GET", "/health", None),
         ("PUT", "/v1/platforms", None),
@@ -42,15 +72,15 @@ def test_routes_cover_all_operations() -> None:
     assert {operation for _, _, operation in ROUTES} == ALL_OPERATIONS
 
 
-def test_new_client_allows_nothing() -> None:
+def test_new_client_has_default_limits_and_no_operation_permissions() -> None:
+    """操作ごとの許可は持たない（要件 1.2）。設定は保持期間と流量の上限だけ。"""
     client = ApiClientConfig(client_id="a")
-    assert client.allowed_operations == frozenset()
+    assert not hasattr(client, "allowed_operations")
     assert (client.retention_days, client.rate_limit_per_second, client.daily_job_limit) == (
         365,
         10,
         1000,
     )
-    assert not any(is_allowed(client, op) for op in ALL_OPERATIONS)
 
 
 @pytest.mark.parametrize(
@@ -62,7 +92,6 @@ def test_new_client_allows_nothing() -> None:
         {"rate_limit_per_second": 1001},
         {"daily_job_limit": 0},
         {"daily_job_limit": 1_000_001},
-        {"allowed_operations": frozenset({"jobs:unknown"})},
     ],
 )
 def test_config_rejects_out_of_range(kwargs: dict[str, object]) -> None:
@@ -97,8 +126,23 @@ def test_authenticate_rejects_unknown_empty_and_revoked() -> None:
     assert authenticate("new", []) is None
 
 
-def test_is_allowed() -> None:
-    client = ApiClientConfig("a", allowed_operations=frozenset({"jobs:read"}))
-    assert is_allowed(client, "jobs:read")
-    assert not is_allowed(client, "jobs:create")
-    assert not is_allowed(client, None)
+def test_routes_に重複がなく_操作ごとの数が_design_の表と一致する() -> None:
+    keys = [(method, pattern) for method, pattern, _ in ROUTES]
+    assert len(keys) == len(set(keys))
+    counts = Counter(operation for _, _, operation in ROUTES)
+    assert {name: counts[name] for name in counts if name.split(":")[0] in RESOURCE_PREFIXES} == {
+        "projects:read": 2,
+        "projects:write": 3,
+        "events:read": 3,
+        "events:write": 3,
+        "info:read": 4,
+        "info:write": 4,
+        "documents:read": 4,
+        "documents:write": 6,
+    }
+
+
+def test_リソースの操作は_all_operations_に入っている() -> None:
+    resource_operations = {op for _, _, op in ROUTES if op.split(":")[0] in RESOURCE_PREFIXES}
+    assert resource_operations <= ALL_OPERATIONS
+    assert len(resource_operations) == 8

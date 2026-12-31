@@ -27,7 +27,7 @@ from boto3.dynamodb.conditions import Attr
 from message_api.domain.enums import ErrorCode, JobStatus
 from message_api.domain.errors import build_error
 from message_api.domain.job_state import mark_failed
-from message_api.domain.models import GenerationJob
+from message_api.domain.models import GenerationJob, Scope
 from message_api.infra import keys
 from message_api.infra.job_repository import DynamoJobRepository, _from_dynamo
 
@@ -56,8 +56,7 @@ class StaleCandidate:
     """回収の候補。Job と、書き戻しに必要なキーの情報。"""
 
     job: GenerationJob
-    client_id: str
-    owner_id: str
+    scope: Scope
     ttl_days: int
 
 
@@ -89,7 +88,7 @@ def list_stale_candidates(table: Any) -> list[StaleCandidate]:
     論理削除済み（deleted_at あり）の Job は回収しない。
     """
     filter_expression = (
-        Attr("SK").begins_with(keys.JOB_SK_PREFIX)
+        Attr("SK").contains(keys.JOB_SK_MARKER)
         & Attr("status").is_in([JobStatus.PROCESSING.value, JobStatus.QUEUED.value])
         & Attr("deleted_at").not_exists()
     )
@@ -102,7 +101,18 @@ def list_stale_candidates(table: Any) -> list[StaleCandidate]:
         if not last_key:
             break
         kwargs["ExclusiveStartKey"] = last_key
-    return [_to_candidate(item) for item in items]
+    # Info の key に ``#JOB#`` が含まれるものを除くため、Job の項目の形（entity の属性がなく、
+    # job_id と project_id を持つ）を確かめる
+    return [_to_candidate(item) for item in items if _is_job_item(item)]
+
+
+def _is_job_item(item: dict[str, Any]) -> bool:
+    return (
+        str(item.get("SK", "")).startswith("PD#")
+        and "job_id" in item
+        and "project_id" in item
+        and "status" in item
+    )
 
 
 def _to_candidate(item: dict[str, Any]) -> StaleCandidate:
@@ -116,8 +126,7 @@ def _to_candidate(item: dict[str, Any]) -> StaleCandidate:
         ttl_days = max(0, round((int(ttl) - job.created_at.timestamp()) / _SECONDS_PER_DAY))
     return StaleCandidate(
         job=job,
-        client_id=payload["client_id"],
-        owner_id=job.owner_id,
+        scope=Scope(payload["client_id"], job.owner_id),
         ttl_days=ttl_days,
     )
 
@@ -154,7 +163,7 @@ def reap(
             job = latest
         error = build_error(ErrorCode.TIMEOUT, TIMEOUT_MESSAGE, job_id=job.job_id)
         failed = mark_failed(job, now=now, error=error)
-        repo.put_job(candidate.client_id, candidate.owner_id, failed, ttl_days=candidate.ttl_days)
+        repo.put_job(candidate.scope, failed, ttl_days=candidate.ttl_days)
         logger.warning("停滞した Generation_Job を failed にした: %s", job.job_id)
         reaped.append(job.job_id)
     return reaped
@@ -168,7 +177,7 @@ def lambda_handler(event: Any, context: Any) -> dict[str, Any]:
     candidates = list_stale_candidates(table)
 
     def get_latest(candidate: StaleCandidate) -> GenerationJob | None:
-        return repo.get_job(candidate.job.job_id, candidate.client_id)
+        return repo.get_job(candidate.scope, candidate.job.project_id, candidate.job.job_id)
 
     reaped = reap(
         repo,

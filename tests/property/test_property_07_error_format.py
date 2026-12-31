@@ -4,7 +4,7 @@
 
 任意のエラーコードについて、エラー応答は error_code・message・retryable を持ち、
 error_code は OpenAPI の列挙のいずれかで、HTTP ステータスは 4xx または 5xx になる。
-retryable は、429（daily_quota_exceeded を除く）・503・504 と、
+retryable は、429（daily_quota_exceeded を除く）・503・504・concurrent_update（409）と、
 queued／processing の親に対する parent_job_not_succeeded のときだけ true になる。
 """
 
@@ -19,7 +19,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from message_api.api.app import error_response_body, error_to_response
-from message_api.domain.enums import ErrorCode, GenerationMode, JobStatus, MessageType
+from message_api.domain.enums import ErrorCode, GenerationMode, JobStatus
 from message_api.domain.errors import (
     HTTP_STATUS_BY_ERROR_CODE,
     ApiError,
@@ -54,6 +54,8 @@ def _expected_retryable(code: ErrorCode, parent_state: JobStatus | None) -> bool
     """要件 14.8、10.7 の文言から直接導いた期待値（実装とは独立に書く）。"""
     if code is ErrorCode.PARENT_JOB_NOT_SUCCEEDED:
         return parent_state in (JobStatus.QUEUED, JobStatus.PROCESSING)
+    if code is ErrorCode.CONCURRENT_UPDATE:
+        return True  # 要件 16.2、16.6
     status = HTTP_STATUS_BY_ERROR_CODE[code]
     if status == 429:
         return code is not ErrorCode.DAILY_QUOTA_EXCEEDED
@@ -67,7 +69,7 @@ def _failed_job(error) -> GenerationJob:
         api_client_id="client",
         owner_id="owner",
         status=JobStatus.FAILED,
-        message_type=MessageType.SNS_POST,
+        project_id="prj_1",
         generation_mode=GenerationMode.GENERATE,
         platform="x",
         input=JobInput(),

@@ -8,11 +8,9 @@ import pytest
 
 from message_api.app.client_admin import (
     generate_token,
-    grant_operations,
     register_client,
     reissue_credentials,
     revoke_credentials,
-    revoke_operations,
     set_limits,
 )
 from message_api.domain.api_client import ApiClientConfig, hash_token
@@ -46,12 +44,11 @@ def test_generate_token_is_long_and_unique() -> None:
     assert all(len(t) >= 43 for t in tokens)
 
 
-def test_register_has_no_operations_and_stores_only_hash() -> None:
+def test_register_stores_only_hash() -> None:
     store = FakeStore()
     token = register_client(store, "client-a")
     client = store.get_client("client-a")
     assert client is not None
-    assert client.allowed_operations == frozenset()
     assert client.token_hashes == (hash_token(token),)
     assert token not in repr(store.profiles) + repr(store.tokens)
     assert client.usage_identifier_key
@@ -91,37 +88,8 @@ def test_register_rejects_out_of_range_without_saving() -> None:
     assert store.get_client("client-a") is None
 
 
-def test_grant_and_revoke_operations() -> None:
-    store = FakeStore()
-    register_client(store, "client-a")
-    grant_operations(store, "client-a", ["jobs:create", "jobs:read"])
-    grant_operations(store, "client-a", ["platforms:read"])
-    client = store.get_client("client-a")
-    assert client is not None
-    assert client.allowed_operations == {"jobs:create", "jobs:read", "platforms:read"}
-    revoke_operations(store, "client-a", ["jobs:read"])
-    client = store.get_client("client-a")
-    assert client is not None
-    assert client.allowed_operations == {"jobs:create", "platforms:read"}
-    assert len(client.token_hashes) == 1
-
-
-def test_unknown_operation_is_rejected_and_nothing_changes() -> None:
-    store = FakeStore()
-    register_client(store, "client-a")
-    with pytest.raises(ValueError):
-        grant_operations(store, "client-a", ["jobs:create", "nope"])
-    with pytest.raises(ValueError):
-        revoke_operations(store, "client-a", ["nope"])
-    client = store.get_client("client-a")
-    assert client is not None
-    assert client.allowed_operations == frozenset()
-
-
 def test_operations_on_unregistered_client_are_rejected() -> None:
     store = FakeStore()
-    with pytest.raises(ValueError):
-        grant_operations(store, "none", ["jobs:read"])
     with pytest.raises(ValueError):
         reissue_credentials(store, "none")
     with pytest.raises(ValueError):

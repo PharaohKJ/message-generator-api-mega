@@ -25,7 +25,7 @@ verification/local/start_local.sh --no-sam   # moto + local_gateway.py（Docker 
 ```
 export MESSAGE_API_BASE_URL=http://127.0.0.1:3000
 export MESSAGE_API_TOKEN=local-token-main
-export TOKEN=local-token-main TOKEN_NO_PERMISSION=local-token-noperm TOKEN_OTHER=local-token-other
+export TOKEN=local-token-main TOKEN_OTHER=local-token-other
 ruby verification/run_scenarios.rb
 ```
 
@@ -42,5 +42,6 @@ moto は 5555、API は 3000（`MOTO_PORT`、`API_PORT` で変える）。macOS 
 
 ## 実環境との差
 
-- `local_gateway.py` は Usage Plan（429）、リクエスト検証（400、413）、API Gateway のタイムアウト（504）を再現しない。401 と 403 の本文はゲートウェイレスポンスと同じ形に合わせている。
-- SAM Local は Lambda オーソライザーの結果で 403 を返すが、本文は API Gateway の既定（`{"Message": ...}`）になり、CDK のゲートウェイレスポンスは適用されない。403 を確かめるシナリオの本文の項目は、SAM Local では一致しない場合がある。
+- `local_gateway.py` は、API Gateway と同じく、パスのパーセントエンコードを復号してハンドラに渡す（`DELETE /v1/owners/{owner_id}` のパスの `owner_id` と、クエリの `owner_id` が同じ Owner になる）。
+- `local_gateway.py` は Usage Plan（429）、リクエスト検証（400、413）、API Gateway のタイムアウト（504）を再現しない。401 の本文はゲートウェイレスポンスと同じ形に合わせている（オーソライザーは、認証できた API_Client にすべての経路を許可するので、403 は返らない）。
+- SAM Local は、認証に失敗したときの応答が本物と違う（認証ヘッダがない 401 の本文が API Gateway の既定の形になり、未登録のトークンは 502 になる。CDK のゲートウェイレスポンスは適用されない。詳しくは `verification/README.md`）。そのため `--skip-gateway` で、401 を確かめるステップを外す。

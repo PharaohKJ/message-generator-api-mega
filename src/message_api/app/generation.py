@@ -1,4 +1,4 @@
-"""generate と from_bullets の後処理（要件 3、4、6.12、7.5〜7.10、7.14、11、12）。
+"""generate と from_bullets の後処理（要件 3、4、6.12、7.5〜7.10、7.14、11、12、14）。
 
 生成モデルの出力に次の後処理を行い、Candidate・警告・モデルのメタ情報を返す。
 AWS にも I/O にも依存しない。モデルと ID 採番関数は引数で受け取る。
@@ -16,17 +16,18 @@ import re
 import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
 
 from message_api.app.model_ports import GenerationModel, Prompt
-from message_api.domain.consistency import find_consistency_warnings
+from message_api.domain.consistency import (
+    ReferenceText,
+    find_consistency_warnings,
+    has_datetime_mismatch,
+)
+from message_api.domain.context import KIND_EVENT_INFO, KIND_PROJECT_INFO
 from message_api.domain.counting import count_text_length
-from message_api.domain.datetime_format import format_datetime_with_weekday
 from message_api.domain.dedup import filter_new
 from message_api.domain.enums import (
-    ConsistencyKind,
     ConsistencyTarget,
-    ConsistencyValueType,
     ErrorCode,
     GenerationMode,
     ReflectionStatus,
@@ -86,52 +87,8 @@ def extract_hashtags(body: str) -> tuple[str, ...]:
 
 
 def hashtag_limit_for(prompt: Prompt) -> int:
-    """本文に許すハッシュタグ数の上限。固定ハッシュタグがあれば、その数も含める（REQ-02）。"""
-    max_hashtags = prompt.platform_profile.max_hashtags
-    count = prompt.style_parameters.hashtag_count
-    fixed = prompt.fixed_hashtags
-    if not fixed:
-        return min(count, max_hashtags)
-    extra = count if prompt.allow_additional_hashtags else 0
-    return min(len(fixed) + extra, max_hashtags)
-
-
-def apply_fixed_hashtags(body: str, prompt: Prompt) -> str:
-    """固定ハッシュタグを本文に反映する（REQ-02）。
-
-    固定ハッシュタグの指定がなければ本文をそのまま返す。指定があるときは、
-    ``allow_additional_hashtags`` が偽なら固定ハッシュタグ以外のハッシュタグを本文から除き、
-    本文にない固定ハッシュタグを末尾に足す（末尾の行がハッシュタグだけならその行に続ける）。
-    ハッシュタグの大文字と小文字は区別しない。
-    """
-    fixed = prompt.fixed_hashtags
-    if not fixed:
-        return body
-    keys = {tag.casefold() for tag in fixed}
-    if not prompt.allow_additional_hashtags:
-        pieces: list[str] = []
-        position = 0
-        for match in _hashtag_matches(body):
-            if match.group(0).casefold() not in keys:
-                pieces.append(body[position : match.start()])
-                position = match.end()
-        pieces.append(body[position:])
-        body = "".join(pieces)
-        body = re.sub(r"(?m)^[ \t　]+|[ \t　]+$", "", body)
-        body = re.sub(r"(?<=\S)[ \t]{2,}(?=\S)", " ", body)
-        body = re.sub(r"\n{3,}", "\n\n", body).strip()
-    present = {tag.casefold() for tag in extract_hashtags(body)}
-    missing = [tag for tag in fixed if tag.casefold() not in present]
-    if not missing:
-        return body
-    if not body.strip():
-        return " ".join(missing)
-    lines = body.rstrip().split("\n")
-    tokens = lines[-1].split()
-    if tokens and all(token.startswith("#") for token in tokens):
-        lines[-1] = f"{lines[-1].rstrip()} {' '.join(missing)}"
-        return "\n".join(lines)
-    return f"{body.rstrip()}\n{' '.join(missing)}"
+    """本文に許すハッシュタグ数の上限。スタイルの指定と Platform の上限の小さいほう。"""
+    return min(prompt.style_parameters.hashtag_count, prompt.platform_profile.max_hashtags)
 
 
 def _squash(text: str) -> str:
@@ -156,33 +113,66 @@ def default_reflection_judge(body: str, bullet: str) -> bool:
 
 # 日付・時刻の不一致があった案を作り直させるときの指示（要件 REQ-03）
 _DATETIME_CORRECTION_NOTE = (
-    "前回の案に、イベント情報と一致しない日付・曜日・時刻の記載がありました。"
-    "日時は、イベント情報に示した日付・曜日・時刻のとおりに書いてください。"
+    "前回の案に、背景資料や指示と一致しない日付・曜日・時刻の記載がありました。"
+    "日時は、背景資料と指示に示した日付・曜日・時刻のとおりに書いてください。"
 )
 
 
-def _context_texts(prompt: Prompt) -> tuple[tuple[str, str], ...]:
-    """整合性の照合で、不一致にしない候補として使う入力の文章。
+def reference_texts(prompt: Prompt, *, include_draft: bool = True) -> tuple[ReferenceText, ...]:
+    """整合性の照合で、根拠にする入力の文章。
 
-    今回の案内内容（REQ-01）と、プロジェクトの関連 URL（REQ-09）。
+    Instruction（再生成では追加の指示を含む）、要点、下書き、Context に実際に入れた Info の値と
+    Document の本文（切り詰めで除いた部分は含めない）、Project 名と Event 名。
+    参考文は根拠にしない。``include_draft`` が偽なら、下書きは根拠に含めない（下書き自身の
+    照合で、自分自身を根拠にしないため）。
     """
-    texts: list[tuple[str, str]] = []
-    if prompt.content_instruction:
-        texts.append(("content_instruction", prompt.content_instruction))
-    if prompt.project_context:
-        texts.extend(("project_context", r.url) for r in prompt.project_context.related_urls)
+    texts: list[ReferenceText] = []
+    if prompt.instruction:
+        texts.append(ReferenceText("instruction", prompt.instruction))
+    if prompt.additional_instruction:
+        texts.append(ReferenceText("instruction", prompt.additional_instruction))
+    texts.extend(
+        ReferenceText(f"bullet_points[{i}]", point)
+        for i, point in enumerate(prompt.bullet_points or (), start=1)
+    )
+    if prompt.draft_message and include_draft:
+        texts.append(ReferenceText("draft_message", prompt.draft_message))
+    context = prompt.context
+    texts.append(ReferenceText("project.name", context.project_name))
+    if context.event is not None:
+        texts.append(ReferenceText("event.name", context.event.name))
+    for item in context.items:
+        kind = "info" if item.kind in (KIND_EVENT_INFO, KIND_PROJECT_INFO) else "document"
+        texts.append(ReferenceText(f"{kind}:{item.name}", item.text))
     return tuple(texts)
 
 
-def _has_datetime_mismatch(body: str, prompt: Prompt) -> bool:
-    """本文の日付・曜日・時刻が Event_Info と食い違うかを返す。URL の不一致は含めない。"""
-    return any(
-        w.kind is ConsistencyKind.MISMATCH
-        and w.value_type in (ConsistencyValueType.DATE, ConsistencyValueType.TIME)
-        for w in find_consistency_warnings(
-            body, prompt.event_info, context_texts=_context_texts(prompt)
-        )
+def check_consistency(
+    body: str, prompt: Prompt, *, target: ConsistencyTarget = ConsistencyTarget.CANDIDATE
+) -> list[ConsistencyWarning]:
+    """本文（または下書き）を、Event の日時と入力・Context の値と照合する。
+
+    system プロンプトに入れた今日の日付（``prompt.today``）も、日付の根拠に加える。
+    """
+    texts = reference_texts(prompt, include_draft=target is not ConsistencyTarget.DRAFT_MESSAGE)
+    return find_consistency_warnings(
+        body,
+        prompt.event_range,
+        texts,
+        target=target,
+        today=prompt.today,
+        language=prompt.style_parameters.output_language,
     )
+
+
+def consistency_warning(item: ConsistencyWarning) -> Warning:
+    """ConsistencyWarning を Candidate に付ける Warning に包む。"""
+    return Warning(kind=WarningKind.CONSISTENCY, message=item.message, consistency=item)
+
+
+def _has_datetime_mismatch(body: str, prompt: Prompt) -> bool:
+    """本文の日付・曜日・時刻が根拠と食い違うかを返す。URL の不一致は含めない。"""
+    return has_datetime_mismatch(check_consistency(body, prompt))
 
 
 def _classify(
@@ -233,7 +223,7 @@ def generate_candidates(
     1 ラウンドは 1 回の生成呼び出しなので、追加の生成は最大 2 回になる。
 
     日時の不一致（日付・曜日・時刻）がある案は、残す案に数えずやり直しの対象にする。
-    やり直しの指示には、日時を Event_Info のとおりに書くよう添える（REQ-03）。
+    やり直しの指示には、日時を根拠のとおりに書くよう添える。
     ラウンドを使い切っても不足するときだけ、不一致のある案を警告つきで補う。
 
     不足の扱い（要件 7.9、7.10、11.5、11.6）:
@@ -281,7 +271,7 @@ def generate_candidates(
         input_tokens += output.input_tokens
         output_tokens += output.output_tokens
 
-        bodies = [apply_fixed_hashtags(body, prompt) for body in output.candidates]
+        bodies = list(output.candidates)
         # モデルが答えた、盛り込み済みの要点の番号（from_bullets）。後処理後の本文に結び付ける
         for body, numbers in zip(bodies, output.reflected_bullets, strict=False):
             # 同じ本文が複数あるときは、先頭の案の答えだけを使う（答えがなければ None のまま）
@@ -371,17 +361,8 @@ def _build_candidate(
             )
             for i, bullet in enumerate(prompt.bullet_points or (), start=1)
         )
-    # Event_Info がなければ find_consistency_warnings は空を返す（要件 4.8、12.10）。
     # 警告があっても Candidate は除かない（要件 12.7）。
-    warnings = tuple(
-        _consistency_warning(w)
-        for w in find_consistency_warnings(
-            body,
-            prompt.event_info,
-            url_policy=prompt.include_event_url,
-            context_texts=_context_texts(prompt),
-        )
-    )
+    warnings = tuple(consistency_warning(w) for w in check_consistency(body, prompt))
     return Candidate(
         candidate_id=new_id(),
         body=body,
@@ -389,65 +370,4 @@ def _build_candidate(
         length=count_text_length(body, prompt.platform_profile),
         warnings=warnings,
         bullet_reflections=reflections,
-    )
-
-
-_FIELD_LABELS = {
-    "starts_at": "開始日時",
-    "ends_at": "終了日時",
-    "url": "URL",
-    "related_urls": "関連 URL",
-    "content_instruction": "今回の案内内容",
-    "project_context": "プロジェクトの関連 URL",
-}
-_DATETIME_FIELDS = frozenset({"starts_at", "ends_at"})
-_VALUE_TYPE_LABELS = {
-    ConsistencyValueType.DATE: "日付",
-    ConsistencyValueType.TIME: "時刻",
-    ConsistencyValueType.URL: "URL",
-}
-
-
-def _describe_event_value(field: str, value: str) -> str:
-    """警告に載せる Event_Info の値。日時は曜日を添えて読みやすくする。"""
-    label = _FIELD_LABELS.get(field, field)
-    shown = value
-    if field in _DATETIME_FIELDS:
-        try:
-            shown = format_datetime_with_weekday(datetime.fromisoformat(value))
-        except ValueError:
-            shown = value
-    return f"{label}（{shown}）"
-
-
-def consistency_message(item: ConsistencyWarning) -> str:
-    """ConsistencyWarning の内容を、人が読める 1 文にする（REQ-06）。
-
-    本文のどの記述が Event_Info のどの値と食い違うか、または何が記載されていないかを
-    具体的な値つきで示す。
-    """
-    fields = item.event_fields or tuple(item.event_field.split(","))
-    values = [
-        _describe_event_value(field, value)
-        for field, value in zip(fields, item.event_values, strict=False)
-    ]
-    where = "下書き" if item.target is ConsistencyTarget.DRAFT_MESSAGE else "本文"
-    if item.kind is ConsistencyKind.MISMATCH:
-        kind_label = _VALUE_TYPE_LABELS.get(item.value_type, "") if item.value_type else ""
-        quoted = f"{where}の{kind_label}「{item.matched_text}」"
-        if len(values) == 1:
-            return f"{quoted}が{values[0]}と一致しません"
-        return f"{quoted}が{'、'.join(values)}のどれとも一致しません"
-    if len(values) > 1:
-        return f"{'、'.join(values)}のいずれも{where}に記載されていません"
-    detail = values[0] if values else _FIELD_LABELS.get(item.event_field, item.event_field)
-    if item.event_field == "starts_at":
-        return f"{detail}の日付も時刻も{where}に記載されていません"
-    return f"{detail}が{where}に記載されていません"
-
-
-def _consistency_warning(item: ConsistencyWarning) -> Warning:
-    """ConsistencyWarning を Candidate に付ける Warning に包む。"""
-    return Warning(
-        kind=WarningKind.CONSISTENCY, message=consistency_message(item), consistency=item
     )

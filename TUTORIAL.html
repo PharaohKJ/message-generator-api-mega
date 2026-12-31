@@ -91,117 +91,113 @@ footer{margin:60px 0 40px;color:var(--muted);font-size:.85rem;border-top:1px sol
 <div class="layout">
 <header class="hero">
 <h1>Message_API チュートリアル（Ruby 編）<br>ことりカフェの春の告知を、API で作って運用する</h1>
-<p>対象: Ruby で Message_API を呼ぶ人（Rails のアプリやバックグラウンドジョブから使う人を想定しています）。API の内部の知識は要りません。</p>
-<p>この文書は、イベントの情報や箇条書き、下書きから SNS の投稿文を作る HTTP API の全機能を、1 つのシナリオで順に使います。コードは Ruby の標準ライブラリだけで書き、すべて実際に実行して確かめました。</p>
+<p>対象: Ruby で Message_API（2.1.0）を呼ぶ人（Rails のアプリやバックグラウンドジョブから使う人を想定しています）。API の内部の知識は要りません。</p>
+<p>この文書は、プロジェクトとイベントに登録した情報から SNS の投稿文を作る HTTP API の全機能を、1 つのシナリオで順に使います。コードは Ruby の標準ライブラリだけで書き、すべて実際に実行して確かめました。</p>
 </header>
 <nav id="toc" aria-label="目次">
 <details open>
 <summary>目次</summary>
-<ol><li><a href="#ch0">第 0 章 はじめに、準備、共通の関数</a></li><li><a href="#ch1">第 1 章 接続と認証を確かめる</a></li><li><a href="#ch2">第 2 章 使える投稿先と文体を調べる</a></li><li><a href="#ch3">第 3 章 告知文を 3 案作る（generate）</a></li><li><a href="#ch4">第 4 章 文体を調整する</a></li><li><a href="#ch5">第 5 章 箇条書きから作る（from_bullets）</a></li><li><a href="#ch6">第 6 章 下書きを校正する（proofread）</a></li><li><a href="#ch7">第 7 章 気に入らない案を作り直す（再生成）</a></li><li><a href="#ch8">第 8 章 過去の文面を参考にする</a></li><li><a href="#ch9">第 9 章 これまでの案を振り返る（履歴）</a></li><li><a href="#ch10">第 10 章 失敗したときの送り直し方</a></li><li><a href="#ch11">第 11 章 利用者のデータを削除する</a></li><li><a href="#ch12">第 12 章 告知の運用に合わせて指定する</a></li><li><a href="#ch-flow">全体の流れ</a></li><li><a href="#appendix">付録</a></li><li><ul><li><a href="#appA">A エラーコード一覧</a></li><li><a href="#appB">B 操作とエンドポイント</a></li><li><a href="#appC">C 用語集</a></li><li><a href="#appD">D 今後の予定</a></li></ul></li></ol>
+<ol><li><a href="#ch0">第 0 章 はじめに、準備、共通の関数</a></li><li><a href="#ch1">第 1 章 接続と認証を確かめる</a></li><li><a href="#ch2">第 2 章 使える投稿先と文体を調べる</a></li><li><a href="#ch3">第 3 章 プロジェクトを作る</a></li><li><a href="#ch4">第 4 章 イベントを作る</a></li><li><a href="#ch5">第 5 章 文章を作る</a></li><li><a href="#ch6">第 6 章 文体と長さを調整する</a></li><li><a href="#ch7">第 7 章 箇条書きから作る、下書きを校正する</a></li><li><a href="#ch8">第 8 章 作り直す、過去の文面を参考にする</a></li><li><a href="#ch9">第 9 章 これまでの案を振り返る（履歴）</a></li><li><a href="#ch10">第 10 章 失敗したときの送り直し方</a></li><li><a href="#ch11">第 11 章 削除する</a></li><li><a href="#ch-flow">全体の流れ</a></li><li><a href="#appendix">付録</a></li><li><ul><li><a href="#appA">A エラーコード一覧</a></li><li><a href="#appB">B 操作とエンドポイント</a></li><li><a href="#appC">C 用語集</a></li><li><a href="#appD">D 旧版からの変更</a></li></ul></li></ol>
 </details>
 </nav>
 <main>
 <section id="ch0" class="chapter">
 <h2>第 0 章 はじめに、準備、共通の関数</h2>
 <p class="goal"><span class="tag">やりたいこと</span>API の使いどころ、接続の準備、全章で使い回す呼び出し関数を決める。</p>
-
 <h3>この API でできること</h3>
-<p>Message_API は、イベントの情報、箇条書き、書きかけの下書きから SNS の投稿文を作る HTTP API です。投稿先は X、Instagram、Facebook から選びます。このチュートリアルでは、次の操作を順に使います。</p>
+<p>Message_API は、企画（プロジェクト）とイベントに登録した情報を背景資料にして、SNS の投稿文などのシェア用の文章を作る HTTP API です。生成する文章の指示は、呼び出す側が書きます。このチュートリアルでは、次の操作を順に使います。</p>
 <ul>
-<li>投稿文を作る: イベント情報から（generate）、箇条書きから（from_bullets）</li>
-<li>下書きを校正する（proofread）</li>
-<li>気に入らない案を、追加の指示つきで作り直す（再生成）</li>
-<li>過去の文面を参考にして作る（reference_messages）</li>
-<li>これまでに出した案を検索して読み返す（履歴）</li>
-<li>利用者のデータをまとめて削除する</li>
+<li>プロジェクトとイベントを作る。それぞれに、情報（key と value）、説明文（Document）、検索用の Tag を付ける。Tag で探す。</li>
+<li>プロジェクトを指定し、指示文（<code>instruction</code>）だけで、投稿文を作る。登録した情報と説明文が、背景資料として自動で使われる。</li>
+<li>箇条書きから作る（from_bullets）。下書きを校正する（proofread）。</li>
+<li>気に入らない案を、追加の指示つきで作り直す（再生成）。過去の文面を参考にする。</li>
+<li>これまでに出した案を、検索して読み返す（履歴）。</li>
+<li>プロジェクト、イベント、利用者のデータを削除する。</li>
 </ul>
 <h3>シナリオ</h3>
-<p>架空のカフェ「ことりカフェ」の SNS 担当者が、春の新作「桜ラテ」の告知を作って運用します。イベントは「春の桜ラテフェア」（2027 年 3 月 20 日から 4 月 10 日、本店）です。第 1 章で接続を確かめ、第 3 章で最初の案を作ります。第 4〜8 章で文体の調整、箇条書き、校正、作り直し、参考文を試し、第 9 章で過去の案を読み返します。第 10 章は失敗したときの送り直し方、第 11 章は利用者のデータの削除です。</p>
+<p>架空のカフェ「ことりカフェ」の SNS 担当者が、春の新作「桜ラテ」の告知を作って運用します。プロジェクトは「ことりカフェ 春の新作キャンペーン」、イベントは「桜ラテ発売記念デー」（2027 年 3 月 20 日、本店）です。第 3、4 章で、告知に使う情報を登録します。第 5 章で最初の案を作り、第 6〜8 章で文体の調整、箇条書き、校正、作り直し、参考文を試します。第 9 章で過去の案を読み返し、第 10 章は失敗したときの送り直し方、第 11 章は削除です。</p>
 <h3>前提と所要時間</h3>
 <ul>
-<li>Ruby 3 系。標準ライブラリ（<code>net/http</code>、<code>json</code>、<code>securerandom</code>、<code>time</code>）だけを使い、gem は要りません。ここに載せたコードは、Ruby 3.4 と 4.0 で最後まで実行して確かめています。</li>
+<li>Ruby 3 系。標準ライブラリ（<code>net/http</code>、<code>json</code>、<code>securerandom</code>、<code>erb</code>）だけを使い、gem は要りません。ここに載せたコードは、Ruby 4.0 で最後まで実行して確かめています（接続先は、手元で起動した試験用サーバです。後の補足を参照）。</li>
 <li>接続先の URL とトークンを、API の提供者から受け取っていること。</li>
-<li>コードを実行する時間は、通しで 1 分ほどです。1 回の生成は通常 1〜2 秒かかります。</li>
+<li>コードを実行する時間は、通しで 1 分ほどです。実際の生成モデルでは、1 回の生成は通常 1〜2 秒かかります。</li>
 </ul>
 <h3>接続先とトークンを環境変数に入れる</h3>
 <p>接続先の URL とトークンは、提供者から受け取る値です。この文書では、次のダミーの値で書きます。手元では、受け取った値に置き換えてください。URL の末尾に <code>/</code> は付けません。</p>
 <div class="code"><div class="code-head"><span class="lang">シェル</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>export MESSAGE_API_BASE_URL=https://api.example.com/dev
 export MESSAGE_API_TOKEN=YOUR_TOKEN</code></pre></div>
 <aside class="box note"><p class="box-title">注意</p><p>トークンは API を使う権限そのものです。ソースコードや Git に書かず、環境変数か Rails の credentials に置いてください。</p></aside>
-
 <h3>コードの置き方</h3>
-<p>各章のコードは、この章の共通部分に続けて、章の順にそのまま 1 つのファイル（たとえば <code>tutorial.rb</code>）へ貼れば、最後まで動きます。後ろの章は、前の章の変数（第 3 章の <code>first</code>、第 9 章の <code>candidate_id</code> など）を使います。章ごとに別ファイルへ分ける書き方はしていません。</p>
+<p>各章のコードは、この章の共通部分に続けて、章の順にそのまま 1 つのファイル（たとえば <code>tutorial.rb</code>）へ貼れば、最後まで動きます。後ろの章は、前の章の変数（第 3 章の <code>project_id</code>、第 4 章の <code>event_id</code>、第 5 章の <code>first</code> など）を使います。章ごとに別ファイルへ分ける書き方はしていません。</p>
 <h3>共通の小さな関数を書く</h3>
 <p>最初に、API を呼ぶための共通部分を書きます。以後の章はすべてこの関数を使います。</p>
 <div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="kw">require</span> <span class="st">"net/http"</span>
 <span class="kw">require</span> <span class="st">"json"</span>
 <span class="kw">require</span> <span class="st">"securerandom"</span>
-<span class="kw">require</span> <span class="st">"time"</span>
+<span class="kw">require</span> <span class="st">"erb"</span>
 
 <span class="cn">BASE_URL</span> = <span class="cn">ENV</span>.fetch(<span class="st">"MESSAGE_API_BASE_URL"</span>).chomp(<span class="st">"/"</span>)
 <span class="cn">TOKEN</span>    = <span class="cn">ENV</span>.fetch(<span class="st">"MESSAGE_API_TOKEN"</span>)
-
-<span class="cm"># 利用者（Owner）の ID。履歴の検索や削除は、この単位で行う。</span>
-<span class="cm"># このチュートリアルでは、実行のたびに新しい ID にして、前回の履歴が混ざらないようにする。</span>
+<span class="cm"># 利用者（Owner）の ID。すべての /v1 の操作に、クエリ owner_id として付ける。</span>
+<span class="cm"># データはこの単位で分かれる。このチュートリアルでは、実行のたびに新しい ID にして、前回のデータが混ざらないようにする。</span>
 <span class="cn">OWNER_ID</span> = <span class="st">"kotori-cafe-#{SecureRandom.hex(4)}"</span>
 
 <span class="cm"># API を 1 回呼ぶ。[HTTP ステータス, JSON を Hash にしたもの, 応答ヘッダの Hash] を返す。</span>
 <span class="cm"># token に nil を渡すと、認証ヘッダを付けない。</span>
-<span class="kw">def</span> call_api(verb, path, <span class="sy">body:</span> <span class="kw">nil</span>, <span class="sy">token:</span> <span class="cn">TOKEN</span>)
-  uri = <span class="cn">URI</span>(<span class="st">"#{BASE_URL}#{path}"</span>)
-  klass = { <span class="sy">get:</span> <span class="cn">Net</span>::<span class="cn">HTTP</span>::<span class="cn">Get</span>, <span class="sy">post:</span> <span class="cn">Net</span>::<span class="cn">HTTP</span>::<span class="cn">Post</span>, <span class="sy">delete:</span> <span class="cn">Net</span>::<span class="cn">HTTP</span>::<span class="cn">Delete</span> }.fetch(verb)
-  req = klass.new(uri, <span class="st">"Accept"</span> =&gt; <span class="st">"application/json"</span>)
+<span class="kw">def</span> call_api(verb, path, <span class="sy">body:</span> <span class="kw">nil</span>, <span class="sy">query:</span> {}, <span class="sy">headers:</span> {}, <span class="sy">token:</span> <span class="cn">TOKEN</span>)
+  query = { <span class="sy">owner_id:</span> <span class="cn">OWNER_ID</span> }.merge(query)
+  qs = query.flat_map { |k, v| <span class="cn">Array</span>(v).map { |x| <span class="st">"#{k}=#{ERB::Util.url_encode(x.to_s)}"</span> } }.join(<span class="st">"&amp;"</span>)
+  uri = <span class="cn">URI</span>(<span class="st">"#{BASE_URL}#{path}#{path.include?("?") ? "&amp;" : "?"}#{qs}"</span>)
+  klass = { <span class="sy">get:</span> <span class="cn">Net</span>::<span class="cn">HTTP</span>::<span class="cn">Get</span>, <span class="sy">post:</span> <span class="cn">Net</span>::<span class="cn">HTTP</span>::<span class="cn">Post</span>, <span class="sy">put:</span> <span class="cn">Net</span>::<span class="cn">HTTP</span>::<span class="cn">Put</span>,
+            <span class="sy">patch:</span> <span class="cn">Net</span>::<span class="cn">HTTP</span>::<span class="cn">Patch</span>, <span class="sy">delete:</span> <span class="cn">Net</span>::<span class="cn">HTTP</span>::<span class="cn">Delete</span> }.fetch(verb)
+  req = klass.new(uri, { <span class="st">"Accept"</span> =&gt; <span class="st">"application/json"</span> }.merge(headers))
   req[<span class="st">"Authorization"</span>] = <span class="st">"Bearer #{token}"</span> <span class="kw">if</span> token
   <span class="kw">if</span> body
     req[<span class="st">"Content-Type"</span>] = <span class="st">"application/json"</span>
     req.body = <span class="cn">JSON</span>.generate(body)
   <span class="kw">end</span>
   res = <span class="kw">nil</span>
-  <span class="nm">3.</span>times <span class="kw">do</span> |i|
+  <span class="nm">3</span>.times <span class="kw">do</span> |i|
     res = <span class="cn">Net</span>::<span class="cn">HTTP</span>.start(uri.host, uri.port, <span class="sy">use_ssl:</span> uri.scheme == <span class="st">"https"</span>,
                           <span class="sy">open_timeout:</span> <span class="nm">10</span>, <span class="sy">read_timeout:</span> <span class="nm">60</span>) { |http| http.request(req) }
     <span class="cm"># 1 秒あたりの流量の上限を超えると、Retry-After の秒数つきで 429 が返る。</span>
     <span class="cm"># 同じ内容のまま、その秒数だけ待って送り直す（最大 3 回まで）</span>
     <span class="kw">break</span> <span class="kw">unless</span> res.code == <span class="st">"429"</span> &amp;&amp; res[<span class="st">"Retry-After"</span>] &amp;&amp; i &lt; <span class="nm">2</span>
-
-    warn <span class="st">"429: #{res["Retry-After"]} 秒待って送り直す"</span>
-    sleep(res[<span class="st">"Retry-After"</span>].to_i)
+    <span class="kw">warn</span> <span class="st">"429: #{res["Retry-After"]} 秒待って送り直す"</span>
+    <span class="kw">sleep</span>(res[<span class="st">"Retry-After"</span>].to_i)
   <span class="kw">end</span>
   json = res.body.to_s.empty? ? <span class="kw">nil</span> : (<span class="cn">JSON</span>.parse(res.body) <span class="kw">rescue</span> <span class="kw">nil</span>)
   [res.code.to_i, json, res.each_header.to_h]
 <span class="kw">end</span>
 
-<span class="cm"># 生成・校正の依頼（POST /v1/generation-jobs）。</span>
-<span class="cm"># idempotency_key は依頼ごとに新しく作る。同じ依頼を送り直すときだけ、同じ値を渡す。</span>
-<span class="kw">def</span> create_job(params, <span class="sy">idempotency_key:</span> <span class="cn">SecureRandom</span>.uuid, <span class="sy">correlation_id:</span> <span class="st">"tutorial"</span>)
-  body = { <span class="sy">owner_id:</span> <span class="cn">OWNER_ID</span>, <span class="sy">idempotency_key:</span> idempotency_key,
-           <span class="sy">correlation_id:</span> correlation_id }.merge(params)
-  call_api(<span class="sy">:post</span>, <span class="st">"/v1/generation-jobs"</span>, <span class="sy">body:</span> body)
-<span class="kw">end</span>
+<span class="cm"># path に入れる値（Info の key など）を URL エンコードする。日本語も使える。</span>
+<span class="kw">def</span> enc(value) = <span class="cn">ERB</span>::<span class="cn">Util</span>.url_encode(value)
 
 <span class="cm"># エラーなら、原因を表示して止める。</span>
 <span class="kw">def</span> check!(status, json)
   <span class="kw">return</span> <span class="kw">if</span> status &lt; <span class="nm">400</span>
-
-  abort <span class="st">"エラー HTTP #{status}: #{json &amp;&amp; json["error_code"]} #{json &amp;&amp; json["message"]}"</span>
+  <span class="kw">abort</span> <span class="st">"エラー HTTP #{status}: #{json &amp;&amp; json["error_code"]} #{json &amp;&amp; json["message"]}"</span>
 <span class="kw">end</span>
 
-<span class="cm"># 候補を読みやすく表示する。</span>
+<span class="cm"># 生成の依頼（POST /v1/projects/{project_id}/generation-jobs）。</span>
+<span class="cm"># Idempotency-Key は依頼ごとに新しく作る。同じ依頼を送り直すときだけ、同じ値を渡す。</span>
+<span class="kw">def</span> create_job(project_id, params, <span class="sy">idempotency_key:</span> <span class="cn">SecureRandom</span>.uuid)
+  call_api(<span class="sy">:post</span>, <span class="st">"/v1/projects/#{project_id}/generation-jobs"</span>,
+           <span class="sy">body:</span> params, <span class="sy">headers:</span> { <span class="st">"Idempotency-Key"</span> =&gt; idempotency_key })
+<span class="kw">end</span>
+
+<span class="cm"># 案を読みやすく表示する。</span>
 <span class="kw">def</span> show_candidates(json)
   json[<span class="st">"candidates"</span>].each_with_index <span class="kw">do</span> |c, i|
-    puts <span class="st">"--- 案#{i + 1}（#{c["length"]} 文字）#{c["candidate_id"]}"</span>
-    puts c[<span class="st">"body"</span>]
-    c[<span class="st">"warnings"</span>].each <span class="kw">do</span> |w|
-      detail = w[<span class="st">"consistency"</span>] ? <span class="st">"（#{w["consistency"]["kind"]}、#{w["consistency"]["event_field"]}）"</span> : <span class="st">""</span>
-      puts <span class="st">"  警告 #{w["kind"]}#{detail}: #{w["message"]}"</span>
-    <span class="kw">end</span>
+    <span class="kw">puts</span> <span class="st">"--- 案#{i + 1}（#{c["length"]} 文字）#{c["candidate_id"]}"</span>
+    <span class="kw">puts</span> c[<span class="st">"body"</span>]
+    c[<span class="st">"warnings"</span>].each { |w| <span class="kw">puts</span> <span class="st">"  警告 #{w["kind"]}: #{w["message"]}"</span> }
   <span class="kw">end</span>
 <span class="kw">end</span></code></pre></div>
-
 <h4>この共通部分で決めていること</h4>
-<div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>コードのどこか</th><th>意味</th></tr></thead><tbody><tr><td>認証ヘッダ</td><td><code>req["Authorization"]</code></td><td><code>Authorization: Bearer トークン</code> を付けます。<code>/health</code> 以外のすべての操作で必要です。付け忘れると 401 になります。</td></tr><tr><td>JSON</td><td><code>Content-Type</code>、<code>JSON.generate</code></td><td>送る本文も返ってくる本文も JSON（UTF-8）です。エラーのときも JSON で返ります。</td></tr><tr><td>Owner_ID</td><td><code>OWNER_ID</code></td><td>自分のシステムでの利用者（ここではカフェのアカウント）の ID です。1〜128 文字。案の履歴の検索、データの削除、既出の案と重ならないようにする判定は、この ID の単位で行われます。このチュートリアルでは、前回の実行の履歴が混ざらないよう、実行のたびに新しい値にします。</td></tr><tr><td>Idempotency_Key</td><td><code>create_job</code> の <code>idempotency_key</code></td><td>生成・校正・再生成の依頼に必ず付ける、1〜255 文字の文字列です。依頼ごとに新しい値（ここでは UUID）にします。同じ依頼を送り直すときだけ、同じ値を使います。意味は第 10 章で確かめます。</td></tr><tr><td>Correlation_ID</td><td><code>create_job</code> の <code>correlation_id</code></td><td>処理を追跡するための任意の文字列（1〜128 文字）で、応答にそのまま入って返ります。自分のログと突き合わせるときに使います。Rails なら ActiveJob の <code>job_id</code> を渡すと追いやすくなります。</td></tr><tr><td>429 の待機</td><td><code>call_api</code> の <code>3.times</code></td><td>1 秒あたりの流量の上限を超えると、<code>Retry-After</code>（秒）つきの 429 が返ります。同じ内容のまま、その秒数だけ待って送り直します。</td></tr></tbody></table></div>
-<aside class="box info"><p class="box-title">補足</p><p>文面、ID、日時は、実行のたびに変わります。この文書の「出力の例」は、実際の生成モデルに対して実行した結果の一例で、手元で実行すると文面は違うものになります。</p></aside>
-<aside class="box info"><p class="box-title">補足</p><p>接続先をまだ受け取っていないときは、手元で試せる試験用サーバがあります。提供元のリポジトリで <code>verification/local/start_local.sh --no-sam</code> を実行すると、<code>http://127.0.0.1:3000</code> で起動します。トークンは <code>local-token-main</code> です。この試験用サーバが返す文面は固定の偽の文章なので、本物の生成結果とは見た目が違います。</p></aside>
+<div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>コードのどこか</th><th>意味</th></tr></thead><tbody><tr><td>認証ヘッダ</td><td><code>req["Authorization"]</code></td><td><code>Authorization: Bearer トークン</code> を付けます。<code>/health</code> 以外のすべての操作で必要です。付け忘れると 401 になります。</td></tr><tr><td>JSON</td><td><code>Content-Type</code>、<code>JSON.generate</code></td><td>送る本文も返ってくる本文も JSON（UTF-8）です。エラーのときも JSON で返ります。成功しても本文のない操作（削除の 204）があります。</td></tr><tr><td>Owner_ID</td><td><code>OWNER_ID</code>、<code>owner_id</code> のクエリ</td><td>自分のシステムでの利用者（ここではカフェのアカウント）の ID です。1〜128 文字。<code>/v1</code> のほとんどの操作で、クエリ <code>owner_id</code> として必須です（<code>call_api</code> が自動で付けます）。プロジェクト、イベント、履歴は、この ID の単位で分かれます。このチュートリアルでは、前回の実行のデータが混ざらないよう、実行のたびに新しい値にします。</td></tr><tr><td>Idempotency-Key</td><td><code>create_job</code> の <code>idempotency_key</code></td><td>生成・再生成の依頼に付ける、1〜255 文字の文字列のヘッダです（任意）。依頼ごとに新しい値（ここでは UUID）にします。同じ依頼を送り直すときだけ、同じ値を使います。意味は第 10 章で確かめます。</td></tr><tr><td>URL エンコード</td><td><code>enc</code></td><td>パスに入れる Info の key などは、URL エンコードします。日本語の key も使えます（使える文字は第 3 章）。</td></tr><tr><td>429 の待機</td><td><code>call_api</code> の <code>3.times</code></td><td>1 秒あたりの流量の上限を超えると、<code>Retry-After</code>（秒）つきの 429 が返ります。同じ内容のまま、その秒数だけ待って送り直します。</td></tr></tbody></table></div>
+<aside class="box info"><p class="box-title">補足</p><p>文面、ID、日時は、実行のたびに変わります。この文書の「出力の例」は、手元の試験用サーバに実行した結果の一例です。試験用サーバが返す文面は固定の偽の文章で、本文の先頭の <code>[ctx ...]</code> は、背景資料に入った件数を表す試験用のしるしです。実際の生成モデルでは、登録した情報を踏まえた、自然な文面になります。</p></aside>
+<aside class="box info"><p class="box-title">補足</p><p>接続先をまだ受け取っていないときは、手元で試せる試験用サーバがあります。提供元のリポジトリで <code>verification/local/start_local.sh --no-sam</code> を実行すると、<code>http://127.0.0.1:3000</code> で起動します。トークンは <code>local-token-main</code> です。</p></aside>
 <aside class="box note"><p class="box-title">注意</p><p>まれに、生成の応答が 500 や 503 で返ることがあります。その場合の送り直し方は第 10 章で書きます。この章から第 9 章のコードは、エラーになるとメッセージを表示して止まるだけの簡単な書き方にしてあります。止まったときは、もう一度実行してください。</p></aside>
 </section>
 <section id="ch1" class="chapter">
@@ -209,17 +205,15 @@ export MESSAGE_API_TOKEN=YOUR_TOKEN</code></pre></div>
 <p class="goal"><span class="tag">やりたいこと</span>接続先とトークンが正しいことを確認し、認証に失敗したときの応答の形を知る。</p>
 <div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 1 章 動作確認 ----------</span>
 status, json, = call_api(<span class="sy">:get</span>, <span class="st">"/health"</span>, <span class="sy">token:</span> <span class="kw">nil</span>)
-puts <span class="st">"GET /health → #{status} #{JSON.generate(json)}"</span>
-
+<span class="kw">puts</span> <span class="st">"GET /health → #{status} #{JSON.generate(json)}"</span>
 status, json, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/platforms"</span>, <span class="sy">token:</span> <span class="st">"wrong-token"</span>)
-puts <span class="st">"トークンが違うとき → #{status} #{json["error_code"]}「#{json["message"]}」retryable=#{json["retryable"]}"</span></code></pre></div>
+<span class="kw">puts</span> <span class="st">"トークンが違うとき → #{status} #{json["error_code"]}「#{json["message"]}」retryable=#{json["retryable"]}"</span></code></pre></div>
 <div class="out"><div class="out-head">出力の例</div><pre>GET /health → 200 {"status":"ok","service":"message-api","version":"0.1.0"}
 トークンが違うとき → 401 unauthorized「認証情報を確認できません」retryable=false</pre></div>
-
 <p>どちらの応答も、HTTP ステータスと JSON で結果が分かります。</p>
 <ul>
 <li><code>GET /health</code> は認証が要りません。200 と <code>status: ok</code> が返れば、接続先とネットワークは正しいです。</li>
-<li>トークンが違うと、401 と <code>error_code: unauthorized</code> が返ります。トークンを付け忘れたときも同じ 401 です。トークンは正しいのに、その操作が許可されていないときは 403（<code>forbidden</code>）になります。この場合は、提供者に権限の追加を頼みます。</li>
+<li>トークンが違うと、401 と <code>error_code: unauthorized</code> が返ります。トークンを付け忘れたときも同じ 401 です。トークンが正しければ、どの操作も呼べます（操作ごとの許可はありません）。全部の操作が 403（<code>forbidden</code>）になるときは、提供者側の設定の誤りなので、提供者に連絡します。</li>
 </ul>
 <p>401 の応答の全体は、次のとおりです。エラーの応答は、どの操作でもこの形です。</p>
 <div class="out"><div class="out-head">エラー応答の例</div><pre>{
@@ -229,12 +223,13 @@ puts <span class="st">"トークンが違うとき → #{status} #{json["error_c
   "job_id": null,
   "errors": []
 }</pre></div>
-<div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>意味</th></tr></thead><tbody><tr><td><code>error_code</code></td><td>エラーの種類を表す英字の識別子。プログラムの分岐にはこれを使います。一覧は付録 A です。</td></tr><tr><td><code>message</code></td><td>人が読む説明文。画面やログに出すためのもので、文言は変わることがあります。</td></tr><tr><td><code>retryable</code></td><td>同じ依頼を送り直してよいか。<code>true</code> のときだけ送り直します（第 10 章）。</td></tr><tr><td><code>job_id</code></td><td>生成の依頼を作った後のエラーのときだけ値が入ります。それ以外は <code>null</code>。</td></tr><tr><td><code>errors</code></td><td>入力の誤りの一覧（第 4 章で見ます）。なければ空の配列。</td></tr></tbody></table></div>
+<div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>意味</th></tr></thead><tbody><tr><td><code>error_code</code></td><td>エラーの種類を表す英字の識別子。プログラムの分岐にはこれを使います。一覧は付録 A です。</td></tr><tr><td><code>message</code></td><td>人が読む説明文。画面やログに出すためのもので、文言は変わることがあります。</td></tr><tr><td><code>retryable</code></td><td>同じ依頼を送り直してよいか。<code>true</code> のときだけ送り直します（第 10 章）。</td></tr><tr><td><code>job_id</code></td><td>生成の依頼を作った後のエラーのときだけ値が入ります。それ以外は <code>null</code>。</td></tr><tr><td><code>errors</code></td><td>入力の誤りの一覧（第 6 章で見ます）。なければ空の配列。</td></tr></tbody></table></div>
 <div class="points"><h4>次に使うポイント</h4><ul>
 <li>起動時や監視には <code>GET /health</code> を使えます。</li>
 <li>エラーは <code>error_code</code> で分岐し、<code>message</code> は表示用にとどめます。</li>
 <li>401 と 403 は <code>retryable</code> が <code>false</code> です。送り直しても直りません。</li>
-</ul></div></section>
+</ul></div>
+</section>
 <section id="ch2" class="chapter">
 <h2>第 2 章 使える投稿先と文体を調べる</h2>
 <p class="goal"><span class="tag">やりたいこと</span>どの投稿先に書けるか、文字数などの制約は何か、選べる文体は何かを調べる。</p>
@@ -242,15 +237,14 @@ puts <span class="st">"トークンが違うとき → #{status} #{json["error_c
 status, json, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/platforms"</span>)
 check!(status, json)
 json[<span class="st">"items"</span>].each <span class="kw">do</span> |p|
-  puts <span class="st">"#{p["id"]}（#{p["display_name"]}）: #{p["max_length"]} 文字まで（数え方 #{p["length_counting"]}）、"</span> \
+  <span class="kw">puts</span> <span class="st">"#{p["id"]}（#{p["display_name"]}）: #{p["max_length"]} 文字まで（数え方 #{p["length_counting"]}）、"</span> \
        <span class="st">"ハッシュタグ #{p["max_hashtags"]} 個まで、URL の数え方 #{p["url_length_counting"]}"</span>
 <span class="kw">end</span>
-
 status, json, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/style-presets"</span>)
 check!(status, json)
 json[<span class="st">"items"</span>].each <span class="kw">do</span> |s|
-  puts <span class="st">"#{s["id"]}#{s["is_default"] ? "（既定）" : ""}: #{s["description"]}"</span>
-  puts <span class="st">"  #{JSON.generate(s["style_parameters"])}"</span>
+  <span class="kw">puts</span> <span class="st">"#{s["id"]}#{s["is_default"] ? "（既定）" : ""}: #{s["description"]}"</span>
+  <span class="kw">puts</span> <span class="st">"  #{JSON.generate(s["style_parameters"])}"</span>
 <span class="kw">end</span></code></pre></div>
 <div class="out"><div class="out-head">出力の例</div><pre>x（X）: 280 文字まで（数え方 weighted）、ハッシュタグ 5 個まで、URL の数え方 fixed_23
 instagram（Instagram）: 2200 文字まで（数え方 code_points）、ハッシュタグ 30 個まで、URL の数え方 actual
@@ -261,750 +255,433 @@ polite: かしこまった丁寧な文体。絵文字は使わない。
   {"tone":"formal","writing_style":"polite","length":"medium","emoji_amount":"none","hashtag_count":2,"output_language":"ja"}
 casual: くだけた短めの文体。絵文字を多めに使う。
   {"tone":"casual","writing_style":"conversational","length":"short","emoji_amount":"many","hashtag_count":3,"output_language":"ja"}</pre></div>
-
-<p>投稿先（Platform）の一覧には、次の項目があります。</p>
+<p>投稿先（Platform）の一覧には、次の項目があります。この 2 つの一覧は、<code>owner_id</code> が要りません。</p>
 <div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>意味</th></tr></thead><tbody><tr><td><code>id</code></td><td>依頼の <code>platform</code> に渡す値です。小文字で、<code>x</code>、<code>instagram</code>、<code>facebook</code> のいずれかです。</td></tr><tr><td><code>max_length</code></td><td>本文の文字数の上限。</td></tr><tr><td><code>length_counting</code></td><td>文字数の数え方。<code>weighted</code> は X の方式で、半角の英数字などを 1、全角の日本語や絵文字を 2 と数えます。<code>code_points</code> は、見た目の 1 文字を 1 と数えます。</td></tr><tr><td><code>max_hashtags</code></td><td>ハッシュタグの数の上限。</td></tr><tr><td><code>url_length_counting</code></td><td>URL の数え方。<code>fixed_23</code> は URL 1 件を、長さに関係なく 23 文字と数えます。<code>actual</code> は実際の長さです。</td></tr></tbody></table></div>
-
 <p>文体のひな形（Style_Preset）の一覧は、<code>id</code>、<code>display_name</code>、<code>description</code> と、プリセットが決める 6 項目の <code>style_parameters</code>、既定かどうかを表す <code>is_default</code> を持ちます。この例では、<code>standard</code> が既定です。</p>
 <div class="points"><h4>次に使うポイント</h4><ul>
-<li>X は全角を 2 と数えるので、日本語の投稿は 140 字前後が上限です。<code>length</code>（案の文字数）はこの数え方での値です。</li>
+<li>X は全角を 2 と数えるので、日本語の投稿は 140 字前後が上限です。案の <code>length</code> はこの数え方での値です。</li>
 <li>投稿先やプリセットの選択肢は、画面に固定で書かず、この 2 つの一覧から作ると、後で選択肢が増えても追従できます。</li>
-<li>第 4 章で、プリセットの値を個別の指定で上書きします。</li>
+<li>第 6 章で、プリセットの値を個別の指定で上書きします。</li>
 </ul></div>
 </section>
 <section id="ch3" class="chapter">
-<h2>第 3 章 告知文を 3 案作る（generate）</h2>
-<p class="goal"><span class="tag">やりたいこと</span>「春の桜ラテフェア」の告知文を、X 向けに 3 案作る。</p>
-<p>最初の生成です。<code>POST /v1/generation-jobs</code> に、<code>generation_mode</code> を <code>generate</code> にして、イベントの情報を渡します。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 3 章 告知文を作る（generate） ----------</span>
-<span class="cm"># 以後の章で使い回すイベントの情報</span>
-<span class="cn">EVENT</span> = {
-  <span class="sy">event_ref:</span> <span class="st">"spring-sakura-latte-2027"</span>, <span class="cm"># こちらのシステムでイベントを見分ける ID</span>
-  <span class="sy">event_name:</span> <span class="st">"春の桜ラテフェア"</span>,
-  <span class="sy">starts_at:</span> <span class="st">"2027-03-20T10:00:00+09:00"</span>,
-  <span class="sy">ends_at:</span> <span class="st">"2027-04-10T20:00:00+09:00"</span>,
-  <span class="sy">venue:</span> <span class="st">"ことりカフェ 本店"</span>,
-  <span class="sy">summary:</span> <span class="st">"桜のシロップを使った限定ラテを、期間中だけ提供する。"</span>,
-  <span class="sy">url:</span> <span class="st">"https://kotori-cafe.example.com/spring"</span>,
-  <span class="sy">organizer:</span> <span class="st">"ことりカフェ"</span>
-}.freeze
+<h2>第 3 章 プロジェクトを作る</h2>
+<p class="goal"><span class="tag">やりたいこと</span>企画（プロジェクト）を作り、文章を作るときに背景として使われる情報、説明文、Tag を登録する。</p>
+<p>プロジェクトは、文章を作る単位です。名前のほかに、情報（key と value）、説明文（Document）、検索用の Tag を持てます。登録したものは、第 5 章の生成で、背景資料として自動で使われます。呼び出すたびに渡す必要はありません。</p>
+<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 3 章 プロジェクトを作る ----------</span>
+<span class="cm"># プロジェクトは「ことりカフェの春の新作の企画」。名前、検索用の Tag、情報（key と value）を、まとめて登録できる</span>
+status, project, = call_api(<span class="sy">:post</span>, <span class="st">"/v1/projects"</span>, <span class="sy">body:</span> {
+  <span class="sy">name:</span> <span class="st">"ことりカフェ 春の新作キャンペーン"</span>,
+  <span class="sy">tags:</span> [<span class="st">"春"</span>, <span class="st">"カフェ"</span>],
+  <span class="sy">info:</span> { <span class="st">"店名"</span> =&gt; <span class="st">"ことりカフェ"</span>, <span class="st">"商品"</span> =&gt; <span class="st">"桜ラテ（期間限定）"</span>, <span class="st">"ハッシュタグ"</span> =&gt; <span class="st">"#ことりカフェ #桜ラテ"</span> }
+})
+check!(status, project)
+project_id = project[<span class="st">"project_id"</span>]
+<span class="kw">puts</span> <span class="st">"プロジェクト: #{project_id}（Tag: #{project["tags"].join(", ")}）"</span>
 
-status, first, = create_job(
-  { <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>, <span class="sy">candidate_count:</span> <span class="nm">3</span> },
-  <span class="sy">correlation_id:</span> <span class="st">"tutorial-03"</span>
-)
-check!(status, first)
+<span class="cm"># 情報は、あとから 1 件ずつ追加・上書きできる。key はパスに入れる（日本語は URL エンコードする）。</span>
+<span class="cm"># 新しい key は 201、同じ key への上書きは 200</span>
+status, info, = call_api(<span class="sy">:put</span>, <span class="st">"/v1/projects/#{project_id}/info/#{enc("価格")}"</span>, <span class="sy">body:</span> { <span class="sy">value:</span> <span class="st">"650 円"</span> })
+<span class="kw">puts</span> <span class="st">"情報の登録: #{status} #{info["key"]}=#{info["value"]}"</span>
+status, info, = call_api(<span class="sy">:put</span>, <span class="st">"/v1/projects/#{project_id}/info/#{enc("価格")}"</span>, <span class="sy">body:</span> { <span class="sy">value:</span> <span class="st">"680 円"</span> })
+<span class="kw">puts</span> <span class="st">"情報の上書き: #{status} #{info["key"]}=#{info["value"]}"</span>
 
-puts <span class="st">"状態: #{first["status"]}（Job: #{first["job_id"]}）"</span>
-puts <span class="st">"適用したスタイル: #{JSON.generate(first["style_parameters"])}"</span>
-show_candidates(first)
-puts <span class="st">"全体の警告: #{first["warnings"].map { |w| w["kind"] }}"</span></code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>状態: succeeded（Job: job_01MA874T9QW82N5GNKDXX4DDTY）
-適用したスタイル: {"tone":"friendly","writing_style":"polite","length":"medium","emoji_amount":"few","hashtag_count":3,"output_language":"ja"}
---- 案1（120 文字）cand_01MA874VCHXEHRPJT91F9X4K10
-春の桜の香りを楽しめる限定ラテが登場！ことりカフェ本店で3/20から4/10まで開催中です🌸 #桜ラテ #ことりカフェ #限定メニュー
-  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
---- 案2（131 文字）cand_01MA874VCJFS62HT1YH073AQWK
-期間限定の桜ラテが登場！ことりカフェ本店で春の訪れを感じてみませんか？🌸 開催期間：3/20～4/10 #春の桜ラテ #桜スイーツ #ことりカフェ
-  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
---- 案3（126 文字）cand_01MA874VCJ7Y73RQQC1ZQ5SVMZ
-桜の香りが漂う春限定のラテをご用意しました。ことりカフェ本店にて3月20日から4月10日まで🌸 #春の味覚 #桜ラテフェア #ことりカフェ
-  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
-全体の警告: []</pre></div>
-<h3>送る内容</h3>
-<p>依頼に必ず必要なのは、<code>generation_mode</code>、<code>owner_id</code>、<code>idempotency_key</code>、<code>platform</code> の 4 つです。<code>generate</code> では、これに <code>event_info</code> を加えます。<code>event_info</code> の中で必須なのは <code>event_name</code> だけです。ほかの項目は省略できますが、渡した情報の範囲で文面が作られます。</p><div class="tablewrap"><table class=""><thead><tr><th>event_info の項目</th><th>内容</th><th>上限</th></tr></thead><tbody><tr><td><code>event_name</code>（必須）</td><td>イベント名</td><td>200 文字</td></tr><tr><td><code>event_ref</code></td><td>自分のシステムでイベントを見分ける ID。同じ値で続けて作ると、既出の案と重ならない案になります（第 9 章）。</td><td>100 文字</td></tr><tr><td><code>starts_at</code>、<code>ends_at</code></td><td>開始・終了の日時。タイムゾーン付きの ISO 8601 形式（<code>2027-03-20T10:00:00+09:00</code>）。終了が開始より前だと 400 になります。</td><td></td></tr><tr><td><code>venue</code></td><td>開催場所</td><td>500 文字</td></tr><tr><td><code>summary</code></td><td>概要</td><td>5000 文字</td></tr><tr><td><code>url</code></td><td><code>http</code> か <code>https</code> で始まる URL</td><td>2048 文字</td></tr><tr><td><code>audience</code></td><td>対象者</td><td>500 文字</td></tr><tr><td><code>organizer</code></td><td>主催者</td><td>200 文字</td></tr><tr><td><code>extra_fields</code></td><td>追加項目。<code>{ key: "...", value: "..." }</code> の配列</td><td>20 件まで（key 100 文字、value 500 文字）</td></tr></tbody></table></div>
-<p>そのほかの依頼の項目は、次の章で使います。<code>candidate_count</code>（案の数、1〜5、省略すると 3）、文体の指定（第 4 章）、<code>reference_messages</code>（第 8 章）です。<code>message_type</code> は省略できます。投稿文（<code>sns_post</code>）だけに対応しています。</p>
-<h3>結果の読み方</h3>
-<p>返ってくる JSON を Result_Envelope と呼びます。生成、校正、再生成、Job の取得のどれでも、同じ形です。次は、案を 1 件に省いた実際の応答です。</p><div class="out"><div class="out-head">出力の例（candidates の 2 件目は省略）</div><pre>{
-  "job_id": "job_01MA86YT1MQP5MS66KVKXWS200",
-  "parent_job_id": null,
-  "status": "succeeded",
-  "message_type": "sns_post",
-  "generation_mode": "generate",
-  "platform": "x",
-  "style_parameters": {
-    "tone": "friendly",
-    "writing_style": "polite",
-    "length": "medium",
-    "emoji_amount": "few",
-    "hashtag_count": 3,
-    "output_language": "ja"
-  },
-  "proofread_level": null,
-  "reference_messages": [],
-  "candidates": [
-    {
-      "candidate_id": "cand_01MA86YTPBE9CC8P7SYQ8R483A",
-      "body": "春が来たよ！桜のシロップを使った限定ラテが登場！ことりカフェでしか味わえない春の味覚、ぜひお試しくださいね。#桜ラテ #春の味覚 #ことりカフェ",
-      "hashtags": [
-        "#桜ラテ",
-        "#春の味覚",
-        "#ことりカフェ"
-      ],
-      "length": 139,
-      "warnings": [
-        {
-          "kind": "consistency",
-          "message": "開始日時（2027-03-20 (土) 10:00 (+09:00)）の日付も時刻も本文に記載されていません",
-          "details": null,
-          "consistency": {
-            "kind": "missing",
-            "target": "candidate",
-            "event_field": "starts_at",
-            "event_fields": [
-              "starts_at"
-            ],
-            "event_values": [
-              "2027-03-20T10:00:00+09:00"
-            ],
-            "value_type": null,
-            "matched_text": null,
-            "start": null,
-            "end": null
-          }
-        },
-        {
-          "kind": "consistency",
-          "message": "URL（https://kotori-cafe.example.com/spring）が本文に記載されていません",
-          "details": null,
-          "consistency": {
-            "kind": "missing",
-            "target": "candidate",
-            "event_field": "url",
-            "event_fields": [
-              "url"
-            ],
-            "event_values": [
-              "https://kotori-cafe.example.com/spring"
-            ],
-            "value_type": null,
-            "matched_text": null,
-            "start": null,
-            "end": null
-          }
-        }
-      ],
-      "bullet_reflections": null,
-      "changes": null
-    }
-  ],
-  "warnings": [],
-  "error": null,
-  "correlation_id": "tutorial-03",
-  "created_at": "2026-12-19T22:32:29.994500+00:00",
-  "updated_at": "2026-12-19T22:32:30.668216+00:00"
-}</pre></div>
-<div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>意味</th></tr></thead><tbody><tr><td><code>job_id</code></td><td>この依頼の ID。後で取得したり、作り直したりするときに使います。</td></tr><tr><td><code>status</code></td><td><code>succeeded</code>（成功）、<code>failed</code>（失敗）、<code>queued</code> と <code>processing</code>（処理中）のいずれか。この API の初版は、結果が出てから応答するので、成功のときは <code>succeeded</code> で返ります。</td></tr><tr><td><code>style_parameters</code></td><td>実際に適用した文体の 6 項目（第 4 章）。</td></tr><tr><td><code>candidates</code></td><td>案の配列。要素ごとに次の項目を持ちます。</td></tr><tr><td><code>warnings</code></td><td>依頼全体への警告の配列。例では空です。</td></tr><tr><td><code>error</code></td><td>失敗したときだけ値が入ります（第 9 章の <code>GET</code> で見られます）。</td></tr><tr><td><code>correlation_id</code></td><td>依頼で渡した値のまま。</td></tr></tbody></table></div>
-<div class="tablewrap"><table class=""><thead><tr><th>案（candidates の要素）の項目</th><th>意味</th></tr></thead><tbody><tr><td><code>candidate_id</code></td><td>案の ID。第 7 章の作り直しと第 8 章の参考文の指定に使います。</td></tr><tr><td><code>body</code></td><td>投稿文の本文。</td></tr><tr><td><code>hashtags</code></td><td>本文に含まれるハッシュタグ（本文と同じ表記、現れる順）。</td></tr><tr><td><code>length</code></td><td>投稿先の数え方での文字数。X では全角を 2 と数えるので、見た目の文字数の約 2 倍の値になります。</td></tr><tr><td><code>warnings</code></td><td>この案への警告。</td></tr><tr><td><code>bullet_reflections</code>、<code>changes</code></td><td>それぞれ箇条書きからの生成（第 5 章）と校正（第 6 章）のときだけ値が入ります。それ以外は <code>null</code>。</td></tr></tbody></table></div>
-<h3>警告の種類</h3>
-<p>この例の案には、<code>kind</code> が <code>consistency</code> の警告が付いています。イベント情報の日時や URL が本文に書かれていない（<code>missing</code>）ことを示します。本文に書かれた日時や URL がイベント情報と食い違うときは、<code>mismatch</code> になります。警告が付いた案も返ってくるので、使うかどうかは呼び出し側で決めます。警告は、案か依頼全体に付きます。</p><div class="tablewrap"><table class=""><thead><tr><th>warnings の <code>kind</code></th><th>付く場所</th><th>意味</th></tr></thead><tbody><tr><td><code>consistency</code></td><td>案</td><td>日時や URL がイベント情報と食い違う、または書かれていない。詳しい内容は <code>consistency</code> の項目に入ります（第 8 章）。</td></tr><tr><td><code>length_shortfall</code></td><td>依頼全体</td><td>文字数かハッシュタグ数の上限を超えた案を除いたため、<code>candidate_count</code> より少ない案しか返せなかった。<code>details</code> に不足の件数が入ります。</td></tr><tr><td><code>duplicate_shortfall</code></td><td>依頼全体</td><td>既出の案と同じ本文を除いたため、案が不足した（第 9 章）。</td></tr><tr><td><code>hashtag_count_capped</code></td><td>依頼全体</td><td>指定したハッシュタグの数が投稿先の上限を超えていたので、上限に丸めた（第 4 章）。</td></tr><tr><td><code>length_exceeded</code>、<code>hashtag_exceeded</code></td><td>案</td><td>校正（<code>minimal</code>）で、校正後の本文が文字数かハッシュタグ数の上限を超えた（第 6 章）。</td></tr></tbody></table></div>
-<p>文字数とハッシュタグ数の上限（X は 280 と 5 個）を超えた案は、返ってきません。作り直しても条件を満たす案が 1 件も得られないときは、422（<code>length_limit_unmet</code>）になります。第 10 章で扱います。</p>
+<span class="cm"># 説明文（Document）は、プロジェクトに 20 件まで登録できる。文章の背景になる長めの説明を入れる</span>
+status, doc, = call_api(<span class="sy">:post</span>, <span class="st">"/v1/projects/#{project_id}/documents"</span>, <span class="sy">body:</span> {
+  <span class="sy">title:</span> <span class="st">"キャンペーンの説明"</span>,
+  <span class="sy">body:</span> <span class="st">"桜のシロップを使った限定ラテを、春のあいだ提供する。やわらかい甘さで、朝の一杯にも合う。"</span>
+})
+check!(status, doc)
+<span class="kw">puts</span> <span class="st">"説明文: #{doc["document_id"]}（#{doc["title"]}）"</span>
+
+<span class="cm"># 検索用の Tag で探す。Tag を複数指定すると、すべてを持つものだけが返る</span>
+status, found, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/projects"</span>, <span class="sy">query:</span> { <span class="sy">tag:</span> [<span class="st">"春"</span>] })
+check!(status, found)
+<span class="kw">puts</span> <span class="st">"Tag「春」のプロジェクト: #{found["</span>items<span class="st">"].map { |p| p["</span>name<span class="st">"] }.join("</span>, <span class="st">")}"</span>
+
+<span class="cm"># 名前や Tag の変更は PATCH。渡した項目だけが変わる</span>
+status, project, = call_api(<span class="sy">:patch</span>, <span class="st">"/v1/projects/#{project_id}"</span>, <span class="sy">body:</span> { <span class="sy">tags:</span> [<span class="st">"春"</span>, <span class="st">"カフェ"</span>, <span class="st">"新商品"</span>] })
+check!(status, project)
+<span class="kw">puts</span> <span class="st">"Tag を変えた: #{project["tags"].join(", ")}"</span></code></pre></div>
+<div class="out"><div class="out-head">出力の例</div><pre>プロジェクト: prj_01MB5BQG2B233M8MQP91XF2RTB（Tag: カフェ, 春）
+情報の登録: 201 価格=650 円
+情報の上書き: 200 価格=680 円
+説明文: doc_01MB5BQG504T2ZWFNWNJ2XRWR3（キャンペーンの説明）
+Tag「春」のプロジェクト: ことりカフェ 春の新作キャンペーン
+Tag を変えた: カフェ, 新商品, 春</pre></div>
+<div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>決まり</th></tr></thead><tbody><tr><td>名前（<code>name</code>）</td><td>1〜200 文字。必須。</td></tr><tr><td>Tag（<code>tags</code>）</td><td>検索用の印。1 つにつき 50 文字まで、20 個まで。大文字小文字、全角半角、先頭の <code>#</code> の違いは、同じ Tag として扱われます（返る値は、そろえた形です）。</td></tr><tr><td>情報（<code>info</code>）</td><td>key と value の組。key は 100 文字まで、value は 2,000 文字まで。1 つのプロジェクトに 100 件まで。作成のときは 50 件まで渡せます。key に決まった項目名はなく、自由に名付けられます。key に使える文字は、文字（漢字、かな、英字など。全角を含む）、数字、<code>_</code>、半角の <code>-</code> と <code>~</code> だけです。key は URL のパスにも入るので、パスの中で別の意味に解釈されうる文字は使えません。半角の <code>.</code>（<code>.</code> と <code>..</code> の key も）、半角の空白、ほかの半角の記号（<code>( ) ! * ' : @ , ; = + &amp; $</code> など）、全角の記号（<code>・</code>、<code>（</code>、<code>）</code>、<code>、</code>、<code>〜</code>、<code>！</code> など）、全角の空白、<code>/</code>、<code>%</code>、<code>#</code>、<code>?</code> は使えず、400（<code>invalid_request</code>）になります。「参加費（税込）」は「参加費_税込」のように、<code>_</code> で区切って書きます。</td></tr><tr><td>説明文（Document）</td><td><code>title</code>（200 文字まで）と <code>body</code>（10,000 文字まで）。1 つのプロジェクトに 20 件まで。企画の説明のような長い文章を入れます。</td></tr></tbody></table></div>
+<aside class="box info"><p class="box-title">補足</p><p>情報の登録は <code>PUT</code> で、同じ key なら上書きです。新しい key は 201、上書きは 200 を返します。一覧は <code>GET /v1/projects/{project_id}/info</code>、1 件の削除は <code>DELETE</code> です。</p></aside>
 <div class="points"><h4>次に使うポイント</h4><ul>
-<li>投稿に使う前に、案の <code>warnings</code> を確認します。</li>
-<li><code>job_id</code> と、気に入った案の <code>candidate_id</code> を保存しておきます。第 7、8、9 章で使います。この文書のコードは、第 3 章の応答を変数 <code>first</code> に取っています。</li>
-<li>案の採用・不採用は、API には送りません。どの案を採用したかは、自分のシステムで管理します。</li>
-</ul></div></section>
+<li><code>project_id</code> は、以後のほとんどの操作のパスに入ります。保存しておきます。</li>
+<li>Tag は複数指定でき、<code>GET /v1/projects?tag=春&amp;tag=カフェ</code> のように複数渡すと、すべてを持つものだけが返ります（5 個まで）。</li>
+<li>情報と説明文の件数の上限を超えると、422（<code>resource_limit_exceeded</code>）になります。Tag が 20 個を超えたときは、400（<code>invalid_request</code>）です。</li>
+</ul></div>
+</section>
 <section id="ch4" class="chapter">
-<h2>第 4 章 文体を調整する</h2>
-<p class="goal"><span class="tag">やりたいこと</span>プリセットと個別の指定で、文体を変える。</p>
-<p>文体は、6 つの項目（Style_Parameters）で決まります。選び方は 3 通りあります。</p>
-<ul>
-<li>何も指定しない。既定のプリセット（<code>standard</code>）の値が使われます。第 3 章がこの場合です。</li>
-<li>プリセットを選ぶ（<code>style_preset_id</code>）。</li>
-<li>項目を個別に指定する（<code>style_parameters</code>）。プリセットも選んでいるときは、個別の指定が優先され、指定しなかった項目はプリセットの値になります。</li>
-</ul><div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>選べる値</th></tr></thead><tbody><tr><td><code>tone</code>（トーン）</td><td><code>friendly</code>、<code>formal</code>、<code>casual</code>、<code>enthusiastic</code></td></tr><tr><td><code>writing_style</code>（文体）</td><td><code>polite</code>、<code>plain</code>、<code>conversational</code></td></tr><tr><td><code>length</code>（長さ）</td><td><code>short</code>、<code>medium</code>、<code>long</code></td></tr><tr><td><code>emoji_amount</code>（絵文字の量）</td><td><code>none</code>、<code>few</code>、<code>many</code></td></tr><tr><td><code>hashtag_count</code>（ハッシュタグの数）</td><td>0 以上の整数。投稿先の上限を超えると上限に丸められ、<code>hashtag_count_capped</code> の警告が付きます。</td></tr><tr><td><code>output_language</code>（出力言語）</td><td><code>ja</code>、<code>en</code></td></tr></tbody></table></div>
-<p>これらの値は提供者の設定で増えることがあります。選べない値を送ると 400 になり、そのときの応答に選べる値の一覧が入ります。自由な文章で指示したいときは、<code>style_instruction</code>（500 文字まで）も使えます。</p>
-<p>次のコードは、Instagram 向けに <code>casual</code> を選び（a）、その一部だけを個別の指定で変え（b）、選べない値を送った場合（c、d）の応答を確かめます。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 4 章 文体を調整する ----------</span>
-<span class="cm"># (a) プリセットを選ぶ</span>
-status, casual, = create_job(
-  { <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"instagram"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>,
-    <span class="sy">style_preset_id:</span> <span class="st">"casual"</span>, <span class="sy">candidate_count:</span> <span class="nm">1</span> },
-  <span class="sy">correlation_id:</span> <span class="st">"tutorial-04a"</span>
-)
-check!(status, casual)
-puts <span class="st">"(a) casual のまま: #{JSON.generate(casual["style_parameters"])}"</span>
-puts casual[<span class="st">"candidates"</span>][<span class="nm">0</span>][<span class="st">"body"</span>]
+<h2>第 4 章 イベントを作る</h2>
+<p class="goal"><span class="tag">やりたいこと</span>プロジェクトの下に、イベントを作り、イベントに関する情報と説明文を登録する。</p>
+<p>イベントは、プロジェクトの下に何件でも作れます。名前のほかに、開始と終了の日時（タイムゾーンつき）、Tag、情報、説明文を持てます。日時は任意です。</p>
+<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 4 章 イベントを作る ----------</span>
+<span class="cm"># イベントは、プロジェクトの下に何件でも作れる。日時はタイムゾーンつきで渡す（曜日は、生成のときに自動で補われる）</span>
+status, event, = call_api(<span class="sy">:post</span>, <span class="st">"/v1/projects/#{project_id}/events"</span>, <span class="sy">body:</span> {
+  <span class="sy">name:</span> <span class="st">"桜ラテ発売記念デー"</span>,
+  <span class="sy">starts_at:</span> <span class="st">"2027-03-20T10:00:00+09:00"</span>,
+  <span class="sy">ends_at:</span> <span class="st">"2027-03-20T20:00:00+09:00"</span>,
+  <span class="sy">tags:</span> [<span class="st">"発売"</span>],
+  <span class="sy">info:</span> { <span class="st">"会場"</span> =&gt; <span class="st">"ことりカフェ 本店"</span>, <span class="st">"特典"</span> =&gt; <span class="st">"先着 50 名にコースターを進呈"</span> }
+})
+check!(status, event)
+event_id = event[<span class="st">"event_id"</span>]
+<span class="kw">puts</span> <span class="st">"イベント: #{event_id}（#{event["starts_at"]} 〜 #{event["ends_at"]}）"</span>
 
-<span class="cm"># (b) プリセットの一部だけ個別に変える。個別の指定が優先される</span>
-status, tuned, = create_job(
-  { <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"instagram"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>,
-    <span class="sy">style_preset_id:</span> <span class="st">"casual"</span>,
-    <span class="sy">style_parameters:</span> { <span class="sy">emoji_amount:</span> <span class="st">"none"</span>, <span class="sy">hashtag_count:</span> <span class="nm">1</span> },
-    <span class="sy">style_instruction:</span> <span class="st">"常連のお客さんに話しかけるような書き方にする"</span>,
-    <span class="sy">candidate_count:</span> <span class="nm">1</span> },
-  <span class="sy">correlation_id:</span> <span class="st">"tutorial-04b"</span>
-)
-check!(status, tuned)
-puts <span class="st">"(b) 個別に変えた: #{JSON.generate(tuned["style_parameters"])}"</span>
-puts tuned[<span class="st">"candidates"</span>][<span class="nm">0</span>][<span class="st">"body"</span>]
+<span class="cm"># イベントにも、情報と説明文を登録できる（パスに events/{event_id} が入る）</span>
+status, info, = call_api(<span class="sy">:put</span>, <span class="st">"/v1/projects/#{project_id}/events/#{event_id}/info/#{enc("予約")}"</span>,
+                         <span class="sy">body:</span> { <span class="sy">value:</span> <span class="st">"不要。当日は混み合うため、お早めに"</span> })
+<span class="kw">puts</span> <span class="st">"イベントの情報: #{status} #{info["key"]}=#{info["value"]}"</span>
+status, doc, = call_api(<span class="sy">:post</span>, <span class="st">"/v1/projects/#{project_id}/events/#{event_id}/documents"</span>, <span class="sy">body:</span> {
+  <span class="sy">title:</span> <span class="st">"当日の流れ"</span>,
+  <span class="sy">body:</span> <span class="st">"10 時に開店し、桜ラテの提供を始める。14 時にはラテアートの実演がある。"</span>
+})
+check!(status, doc)
+<span class="kw">puts</span> <span class="st">"イベントの説明文: #{doc["document_id"]}"</span>
 
-<span class="cm"># (c) 選べない値を送ると 400。errors に、どの項目が悪いかと選べる値が入る</span>
-status, bad, = create_job(
-  { <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>,
-    <span class="sy">style_parameters:</span> { <span class="sy">tone:</span> <span class="st">"angry"</span> } },
-  <span class="sy">correlation_id:</span> <span class="st">"tutorial-04c"</span>
-)
-puts <span class="st">"(c) #{status} #{bad["error_code"]}"</span>
-bad[<span class="st">"errors"</span>].each { |e| puts <span class="st">"  #{e["field"]}: #{e["reason"]}（選べる値: #{e["supported_values"].join(", ")}）"</span> }
+<span class="cm"># プロジェクトをまたいで、Tag でイベントを探す（Tag は 1 個以上必要）</span>
+status, found, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/events"</span>, <span class="sy">query:</span> { <span class="sy">tag:</span> [<span class="st">"発売"</span>] })
+check!(status, found)
+<span class="kw">puts</span> <span class="st">"Tag「発売」のイベント: #{found["</span>items<span class="st">"].map { |e| "</span><span class="cm">#{e["name"]}（#{e["project_id"]}）" }.join(", ")}"</span>
 
-status, bad, = create_job(
-  { <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>, <span class="sy">style_preset_id:</span> <span class="st">"fancy"</span> },
-  <span class="sy">correlation_id:</span> <span class="st">"tutorial-04d"</span>
-)
-puts <span class="st">"(d) #{status} #{bad["error_code"]}"</span>
-bad[<span class="st">"errors"</span>].each { |e| puts <span class="st">"  #{e["field"]}: #{e["reason"]}（選べる値: #{e["supported_values"].join(", ")}）"</span> }</code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>(a) casual のまま: {"tone":"casual","writing_style":"conversational","length":"short","emoji_amount":"many","hashtag_count":3,"output_language":"ja"}
-今年も春がやってきましたね🌸 ことりカフェ本店では、3月20日から4月10日まで「春の桜ラテフェア」開催中！桜のシロップを使った限定ラテをぜひ味わってくださいね🌸 #春の味覚 #桜ラテフェア #ことりカフェ
-(b) 個別に変えた: {"tone":"casual","writing_style":"conversational","length":"short","emoji_amount":"none","hashtag_count":1,"output_language":"ja"}
-今年も桜の季節がやってきました！ことりカフェ本店では3月20日から4月10日まで、春限定の桜のシロップを使ったラテを提供します。ぜひお試しくださいね！ #春の味覚
-(c) 400 unsupported_value
-  style_parameters.tone: 対応していない値です: angry（選べる値: friendly, formal, casual, enthusiastic）
-(d) 400 unknown_style_preset
-  style_preset_id: 存在しない Style_Preset の ID です（選べる値: standard, polite, casual）</pre></div>
-<p>(a) の <code>style_parameters</code> は <code>casual</code> プリセットの値そのままです。(b) では、<code>emoji_amount</code> が <code>none</code>、<code>hashtag_count</code> が 1 に変わり、<code>tone</code> など指定しなかった項目は <code>casual</code> の値のままです。(c)、(d) は 400 です。<code>errors</code> に、問題のある項目（<code>field</code>）、理由（<code>reason</code>）、選べる値（<code>supported_values</code>）が入ります。<code>errors</code> には、検出した問題がすべて入るので、1 回の応答で全部を直せます。</p>
+<span class="cm"># 日時を消すときは null を渡す（starts_at と ends_at だけ null にできる）</span>
+status, updated, = call_api(<span class="sy">:patch</span>, <span class="st">"/v1/projects/#{project_id}/events/#{event_id}"</span>, <span class="sy">body:</span> { <span class="sy">ends_at:</span> <span class="kw">nil</span> })
+check!(status, updated)
+<span class="kw">puts</span> <span class="st">"終了日時を消した: ends_at=#{updated["ends_at"].inspect}"</span></code></pre></div>
+<div class="out"><div class="out-head">出力の例</div><pre>イベント: evt_01MB5BQG71QSJ088FSC2759PPT（2027-03-20T10:00:00+09:00 〜 2027-03-20T20:00:00+09:00）
+イベントの情報: 201 予約=不要。当日は混み合うため、お早めに
+イベントの説明文: doc_01MB5BQG90VX2WZW2CCC15SVP6
+Tag「発売」のイベント: 桜ラテ発売記念デー（prj_01MB5BQG2B233M8MQP91XF2RTB）
+終了日時を消した: ends_at=nil</pre></div>
 <div class="points"><h4>次に使うポイント</h4><ul>
-<li>優先順位は、個別の指定、選んだプリセット、既定のプリセットの順です。</li>
-<li>実際に適用された値は、応答の <code>style_parameters</code> で確かめられます。</li>
-<li>400 の依頼は、Idempotency_Key が記録されません。同じキーのまま、直して送り直せます。</li>
-</ul></div></section>
+<li>日時は、渡したオフセットのまま返ります（<code>+09:00</code> のまま）。曜日は、生成のときに自動で補われるので、自分で書く必要はありません。</li>
+<li>イベントの情報と説明文のパスは、プロジェクトのものに <code>/events/{event_id}</code> が入った形です。決まりは、プロジェクトのものと同じです。</li>
+<li><code>GET /v1/events?tag=...</code> は、プロジェクトをまたいで、自分のイベントを探します。プロジェクトの下の一覧は <code>GET /v1/projects/{project_id}/events</code> です。</li>
+<li><code>PATCH</code> は、渡した項目だけを変えます。<code>name</code>、<code>tags</code> に <code>null</code> は渡せません。</li>
+</ul></div>
+</section>
 <section id="ch5" class="chapter">
-<h2>第 5 章 箇条書きから作る（from_bullets）</h2>
-<p class="goal"><span class="tag">やりたいこと</span>要点を箇条書きにして渡し、投稿文にしてもらう。反映されたかどうかも確かめる。</p>
-<p>イベントの情報が整理されていなくても、伝えたい要点を箇条書きにして渡せば、投稿文にしてもらえます。<code>generation_mode</code> を <code>from_bullets</code> にして、<code>bullet_points</code>（1〜20 件、各 200 文字まで、空白だけの項目は不可）を渡します。<code>event_info</code> は省略できます。ここでは、第 3 章と同じ <code>event_ref</code> を付けて、履歴で同じイベントとして扱えるようにします。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 5 章 箇条書きから作る（from_bullets） ----------</span>
-bullets = [
-  <span class="st">"3月20日から4月10日まで"</span>,
-  <span class="st">"桜のシロップを使った限定ラテ"</span>,
-  <span class="st">"テイクアウトは100円引き"</span>,
-  <span class="st">"雨の日は焼き菓子をプレゼント"</span>
-]
-status, from_bullets, = create_job(
-  { <span class="sy">generation_mode:</span> <span class="st">"from_bullets"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">bullet_points:</span> bullets,
-    <span class="sy">event_info:</span> { <span class="sy">event_ref:</span> <span class="cn">EVENT</span>[<span class="sy">:event_ref</span>], <span class="sy">event_name:</span> <span class="cn">EVENT</span>[<span class="sy">:event_name</span>] },
-    <span class="sy">candidate_count:</span> <span class="nm">2</span> },
+<h2>第 5 章 文章を作る</h2>
+<p class="goal"><span class="tag">やりたいこと</span>登録した情報を使って、「桜ラテ発売記念デー」の告知文を、X 向けに 3 案作る。</p>
+<p>生成に必要なのは、プロジェクトと、こちらが書く指示文（<code>instruction</code>）だけです。<code>POST /v1/projects/{project_id}/generation-jobs</code> に送ります。<code>event_id</code> を付けると、そのイベントの情報と説明文も使われます。</p>
+<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 5 章 文章を作る ----------</span>
+<span class="cm"># 必要なのは、プロジェクトと、こちらが書く指示文（instruction）だけ。</span>
+<span class="cm"># プロジェクトとイベントに登録した情報と説明文は、背景資料として自動で使われる。</span>
+status, first, = create_job(project_id, {
+  <span class="sy">instruction:</span> <span class="st">"桜ラテの発売記念デーを、親しみやすい言い方で告知する"</span>,
+  <span class="sy">event_id:</span> event_id,       <span class="cm"># 省略すると、イベントの内容は使わない</span>
+  <span class="sy">platform:</span> <span class="st">"x"</span>,            <span class="cm"># 省略すると x</span>
+  <span class="sy">candidate_count:</span> <span class="nm">3</span>,
   <span class="sy">correlation_id:</span> <span class="st">"tutorial-05"</span>
-)
-check!(status, from_bullets)
+})
+check!(status, first)
+<span class="kw">puts</span> <span class="st">"状態: #{first["status"]}（Job: #{first["job_id"]}）"</span>
+show_candidates(first)
+<span class="kw">puts</span> <span class="st">"全体の警告: #{first["</span>warnings<span class="st">"].map { |w| w["</span>kind<span class="st">"] }}"</span>
 
-from_bullets[<span class="st">"candidates"</span>].each_with_index <span class="kw">do</span> |c, i|
-  puts <span class="st">"--- 案#{i + 1}（#{c["length"]} 文字）"</span>
-  puts c[<span class="st">"body"</span>]
-  c[<span class="st">"bullet_reflections"</span>].each <span class="kw">do</span> |r|
-    puts <span class="st">"  #{r["index"]}. #{bullets[r["index"] - 1]} → #{r["status"]}"</span>
-  <span class="kw">end</span>
-<span class="kw">end</span></code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>--- 案1（219 文字）
-春の訪れと共に桜のシロップを使った限定ラテが登場！ことりカフェ本店では3月20日から4月10日まで、桜の香りを味わってくださいね。テイクアウトなら100円引き！雨の日は焼き菓子プレゼントも🌸 #春の味覚 #桜ラテフェア #ことりカフェ
-  1. 3月20日から4月10日まで → reflected
-  2. 桜のシロップを使った限定ラテ → reflected
-  3. テイクアウトは100円引き → not_reflected
-  4. 雨の日は焼き菓子をプレゼント → not_reflected
---- 案2（203 文字）
-桜の季節に合わせて、ことりカフェ本店では3月20日から4月10日まで限定の桜ラテを提供します。テイクアウトは100円引き、雨の日は焼き菓子をプレゼント🌸春を感じてみませんか？ #春の味覚 #桜ラテフェア #ことりカフェ
-  1. 3月20日から4月10日まで → reflected
-  2. 桜のシロップを使った限定ラテ → not_reflected
-  3. テイクアウトは100円引き → reflected
-  4. 雨の日は焼き菓子をプレゼント → reflected</pre></div>
-<p>案ごとの <code>bullet_reflections</code> は、箇条書きと同じ件数、同じ順で並びます。<code>index</code> は先頭を 1 とする項目の番号、<code>status</code> は <code>reflected</code>（反映された）か <code>not_reflected</code>（反映されていない）です。</p>
+<span class="cm"># 背景資料にどれだけ入ったか</span>
+ctx = first[<span class="st">"context"</span>]
+<span class="kw">puts</span> <span class="st">"背景資料: #{ctx["used_chars"]}/#{ctx["budget_chars"]} 文字、入れた件数 #{ctx["included_counts"]}、切り詰め #{ctx["truncated"]}"</span></code></pre></div>
+<div class="out"><div class="out-head">出力の例</div><pre>状態: succeeded（Job: job_01MB5BQGBJW13QSGQANMB04ZAS）
+--- 案1（89 文字）cand_01MB5BQGCF0JE115FNRXCP036F
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案1）。 #タグ1 #タグ2 #タグ3
+--- 案2（89 文字）cand_01MB5BQGCFS7W73YKW01J5QJMC
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案2）。 #タグ1 #タグ2 #タグ3
+--- 案3（89 文字）cand_01MB5BQGCGHK9JWHZX76R1ZTW0
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案3）。 #タグ1 #タグ2 #タグ3
+全体の警告: []
+背景資料: 243/12000 文字、入れた件数 {"event_info" =&gt; 3, "project_info" =&gt; 4, "event_document" =&gt; 1, "project_document" =&gt; 1}、切り詰め false</pre></div>
+<h3>結果の読み方</h3>
+<p>応答は、生成、校正、再生成、Job の取得で共通の形（Result_Envelope）です。</p>
+<div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>意味</th></tr></thead><tbody><tr><td><code>job_id</code>、<code>status</code></td><td>依頼の ID と状態。<code>succeeded</code> のときだけ案があります。</td></tr><tr><td><code>candidates</code></td><td>案の一覧。各案に、<code>candidate_id</code>、<code>body</code>（本文）、<code>hashtags</code>、<code>length</code>（文字数）、<code>warnings</code> があります。</td></tr><tr><td><code>warnings</code></td><td>全体の警告。案ごとの警告は、各案の <code>warnings</code> にあります。</td></tr><tr><td><code>context</code></td><td>背景資料の要約。上限（<code>budget_chars</code>、12,000 文字）、使った文字数、区分ごとに入れた件数、切り詰めの有無。</td></tr><tr><td><code>project_id</code>、<code>event_id</code>、<code>instruction</code></td><td>依頼の内容。<code>event_id</code> は、指定しなければ <code>null</code> です。</td></tr></tbody></table></div>
+<h3>背景資料の仕組み</h3>
+<p>プロジェクトとイベントに登録した内容は、次の順に背景資料に入れられます。1 回の生成で使う合計は、12,000 文字までです。</p>
+<ol>
+<li>イベントの情報</li>
+<li>プロジェクトの情報</li>
+<li>イベントの説明文</li>
+<li>プロジェクトの説明文</li>
+</ol>
+<p>説明文は、1 件が 4,000 文字を超えると、途中で切ります。合計が上限に収まらないときは、後ろの区分から切り詰めるか省きます。切ったり省いたりしたときは、全体の警告に <code>context_truncated</code> が付き、<code>context.truncated_items</code>（切り詰めたもの）と <code>context.omitted_items</code>（入れなかったもの）で、どの項目か分かります。大事な情報は、情報（key と value）に入れるか、説明文の前の方に書くと、優先して使われます。</p>
+<p>情報の value に ISO 8601 の日時（<code>2027-03-20T10:00:00+09:00</code> など）を入れると、<code>2027-03-20 (土) 10:00+09:00</code> のように曜日を添えて渡されます。曜日の書き方は出力言語に合わせます（<code>output_language</code> が <code>en</code> なら <code>2027-03-20 (Sat) 10:00+09:00</code>）。イベントの日時と今日の日付も同じです。</p>
+<h3>警告の種類</h3>
+<div class="tablewrap"><table class=""><thead><tr><th>kind</th><th>意味</th></tr></thead><tbody><tr><td><code>length_exceeded</code></td><td>案が文字数の上限を超えた。</td></tr><tr><td><code>hashtag_exceeded</code></td><td>案のハッシュタグが、上限を超えた。</td></tr><tr><td><code>length_shortfall</code>、<code>duplicate_shortfall</code></td><td>案の数が、依頼より少ない（上限に収まる案が足りない、既出の案と重なる）。</td></tr><tr><td><code>hashtag_count_capped</code></td><td>ハッシュタグの数を、投稿先の上限に抑えた。</td></tr><tr><td><code>consistency</code></td><td>本文の日付、曜日、時刻、URL が、登録した情報や指示文と食い違う。<code>consistency</code> に、食い違った部分（<code>matched_text</code>）、期待する値（<code>expected_values</code>）、根拠（<code>sources</code>）がある。日時の食い違いは、自動で作り直しますが、直らなかったときだけ警告になります。URL の食い違いは警告だけです。</td></tr><tr><td><code>context_truncated</code></td><td>背景資料を切り詰めた、または省いた。</td></tr></tbody></table></div>
 <div class="points"><h4>次に使うポイント</h4><ul>
-<li>項目の文字列が本文にそのまま入っていると <code>reflected</code> になります。言い換えて入っているときは、<code>not_reflected</code> になることがあります。この出力でも、案 1 の 3 番は、本文に「テイクアウトなら100円引き！」とあるのに <code>not_reflected</code> です。判定は目安として扱い、大事な項目は本文を読んで確かめます。</li>
-<li>本文にそのままの表現で入れてほしい語句は、箇条書きの項目にその言葉で書きます。</li>
-<li>案の数は <code>candidate_count</code> で決めます。ここでは 2 にしています。</li>
-</ul></div></section>
+<li>指示文は、毎回の目的（参加募集、リマインド、当日の案内）を書きます。企画の背景は、プロジェクトに登録しておきます。</li>
+<li>案の <code>candidate_id</code> は、第 8 章の参考文、第 9 章の履歴で使います。</li>
+<li><code>first["job_id"]</code> は、第 8 章の再生成で使います。</li>
+</ul></div>
+</section>
 <section id="ch6" class="chapter">
-<h2>第 6 章 下書きを校正する（proofread）</h2>
-<p class="goal"><span class="tag">やりたいこと</span>自分で書いた下書きの誤字や表記ゆれを直し、どこを直したかを見る。</p>
-<p>担当者が自分で書いた告知文の下書きを、校正にかけます。<code>generation_mode</code> を <code>proofread</code> にして、<code>draft_message</code>（1〜5000 文字）を渡します。校正の水準は <code>proofread_level</code> で決め、省略すると <code>standard</code> です。</p><div class="tablewrap"><table class=""><thead><tr><th>proofread_level</th><th>直す範囲</th></tr></thead><tbody><tr><td><code>minimal</code></td><td>誤字脱字、文法、表記ゆれだけ。</td></tr><tr><td><code>standard</code>（既定）</td><td>上に加えて、文体の統一と文字数の調整。</td></tr><tr><td><code>rewrite</code></td><td>文の組み立てから書き直す。</td></tr></tbody></table></div>
-<p>下書きに、わざと誤字（「ご堤供」）、ひらがなの表記ゆれ（「つかった」）、不要な「っ！！」、「お越し下さいませ」を入れて、3 つの水準で校正してみます。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 6 章 下書きを校正する（proofread） ----------</span>
-draft = <span class="st">"春の桜ラテフェアを3月20日から開催しますっ！！桜シロップをつかった限定ラテを、"</span> \
-        <span class="st">"ことりカフェ本店でご堤供します。ぜひ、お越し下さいませ。"</span>
+<h2>第 6 章 文体と長さを調整する</h2>
+<p class="goal"><span class="tag">やりたいこと</span>文体のプリセットを選び、一部を上書きし、本文の文字数の上限を指定する。</p>
+<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 6 章 文体と長さを調整する ----------</span>
+<span class="cm"># プリセットを選ぶ（style_preset_id）。個別の指定（style_parameters）で、プリセットの一部を上書きできる</span>
+status, json, = create_job(project_id, {
+  <span class="sy">instruction:</span> <span class="st">"桜ラテの発売を告知する"</span>,
+  <span class="sy">event_id:</span> event_id,
+  <span class="sy">style_preset_id:</span> <span class="st">"casual"</span>,
+  <span class="sy">style_parameters:</span> { <span class="sy">emoji_amount:</span> <span class="st">"none"</span> }, <span class="cm"># プリセットの絵文字の量だけ変える</span>
+  <span class="sy">max_length:</span> <span class="nm">100</span>,                            <span class="cm"># 本文の文字数の上限（platform の上限より小さい値）</span>
+  <span class="sy">candidate_count:</span> <span class="nm">2</span>
+})
+check!(status, json)
+<span class="kw">puts</span> <span class="st">"適用したスタイル: #{JSON.generate(json["style_parameters"])}"</span>
+show_candidates(json)
 
-<span class="st">%w[minimal standard rewrite]</span>.each <span class="kw">do</span> |level|
-  status, proof, = create_job(
-    { <span class="sy">generation_mode:</span> <span class="st">"proofread"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">draft_message:</span> draft, <span class="sy">proofread_level:</span> level },
-    <span class="sy">correlation_id:</span> <span class="st">"tutorial-06-#{level}"</span>
-  )
-  check!(status, proof)
-
-  fixed = proof[<span class="st">"candidates"</span>][<span class="nm">0</span>] <span class="cm"># 校正では候補は 1 件だけ</span>
-  puts <span class="st">"=== #{level}（#{proof["proofread_level"]}）"</span>
-  puts fixed[<span class="st">"body"</span>]
-  fixed[<span class="st">"changes"</span>].each <span class="kw">do</span> |c|
-    <span class="cm"># start と end は、送った下書きの文字位置（先頭が 0）。before と同じ文字列を指す</span>
-    same = draft[c[<span class="st">"start"</span>]...c[<span class="st">"end"</span>]] == c[<span class="st">"before"</span>]
-    puts <span class="st">"  [#{c["kind"]}] #{c["start"]}〜#{c["end"]} #{c["before"].inspect} → #{c["after"].inspect}"</span> \
-         <span class="st">"（位置が一致: #{same}）#{c["reason"]}"</span>
-  <span class="kw">end</span>
-  puts <span class="st">"  直した箇所はありません"</span> <span class="kw">if</span> fixed[<span class="st">"changes"</span>].empty?
-<span class="kw">end</span></code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>=== minimal（minimal）
-春の桜ラテフェアを3月20日から開催しますっ！！桜シロップをつかった限定ラテを、ことりカフェ本店でご堤供します。ぜひ、お越し下さいませ。
-  直した箇所はありません
-=== standard（standard）
-春の桜ラテフェアを3月20日から開催します！桜シロップを使った限定ラテを、ことりカフェ本店でご提供します。ぜひお越しくださいませ。
-
-#桜ラテ #ことりカフェ #春の味覚
-  [style] 21〜23 "っ！" → ""（位置が一致: true）表現を整えました
-  [style] 30〜32 "つか" → "使"（位置が一致: true）表現を整えました
-  [style] 50〜51 "堤" → "提"（位置が一致: true）表現を整えました
-  [style] 58〜59 "、" → ""（位置が一致: true）表現を整えました
-  [style] 62〜63 "下" → "くだ"（位置が一致: true）表現を整えました
-  [style] 68〜68 "" → "\n\n#桜ラテ #ことりカフェ #春の味覚"（位置が一致: true）表現を整えました
-=== rewrite（rewrite）
-春の桜ラテフェアを3月20日から開催します！桜シロップを使った限定ラテを、ことりカフェ本店でご提供します。ぜひお越しください。
-
-#桜ラテ #ことりカフェ #春の味覚
-  [style] 21〜23 "っ！" → ""（位置が一致: true）表現を整えました
-  [style] 30〜32 "つか" → "使"（位置が一致: true）表現を整えました
-  [style] 50〜51 "堤" → "提"（位置が一致: true）表現を整えました
-  [style] 58〜59 "、" → ""（位置が一致: true）表現を整えました
-  [style] 62〜63 "下" → "くだ"（位置が一致: true）表現を整えました
-  [style] 65〜67 "ませ" → ""（位置が一致: true）表現を整えました
-  [style] 68〜68 "" → "\n\n#桜ラテ #ことりカフェ #春の味覚"（位置が一致: true）表現を整えました</pre></div>
-<p>校正の結果は、案が常に 1 件です。<code>candidates[0]</code> の <code>body</code> が校正後の本文、<code>changes</code> が直した箇所の一覧です。1 件の変更は、次の項目を持ちます。</p><div class="tablewrap"><table class=""><thead><tr><th>項目</th><th>意味</th></tr></thead><tbody><tr><td><code>before</code>、<code>after</code></td><td>直す前と直した後の文字列。文字を足しただけの変更では <code>before</code> が空、削っただけの変更では <code>after</code> が空になります。</td></tr><tr><td><code>start</code>、<code>end</code></td><td><code>before</code> の位置。送った下書きの先頭を 0 とし、文字（コードポイント）で数えます。Ruby の <code>draft[start...end]</code> がちょうど <code>before</code> になります（出力の「位置が一致: true」）。文字を足したときは、<code>start</code> と <code>end</code> が同じ値になります。</td></tr><tr><td><code>kind</code></td><td>変更の種別。<code>typo</code>（誤字脱字）、<code>grammar</code>（文法）、<code>notation</code>（表記ゆれ）、<code>style</code>（文体）、<code>length_adjustment</code>（文字数の調整）。</td></tr><tr><td><code>reason</code></td><td>直した理由の短い説明。</td></tr></tbody></table></div>
-<p>この実行の結果から、次のことが分かります。</p>
+<span class="cm"># 選べない値は 400。errors に、問題のある項目と選べる値が入る</span>
+status, json, = create_job(project_id, { <span class="sy">instruction:</span> <span class="st">"告知する"</span>, <span class="sy">style_parameters:</span> { <span class="sy">tone:</span> <span class="st">"angry"</span> } })
+<span class="kw">puts</span> <span class="st">"#{status} #{json["error_code"]}"</span>
+json[<span class="st">"errors"</span>].each { |e| <span class="kw">puts</span> <span class="st">"  #{e["field"]}: #{e["reason"]}（選べる値: #{Array(e["supported_values"]).join(", ")}）"</span> }</code></pre></div>
+<div class="out"><div class="out-head">出力の例</div><pre>適用したスタイル: {"tone":"casual","writing_style":"conversational","length":"short","emoji_amount":"none","hashtag_count":3,"output_language":"ja"}
+--- 案1（89 文字）cand_01MB5BQGEHTFNHGZQNRXFX6MPR
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案4）。 #タグ1 #タグ2 #タグ3
+--- 案2（89 文字）cand_01MB5BQGEHTPFK66KG3AJ4HAEQ
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案5）。 #タグ1 #タグ2 #タグ3
+400 unsupported_value
+  style_parameters.tone: 対応していない値です: angry（選べる値: friendly, formal, casual, enthusiastic）</pre></div>
 <ul>
-<li><code>minimal</code> では、「ご堤供」が直らず、<code>changes</code> も空でした。<code>standard</code> と <code>rewrite</code> では、誤字、表記ゆれ、「っ！」の削除が <code>changes</code> に入り、末尾にハッシュタグも足されました（<code>start</code> と <code>end</code> が同じ 68 の変更）。</li>
-<li>誤字の修正も <code>kind</code> は <code>style</code>、<code>reason</code> は「表現を整えました」でした。校正の結果は実行のたびに変わるので、<code>kind</code> と <code>reason</code> は説明に使い、処理の条件には使わないほうが安全です。</li>
+<li><code>style_preset_id</code> は、第 2 章の一覧の <code>id</code> です。省略すると既定のプリセットです。存在しない ID は 400（<code>unknown_style_preset</code>）になります。</li>
+<li><code>style_parameters</code> は、6 項目（<code>tone</code>、<code>writing_style</code>、<code>length</code>、<code>emoji_amount</code>、<code>hashtag_count</code>、<code>output_language</code>）のうち、変えたいものだけを渡します。プリセットの値より、こちらが優先されます。応答の <code>style_parameters</code> に、実際に使った値が入ります。</li>
+<li><code>max_length</code> は、本文の文字数の上限です。投稿先の上限より小さい値だけ指定できます。</li>
+<li>選べない値は 400（<code>unsupported_value</code>）です。<code>errors</code> に、問題のある項目（<code>field</code>）、理由（<code>reason</code>）、選べる値（<code>supported_values</code>）がすべて入ります。</li>
 </ul>
 <div class="points"><h4>次に使うポイント</h4><ul>
-<li>校正後の本文は <code>candidates[0]["body"]</code>、直した箇所は <code>changes</code> から読みます。</li>
-<li><code>changes</code> は、開始位置の小さい順に並びます。直した箇所がなければ、空の配列です。</li>
-<li><code>standard</code> と <code>rewrite</code> で、校正後の本文が投稿先の文字数の上限を超えると、422（<code>length_limit_unmet</code>）になります。<code>minimal</code> では、本文を削らずに、案へ <code>length_exceeded</code> の警告を付けて返します。</li>
-</ul></div></section>
+<li>画面の入力値は、そのまま <code>style_parameters</code> に渡し、400 の <code>errors</code> を項目ごとに表示できます。</li>
+<li><code>platform</code> を <code>instagram</code> などに変えると、その投稿先の上限と数え方が使われます。</li>
+</ul></div>
+</section>
 <section id="ch7" class="chapter">
-<h2>第 7 章 気に入らない案を作り直す（再生成）</h2>
-<p class="goal"><span class="tag">やりたいこと</span>第 3 章の案に追加の指示を付けて、作り直す。</p>
-<p>第 3 章の案 1 には日付が入っていませんでした。「開催期間の日付を入れて、もう少しカジュアルな口調にしてほしい」と追加の指示を付けて、作り直します。<code>POST /v1/generation-jobs/{job_id}/regenerations</code> に、元の Job の ID を指定して送ります。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 7 章 作り直す（regenerate） ----------</span>
-<span class="cm"># 再生成の依頼（POST /v1/generation-jobs/{job_id}/regenerations）</span>
-<span class="kw">def</span> regenerate(job_id, params, <span class="sy">idempotency_key:</span> <span class="cn">SecureRandom</span>.uuid, <span class="sy">correlation_id:</span> <span class="st">"tutorial"</span>)
-  body = { <span class="sy">owner_id:</span> <span class="cn">OWNER_ID</span>, <span class="sy">idempotency_key:</span> idempotency_key,
-           <span class="sy">correlation_id:</span> correlation_id }.merge(params)
-  call_api(<span class="sy">:post</span>, <span class="st">"/v1/generation-jobs/#{job_id}/regenerations"</span>, <span class="sy">body:</span> body)
-<span class="kw">end</span>
+<h2>第 7 章 箇条書きから作る、下書きを校正する</h2>
+<p class="goal"><span class="tag">やりたいこと</span>要点の箇条書きから文章を作り、書いた下書きを校正する。</p>
+<p>どちらも、第 5 章と同じ <code>generation-jobs</code> に送ります。処理の種類は、<code>bullet_points</code> と <code>draft_message</code> のどちらを渡すかで決まります（同時には渡せません）。どちらも渡さなければ、第 5 章の生成です。</p>
+<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 7 章 箇条書きから作る（from_bullets） ----------</span>
+<span class="cm"># bullet_points を渡すと、要点を盛り込んだ文章を作る。各案に、要点を本文に入れたかが付く</span>
+status, json, = create_job(project_id, {
+  <span class="sy">instruction:</span> <span class="st">"要点をすべて入れて告知する"</span>,
+  <span class="sy">event_id:</span> event_id,
+  <span class="sy">bullet_points:</span> [<span class="st">"桜ラテの発売日"</span>, <span class="st">"先着 50 名にコースター"</span>, <span class="st">"14 時にラテアートの実演"</span>],
+  <span class="sy">candidate_count:</span> <span class="nm">2</span>
+})
+check!(status, json)
+show_candidates(json)
+json[<span class="st">"candidates"</span>].first[<span class="st">"bullet_reflections"</span>].each { |r| <span class="kw">puts</span> <span class="st">"  要点 #{r["index"]}: #{r["status"]}"</span> }
 
-disliked = first[<span class="st">"candidates"</span>][<span class="nm">0</span>] <span class="cm"># 第 3 章の案 1。日付が入っていなかった</span>
-status, again, = regenerate(
-  first[<span class="st">"job_id"</span>],
-  { <span class="sy">additional_instruction:</span> <span class="st">"開催期間の日付を入れて、もう少しカジュアルな口調にする"</span>,
-    <span class="sy">candidate_id:</span> disliked[<span class="st">"candidate_id"</span>], <span class="sy">candidate_count:</span> <span class="nm">2</span> },
-  <span class="sy">correlation_id:</span> <span class="st">"tutorial-07"</span>
-)
-check!(status, again)
-
-puts <span class="st">"新しい Job: #{again["job_id"]}（元の Job: #{again["parent_job_id"]}）"</span>
-show_candidates(again)
-
-<span class="cm"># 元の Job は変わらない</span>
-status, original, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/generation-jobs/#{first["job_id"]}"</span>)
-check!(status, original)
-puts <span class="st">"元の Job の案の数: #{original["candidates"].size}"</span>
-puts <span class="st">"元の Job の案は変わっていない: #{original["candidates"] == first["candidates"]}"</span></code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>新しい Job: job_01MA8751AKEKYXBY9M8YYCW65H（元の Job: job_01MA874T9QW82N5GNKDXX4DDTY）
---- 案1（164 文字）cand_01MA875253DPZ651CKSV4SW31N
-春の桜の香りを楽しめる限定ラテが登場！ことりカフェ本店で3月20日から4月10日まで開催中です🌸 期間中、テイクアウトなら100円引き！ #春の味覚 #桜ラテフェア #ことりカフェ
-  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
---- 案2（152 文字）cand_01MA875253D2MVGXK2N0MFDH1V
-3月20日から4月10日まで、ことりカフェ本店では春の桜の香りを楽しめる限定ラテが登場！期間中、雨の日は焼き菓子をプレゼント🌸 #春の味覚 #桜ラテ #ことりカフェ
-  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
-元の Job の案の数: 3
-元の Job の案は変わっていない: true</pre></div>
-<p>再生成の依頼で必要なのは、<code>owner_id</code>、<code>idempotency_key</code>、<code>additional_instruction</code>（追加の指示、1〜500 文字）です。元の Job の入力（イベント情報、投稿先、文体など）は引き継がれるので、送り直す必要はありません。ほかの項目は、変えたいものだけを送ります。</p><div class="tablewrap"><table class=""><thead><tr><th>任意の項目</th><th>意味</th></tr></thead><tbody><tr><td><code>candidate_id</code></td><td>書き直したい案の ID。元の Job の案でないと、400（<code>candidate_not_in_parent_job</code>）になります。</td></tr><tr><td><code>style_parameters</code></td><td>文体の項目の上書き。</td></tr><tr><td><code>candidate_count</code></td><td>案の数（1〜5）。</td></tr><tr><td><code>reference_messages</code></td><td>参考文の指定。送ると、元の Job から引き継いだ一覧は、全体が置き換わります。</td></tr></tbody></table></div>
-<p>応答は第 3 章と同じ形で、新しい <code>job_id</code> と、元の Job を指す <code>parent_job_id</code> を持ちます。コードの最後で、元の Job を取得し直すと、案が作り直す前と同じ内容のままであることが分かります（<code>true</code>）。</p>
-<div class="points"><h4>次に使うポイント</h4><ul>
-<li>作り直しは新しい Job を作ります。元の Job と案は、そのまま残ります。</li>
-<li>作り直せるのは、状態が <code>succeeded</code> の Job だけです。まだ処理中の Job を指定すると、409（<code>parent_job_not_succeeded</code>、<code>retryable</code> は <code>true</code>）になります。失敗した Job を指定したときも 409 ですが、<code>retryable</code> は <code>false</code> です。</li>
-<li>作り直しの案は、元の Job までさかのぼったすべての案と、同じ本文にならないように作られます。</li>
-</ul></div></section>
-<section id="ch8" class="chapter">
-<h2>第 8 章 過去の文面を参考にする（reference_messages）</h2>
-<p class="goal"><span class="tag">やりたいこと</span>去年の告知文を手本にして作る。日付や URL が食い違ったときの警告を知る。</p>
-<p>去年の秋に開いたイベントの告知文など、文体や言い回しの手本にしたい過去の文面があれば、<code>reference_messages</code>（5 件まで）で渡せます。指定の仕方は 2 通りあります。</p>
-<ul>
-<li>以前に API が返した案を、<code>{ candidate_id: "..." }</code> で指定する。同じ Owner_ID の案でないと、400（<code>reference_not_found</code>）になります。</li>
-<li>本文を <code>{ body: "..." }</code> で直接渡す（1〜5000 文字）。API を通さずに書いた過去の投稿にも使えます。</li>
-</ul>
-<p>1 件の中で、<code>candidate_id</code> と <code>body</code> の両方は指定できません。次のコードは、第 3 章の案 2 と、秋のイベントの文面を渡して作ります。あとの部分では、日付と URL が間違った下書きを、イベント情報つきで校正します。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 8 章 過去の文面を参考にする（reference_messages） ----------</span>
-<span class="cm"># 過去の秋のイベントの文面（本文を直接渡す）</span>
-autumn_post = <span class="st">"【秋の栗モンブランフェア】10月1日から開催！ことりカフェ本店で、渋皮栗のモンブランをお楽しみください。"</span> \
-              <span class="st">"https://kotori-cafe.example.com/autumn"</span>
-
-status, with_refs, = create_job(
-  { <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>, <span class="sy">candidate_count:</span> <span class="nm">2</span>,
-    <span class="sy">reference_messages:</span> [
-      { <span class="sy">candidate_id:</span> first[<span class="st">"candidates"</span>][<span class="nm">1</span>][<span class="st">"candidate_id"</span>] }, <span class="cm"># 第 3 章の案 2（Candidate_ID で指定）</span>
-      { <span class="sy">body:</span> autumn_post }                                     <span class="cm"># 本文を直接渡す</span>
-    ] },
-  <span class="sy">correlation_id:</span> <span class="st">"tutorial-08a"</span>
-)
-check!(status, with_refs)
-with_refs[<span class="st">"reference_messages"</span>].each <span class="kw">do</span> |r|
-  puts <span class="st">"参考にした文面（#{r["method"]}）: #{r["body"][0, 40]}…"</span>
-<span class="kw">end</span>
-show_candidates(with_refs)
-
-<span class="cm"># 下書きの日付と URL が、イベント情報と食い違っているとき</span>
-wrong_draft = <span class="st">"春の桜ラテフェアは3月18日から開催です。詳しくは https://kotori-cafe.example.com/summer をご覧ください。"</span>
-status, checked, = create_job(
-  { <span class="sy">generation_mode:</span> <span class="st">"proofread"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>, <span class="sy">draft_message:</span> wrong_draft },
-  <span class="sy">correlation_id:</span> <span class="st">"tutorial-08b"</span>
-)
-check!(status, checked)
-puts <span class="st">"校正後: #{checked["candidates"][0]["body"]}"</span>
-warnings = checked[<span class="st">"candidates"</span>][<span class="nm">0</span>][<span class="st">"warnings"</span>]
-puts <span class="st">"整合性の警告はありません"</span> <span class="kw">if</span> warnings.empty?
-warnings.each <span class="kw">do</span> |w|
-  c = w[<span class="st">"consistency"</span>]
-  puts <span class="st">"警告 #{w["kind"]}: #{w["message"]}"</span>
-  puts <span class="st">"  #{c["kind"]} / #{c["target"]} / #{c["event_field"]} / 本文の値=#{c["matched_text"].inspect}（#{c["value_type"]}）/ イベントの値=#{c["event_values"]}"</span>
+<span class="cm"># ---------- 第 7 章 下書きを校正する（proofread） ----------</span>
+<span class="cm"># draft_message を渡すと、下書きを校正する。bullet_points と同時には渡せない</span>
+draft = <span class="st">"桜ラテ発売記念デー　　を開催します"</span>
+status, json, = create_job(project_id, {
+  <span class="sy">draft_message:</span> draft,
+  <span class="sy">proofread_level:</span> <span class="st">"standard"</span> <span class="cm"># minimal / standard / rewrite。省略すると standard</span>
+})
+check!(status, json)
+candidate = json[<span class="st">"candidates"</span>].first
+<span class="kw">puts</span> <span class="st">"下書き: #{draft}"</span>
+<span class="kw">puts</span> <span class="st">"校正後: #{candidate["body"]}"</span>
+candidate[<span class="st">"changes"</span>].each <span class="kw">do</span> |c|
+  <span class="kw">puts</span> <span class="st">"  直した箇所: 「#{c["before"]}」→「#{c["after"]}」（#{c["kind"]}: #{c["reason"]}）"</span>
 <span class="kw">end</span></code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>参考にした文面（candidate_id）: 期間限定の桜ラテが登場！ことりカフェ本店で春の訪れを感じてみませんか？🌸 開催期…
-参考にした文面（direct）: 【秋の栗モンブランフェア】10月1日から開催！ことりカフェ本店で、渋皮栗のモンブ…
---- 案1（136 文字）cand_01MA875345V5MBY08Y984C40Q9
-春の訪れを感じる限定ラテが登場！ことりカフェ本店で3月20日から4月10日まで、桜の香りを堪能できます🌸 #春の味覚 #桜ラテフェア #ことりカフェ
-  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
---- 案2（134 文字）cand_01MA8753461WP7EM7MEPRCYHTF
-桜のシロップを使った春限定のラテを提供中！ことりカフェ本店で、3月20日から4月10日まで楽しんでください🌸 #春の味覚 #桜ラテ #ことりカフェ
-  警告 consistency（missing、url）: URL（https://kotori-cafe.example.com/spring）が本文に記載されていません
-校正後: 春の桜ラテフェアは3月20日から開催です。期間中は桜のシロップを使った限定ラテをぜひお楽しみください。詳細は https://kotori-cafe.example.com/spring をご覧ください。
-整合性の警告はありません</pre></div>
-<p>応答の <code>reference_messages</code> には、実際に使われた参考文が入ります。指定の方法を表す <code>method</code>（<code>candidate_id</code> か <code>direct</code>）と、本文がつきます。秋のイベントの日付（10 月 1 日）や URL は、案の本文に入っていません。参考にするのは文体や言い回しで、日付や URL は、依頼のイベント情報にあるものだけが使われます。</p>
-<h3>日時や URL が食い違っているとき</h3>
-<p>案（校正では校正後の本文）に書かれた日付、時刻、URL は、<code>event_info</code> の開始・終了日時、URL、関連 URL と照合されます。警告の <code>message</code> には、本文のどの記述が、イベント情報のどの値と食い違うか（または何が書かれていないか）が、具体的な値つきで入ります。日付に曜日が添えてあるときは、曜日も照合します。食い違いがあると、案の <code>warnings</code> に <code>consistency</code> の警告が付きます。この実行では、間違った日付（3 月 18 日）と URL（<code>/summer</code>）が、校正でイベント情報に合わせて直されたので、警告は付きませんでした。食い違ったまま案に残ったときは、次のような警告になります。</p><div class="out"><div class="out-head">警告の例（本文に食い違いが残ったとき）</div><pre>{
-  "kind": "consistency",
-  "message": "本文の URL「https://kotori-cafe.example.com/summer」が URL（https://kotori-cafe.example.com/spring）と一致しません",
-  "details": null,
-  "consistency": {
-    "kind": "mismatch",
-    "target": "candidate",
-    "event_field": "url",
-    "event_fields": [
-      "url"
-    ],
-    "event_values": [
-      "https://kotori-cafe.example.com/spring"
-    ],
-    "value_type": "url",
-    "matched_text": "https://kotori-cafe.example.com/summer",
-    "start": 26,
-    "end": 64
-  }
-}</pre></div>
-<div class="tablewrap"><table class=""><thead><tr><th>consistency の項目</th><th>意味</th></tr></thead><tbody><tr><td><code>kind</code></td><td><code>mismatch</code>（食い違い）か <code>missing</code>（書かれていない）。</td></tr><tr><td><code>event_field</code>、<code>event_fields</code></td><td>照合に使ったイベント情報の項目。依頼の項目名（<code>starts_at</code>、<code>ends_at</code>、<code>url</code>、<code>related_urls</code>、追加項目のキー）で示します。<code>event_field</code> は複数の項目をカンマでつないだ文字列（<code>starts_at,ends_at</code> など）、<code>event_fields</code> は同じ内容の配列です。</td></tr><tr><td><code>event_values</code></td><td>イベント情報に書かれていた値。<code>event_fields</code> と同じ順に対応します。</td></tr><tr><td><code>value_type</code>、<code>matched_text</code></td><td><code>mismatch</code> のとき、本文で見つかった値の種類（<code>date</code>、<code>time</code>、<code>url</code>）と文字列。<code>missing</code> では <code>null</code>。</td></tr><tr><td><code>start</code>、<code>end</code></td><td><code>matched_text</code> の本文中の位置（文字数、先頭が 0）。<code>missing</code> では <code>null</code>。</td></tr></tbody></table></div>
+<div class="out"><div class="out-head">出力の例</div><pre>--- 案1（89 文字）cand_01MB5BQGGWPPJXHBFDS9F7FFBE
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案6）。 #タグ1 #タグ2 #タグ3
+--- 案2（89 文字）cand_01MB5BQGGWP2A558S6SBKN30SM
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案7）。 #タグ1 #タグ2 #タグ3
+  要点 1: not_reflected
+  要点 2: not_reflected
+  要点 3: not_reflected
+下書き: 桜ラテ発売記念デー　　を開催します
+校正後: 桜ラテ発売記念デー　を開催します
+  直した箇所: 「　　」→「　」（notation: 連続する全角スペースを 1 つにしました）</pre></div>
+<h3>箇条書きから作る</h3>
+<p><code>bullet_points</code> は、1〜200 文字の要点を 20 個まで渡します。各案の <code>bullet_reflections</code> に、要点ごとに、本文に盛り込めたか（<code>reflected</code>、<code>not_reflected</code>）が、渡した順で入ります。言い換えて入れた要点も、反映したと判定されます。この例の試験用サーバは固定の文面を返すので、すべて <code>not_reflected</code> です。</p>
+<h3>下書きを校正する</h3>
+<p><code>draft_message</code> は 5,000 文字までです。校正の水準は <code>proofread_level</code>（<code>minimal</code>、<code>standard</code>、<code>rewrite</code>）で選びます。校正は案を 1 つだけ返し、<code>changes</code> に、直した箇所（<code>before</code>、<code>after</code>、位置、<code>kind</code>、<code>reason</code>）が入ります。直す箇所がなければ、<code>changes</code> は空の配列です。<code>instruction</code> を渡すと、校正の方針として使われます。</p>
 <div class="points"><h4>次に使うポイント</h4><ul>
-<li>気に入った案の <code>candidate_id</code> を参考文にすると、そのイベントの「いつもの調子」を引き継げます。</li>
-<li>参考文の日付や URL は、案に使われません。日付と URL は、イベント情報で渡します。</li>
-<li>校正では、下書きの日付や URL が、<code>event_info</code> に合わせて直されることがあります（この実行がそうでした）。</li>
-<li><code>mismatch</code> の警告が付いた案は、投稿の前に、本文の日付や URL を手元で直すか、作り直します。生成（generate、from_bullets）では、日付・曜日・時刻の食い違いがある案を、API が先に作り直します。作り直しても直らなかった案だけが、警告つきで返ります。</li>
-</ul></div></section>
+<li><code>bullet_reflections</code> で、入れ忘れた要点を画面に出せます。</li>
+<li>校正の <code>changes</code> の位置は、送った下書きの先頭を 0 とした、文字（コードポイント）の位置です。</li>
+</ul></div>
+</section>
+<section id="ch8" class="chapter">
+<h2>第 8 章 気に入らない案を作り直す、過去の文面を参考にする</h2>
+<p class="goal"><span class="tag">やりたいこと</span>案を、追加の指示つきで作り直す。気に入った案や、過去の文面を参考にして作る。</p>
+<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 8 章 気に入らない案を作り直す（再生成） ----------</span>
+<span class="cm"># 元の Job の ID を指定して、追加の指示（instruction）つきで作り直す。元の案は変わらない</span>
+status, second, = call_api(<span class="sy">:post</span>, <span class="st">"/v1/projects/#{project_id}/generation-jobs/#{first["job_id"]}/regenerations"</span>,
+                           <span class="sy">body:</span> { <span class="sy">instruction:</span> <span class="st">"もう少しカジュアルに"</span>, <span class="sy">candidate_count:</span> <span class="nm">2</span> },
+                           <span class="sy">headers:</span> { <span class="st">"Idempotency-Key"</span> =&gt; <span class="cn">SecureRandom</span>.uuid })
+check!(status, second)
+<span class="kw">puts</span> <span class="st">"元の Job: #{second["parent_job_id"]}"</span>
+show_candidates(second)
+
+<span class="cm"># ---------- 第 8 章 過去の文面を参考にする（reference_messages） ----------</span>
+<span class="cm"># 参考にする案は、履歴の candidate_id か、本文の直接指定（body）で渡す。5 件まで</span>
+liked = first[<span class="st">"candidates"</span>][<span class="nm">1</span>][<span class="st">"candidate_id"</span>]
+status, third, = create_job(project_id, {
+  <span class="sy">instruction:</span> <span class="st">"桜ラテの最終日を告知する"</span>,
+  <span class="sy">event_id:</span> event_id,
+  <span class="sy">reference_messages:</span> [
+    { <span class="sy">candidate_id:</span> liked },
+    { <span class="sy">body:</span> <span class="st">"春の限定ラテ、今週末までです。ぜひお立ち寄りください。"</span> }
+  ],
+  <span class="sy">candidate_count:</span> <span class="nm">2</span>
+})
+check!(status, third)
+<span class="kw">puts</span> <span class="st">"参考文: #{third["</span>reference_messages<span class="st">"].map { |r| r["</span>method<span class="st">"] }.join("</span>, <span class="st">")}"</span>
+show_candidates(third)</code></pre></div>
+<div class="out"><div class="out-head">出力の例</div><pre>元の Job: job_01MB5BQGBJW13QSGQANMB04ZAS
+--- 案1（89 文字）cand_01MB5BQGMVBWQX9SB1KA2FQ2WZ
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案8）。 #タグ1 #タグ2 #タグ3
+--- 案2（89 文字）cand_01MB5BQGMVJGP9KHDDCGNTVEGD
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案9）。 #タグ1 #タグ2 #タグ3
+参考文: candidate_id, direct
+--- 案1（90 文字）cand_01MB5BQGQ8S0V7FRG3TED31D1Y
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案10）。 #タグ1 #タグ2 #タグ3
+--- 案2（90 文字）cand_01MB5BQGQ82R0M645M5D4PGDXW
+[ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案11）。 #タグ1 #タグ2 #タグ3</pre></div>
+<h3>再生成</h3>
+<p><code>POST /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations</code> に、元の Job の ID を入れます。本文の項目はすべて任意で、<code>instruction</code> が追加の指示です。<code>candidate_id</code> で、元の Job の案のうち、作り直す案を指定できます（元の Job の案でなければ 400、<code>candidate_not_in_parent_job</code>）。元の依頼の内容（<code>event_id</code>、文体、<code>max_length</code> など）は、引き継がれます。元の Job が成功していないと、409（<code>parent_job_not_succeeded</code>）です。</p>
+<h3>参考文</h3>
+<p><code>reference_messages</code> は、5 件までです。履歴の案は <code>candidate_id</code>、自分で用意した文面は <code>body</code> で渡します（1 件につきどちらか 1 つ）。<code>candidate_id</code> は、同じプロジェクトの案でなければなりません（見つからないときは 400、<code>reference_not_found</code>）。応答の <code>reference_messages</code> に、実際に使った文面と、指定の方法（<code>method</code>）が入ります。</p>
+<div class="points"><h4>次に使うポイント</h4><ul>
+<li>作り直しの結果は、新しい Job です。元の Job と案は変わりません。</li>
+<li><code>parent_job_id</code> で、どの Job を作り直したものか分かります。</li>
+</ul></div>
+</section>
 <section id="ch9" class="chapter">
 <h2>第 9 章 これまでの案を振り返る（履歴）</h2>
-<p class="goal"><span class="tag">やりたいこと</span>これまでに出した案を絞り込んで読み返す。同じイベントで続けて作ると、前の案と重ならないことを確かめる。</p>
-<p>これまでに API が返した案は、すべて履歴として残っています。<code>GET /v1/candidates</code> で検索し、<code>GET /v1/candidates/{candidate_id}</code> で 1 件を、<code>GET /v1/generation-jobs/{job_id}</code> で Job を取得します。</p><div class="tablewrap"><table class=""><thead><tr><th>検索の条件</th><th>意味</th></tr></thead><tbody><tr><td><code>owner_id</code>（必須）</td><td>検索する利用者。この Owner_ID の案だけが対象です。</td></tr><tr><td><code>platform</code></td><td>投稿先（完全一致）。</td></tr><tr><td><code>event_ref</code></td><td>イベントの ID（完全一致）。</td></tr><tr><td><code>created_from</code>、<code>created_to</code></td><td>作成日時の範囲（両端を含む）。タイムゾーン付きの ISO 8601 形式。終了が開始より前だと 400 になります。</td></tr><tr><td><code>keyword</code></td><td>本文に含まれる文字列（部分一致、1〜100 文字）。</td></tr><tr><td><code>limit</code></td><td>1 ページの件数（1〜100、省略すると 20）。</td></tr><tr><td><code>cursor</code></td><td>前のページの <code>next_cursor</code>。条件を変えずに使います。</td></tr></tbody></table></div>
-<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 9 章 これまでの案を振り返る ----------</span>
-<span class="cm"># 履歴の検索（GET /v1/candidates）。owner_id は必須で、ほかの条件は省略できる。</span>
-<span class="kw">def</span> list_candidates(params = {})
-  query = <span class="cn">URI</span>.encode_www_form({ <span class="sy">owner_id:</span> <span class="cn">OWNER_ID</span> }.merge(params).compact)
-  call_api(<span class="sy">:get</span>, <span class="st">"/v1/candidates?#{query}"</span>)
+<p class="goal"><span class="tag">やりたいこと</span>プロジェクトで出した案を、新しい順にたどる。イベントで絞り、案や Job を取り直す。</p>
+<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 9 章 これまでの案を振り返る（履歴） ----------</span>
+<span class="cm"># プロジェクトの履歴は、新しい順に返る。limit を小さくして、ページをたどる</span>
+cursor = <span class="kw">nil</span>
+page_number = <span class="nm">0</span>
+<span class="kw">loop</span> <span class="kw">do</span>
+  query = { <span class="sy">limit:</span> <span class="nm">4</span> }
+  query[<span class="sy">:cursor</span>] = cursor <span class="kw">if</span> cursor
+  status, page, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/projects/#{project_id}/candidates"</span>, <span class="sy">query:</span> query)
+  check!(status, page)
+  page_number += <span class="nm">1</span>
+  <span class="kw">puts</span> <span class="st">"ページ #{page_number}: #{page["</span>items<span class="st">"].map { |i| i["</span>candidate_id<span class="st">"][-6..] }.join("</span>, <span class="st">")}"</span>
+  cursor = page[<span class="st">"next_cursor"</span>] <span class="cm"># 次のページがあるときだけ入る</span>
+  <span class="kw">break</span> <span class="kw">if</span> cursor.<span class="kw">nil</span>?
 <span class="kw">end</span>
 
-<span class="cm"># next_cursor をたどって、すべてのページの案を集める</span>
-<span class="kw">def</span> all_candidates(params = {})
-  items = []
-  cursor = <span class="kw">nil</span>
-  <span class="kw">loop</span> <span class="kw">do</span>
-    status, page, = list_candidates(params.merge(<span class="sy">limit:</span> <span class="nm">5</span>, <span class="sy">cursor:</span> cursor))
-    check!(status, page)
-    items.concat(page[<span class="st">"items"</span>])
-    cursor = page[<span class="st">"next_cursor"</span>]
-    <span class="kw">break</span> <span class="kw">if</span> cursor.nil?
-  <span class="kw">end</span>
-  items
-<span class="kw">end</span>
+<span class="cm"># event_id で絞り込める。案を 1 件取る</span>
+status, page, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/projects/#{project_id}/candidates"</span>, <span class="sy">query:</span> { <span class="sy">event_id:</span> event_id, <span class="sy">limit:</span> <span class="nm">2</span> })
+check!(status, page)
+<span class="kw">puts</span> <span class="st">"イベントの履歴: #{page["items"].size} 件（#{page["items"].first["generation_mode"]}）"</span>
+status, one, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/projects/#{project_id}/candidates/#{liked}"</span>)
+check!(status, one)
+<span class="kw">puts</span> <span class="st">"案を 1 件取る: #{one["body"]}"</span>
 
-<span class="cm"># 1 ページ目（新しい順）。続きがあれば next_cursor に値が入る</span>
-status, page1, = list_candidates(<span class="sy">limit:</span> <span class="nm">3</span>)
-check!(status, page1)
-puts <span class="st">"1 ページ目: #{page1["items"].size} 件、next_cursor あり=#{!page1["next_cursor"].nil?}"</span>
-page1[<span class="st">"items"</span>].each { |c| puts <span class="st">"  #{c["created_at"]} #{c["platform"]} #{c["generation_mode"]} #{c["body"][0, 24]}…"</span> }
-
-status, page2, = list_candidates(<span class="sy">limit:</span> <span class="nm">3</span>, <span class="sy">cursor:</span> page1[<span class="st">"next_cursor"</span>])
-check!(status, page2)
-puts <span class="st">"2 ページ目: #{page2["items"].size} 件"</span>
-
-<span class="cm"># 絞り込み</span>
-status, only_ig, = list_candidates(<span class="sy">platform:</span> <span class="st">"instagram"</span>)
-puts <span class="st">"Instagram の案: #{only_ig["items"].size} 件"</span>
-status, by_word, = list_candidates(<span class="sy">keyword:</span> <span class="st">"桜"</span>)
-puts <span class="st">"本文に「桜」を含む案: #{by_word["items"].size} 件"</span>
-puts <span class="st">"このイベント（event_ref）の案: #{all_candidates(event_ref: EVENT[:event_ref]).size} 件"</span>
-
-<span class="cm"># 1 件の詳細（ハッシュタグ、文字数、警告まで入る）</span>
-candidate_id = page1[<span class="st">"items"</span>][<span class="nm">0</span>][<span class="st">"candidate_id"</span>]
-status, detail, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/candidates/#{candidate_id}"</span>)
-check!(status, detail)
-puts <span class="st">"詳細: #{detail.keys.join(", ")}"</span>
-
-<span class="cm"># Job の取得</span>
-status, job, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/generation-jobs/#{detail["job_id"]}"</span>)
+<span class="cm"># Job を取り直す。結果は、作ったときと同じ形で返る</span>
+status, job, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/projects/#{project_id}/generation-jobs/#{first["job_id"]}"</span>)
 check!(status, job)
-puts <span class="st">"Job #{job["job_id"]}: #{job["status"]}、案 #{job["candidates"].size} 件"</span>
-
-<span class="cm"># 同じイベント（event_ref）で続けて作ると、既出の案と同じ本文は返らない</span>
-before = all_candidates(<span class="sy">event_ref:</span> <span class="cn">EVENT</span>[<span class="sy">:event_ref</span>], <span class="sy">platform:</span> <span class="st">"x"</span>).map { |c| c[<span class="st">"body"</span>].strip }
-status, more, = create_job(
-  { <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>, <span class="sy">candidate_count:</span> <span class="nm">3</span> },
-  <span class="sy">correlation_id:</span> <span class="st">"tutorial-09"</span>
-)
-check!(status, more)
-same = more[<span class="st">"candidates"</span>].map { |c| c[<span class="st">"body"</span>].strip } &amp; before
-puts <span class="st">"既出の #{before.size} 件のうち、同じ本文で返ってきた数: #{same.size}"</span>
-puts <span class="st">"全体の警告: #{more["warnings"].map { |w| w["kind"] }}"</span></code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>1 ページ目: 3 件、next_cursor あり=true
-  2026-12-19T22:35:56.027704+00:00 x proofread 春の桜ラテフェアは3月20日から開催です。期間中…
-  2026-12-19T22:35:55.181324+00:00 x generate 桜のシロップを使った春限定のラテを提供中！ことり…
-  2026-12-19T22:35:55.181323+00:00 x generate 春の訪れを感じる限定ラテが登場！ことりカフェ本店…
-2 ページ目: 3 件
-Instagram の案: 2 件
-本文に「桜」を含む案: 15 件
-このイベント（event_ref）の案: 12 件
-詳細: candidate_id, body, hashtags, length, warnings, bullet_reflections, changes, job_id, generation_mode, platform, event_name, event_ref, created_at
-Job job_01MA875383GNKFD7PEZFE2ZHYC: succeeded、案 1 件
-既出の 10 件のうち、同じ本文で返ってきた数: 0
-全体の警告: []</pre></div>
-<h3>結果の読み方</h3>
+<span class="kw">puts</span> <span class="st">"Job の状態: #{job["status"]}（案 #{job["candidates"].size} 件）"</span></code></pre></div>
+<div class="out"><div class="out-head">出力の例</div><pre>ページ 1: 4PGDXW, D31D1Y, NTVEGD, 2FQ2WZ
+ページ 2: 9YDPFR, KN30SM, F7FFBE, J4HAEQ
+ページ 3: FX6MPR, R1ZTW0, J5QJMC, CP036F
+イベントの履歴: 2 件（generate）
+案を 1 件取る: [ctx p=4 e=3 pd=1 ed=1 t=0]桜ラテ発売記念デーのお知らせです（案2）。 #タグ1 #タグ2 #タグ3
+Job の状態: succeeded（案 3 件）</pre></div>
 <ul>
-<li>案は、作成日時の新しい順に並びます。該当がなければ、<code>items</code> は空の配列で、エラーにはなりません。</li>
-<li>検索結果の 1 件（<code>items</code> の要素）は、<code>candidate_id</code>、<code>job_id</code>、<code>body</code>、<code>generation_mode</code>、<code>platform</code>、<code>event_name</code>、<code>event_ref</code>、<code>created_at</code> を持ちます。ハッシュタグ、文字数、警告、反映状況、変更一覧は、<code>GET /v1/candidates/{candidate_id}</code> で取れます。この出力の「詳細」の行が、その項目の一覧です。</li>
-<li>次のページがあるときだけ、<code>next_cursor</code> に値が入ります。最後のページでは <code>null</code> です。コードの <code>all_candidates</code> は、<code>next_cursor</code> が <code>nil</code> になるまでたどって、すべての案を集めます。</li>
-<li>Job の取得は、状態が処理中や失敗のときも HTTP ステータスは 200 で、状態は本文の <code>status</code> と <code>error</code> で分かります。</li>
+<li>一覧は <code>items</code> と、次のページがあるときだけ <code>next_cursor</code> を返します。<code>limit</code>（1〜100、既定は 50）と <code>cursor</code> で進めます。カーソルは、返ってきた文字列をそのまま次のリクエストに渡します。</li>
+<li>各件に、<code>candidate_id</code>、<code>job_id</code>、<code>project_id</code>、<code>event_id</code>、<code>body</code>、<code>generation_mode</code>、<code>platform</code>、<code>created_at</code> があります。</li>
+<li>案を 1 件取ると、案の全項目（<code>warnings</code>、<code>changes</code> など）も入ります。</li>
+<li>履歴は、プロジェクトの下にあります。プロジェクトを消すと、見えなくなります。イベントを消しても、そのイベントを指定した履歴は残ります。</li>
+<li>Job と案は、提供者が決めた保持期間（既定 365 日）を過ぎると削除されます。</li>
 </ul>
-<h3>既出の案と重ならない</h3>
-<p>同じ <code>event_ref</code> を付けて続けて生成すると、同じ Owner_ID でその <code>event_ref</code> の最近の案（最大 20 件）と同じ本文は、返ってきません。コードの最後は、既出の 10 件と新しい 3 件を比べて、同じ本文が 0 件であることを確かめています。<code>event_ref</code> がない依頼では、この比較は行われません。再生成のときは、元の Job までさかのぼった案が比べる対象です。</p>
-<p>同じ本文を除いたために案が足りないときは、<code>duplicate_shortfall</code> の警告が付いて少ない件数で返ります。1 件も新しい案が作れないときは、422（<code>no_new_candidate</code>）になります。</p>
 <div class="points"><h4>次に使うポイント</h4><ul>
-<li>案の一覧を画面に出すときは、<code>limit</code> と <code>next_cursor</code> でページ送りします。</li>
-<li>同じイベントの告知は、毎回同じ <code>event_ref</code> で依頼すると、前に出した案と重なりません。</li>
-<li>採用した案がどれかは、API は覚えていません。自分のシステムの側に <code>candidate_id</code> を保存しておきます。</li>
-</ul></div></section>
+<li>案の採用・不採用は、Rails の側の DB に <code>candidate_id</code> と一緒に持ちます。API は持ちません。</li>
+<li>同じ <code>event_id</code> で続けて生成すると、既出の案と同じ本文は返りません。</li>
+</ul></div>
+</section>
 <section id="ch10" class="chapter">
 <h2>第 10 章 失敗したときの送り直し方</h2>
-<p class="goal"><span class="tag">やりたいこと</span>通信エラーや一時的な障害で失敗したときに、二重に作らず、安全に送り直す。</p>
-<p>通信は失敗します。応答が届かないことも、生成のモデルが一時的に使えないことも、1 秒あたりの流量の上限を超えることもあります。そのたびに依頼が二重に作られては困るので、同じ依頼を安全に送り直せるようになっています。その鍵が Idempotency_Key です。</p>
-<h3>同じキーで送り直すと、同じ Job が返る</h3>
-<p>同じ内容の依頼を、同じ Idempotency_Key で 2 回送ります。次に、同じキーで内容（案の数）だけを変えて送ります。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 10 章 失敗とやり直しの作法 ----------</span>
-<span class="cm"># (a) 同じ Idempotency_Key で同じ内容を送り直しても、二重に作られない</span>
-params = { <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>, <span class="sy">candidate_count:</span> <span class="nm">1</span> }
+<p class="goal"><span class="tag">やりたいこと</span>同じ依頼を二重に作らずに、失敗した依頼を送り直す。</p>
+<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 10 章 失敗したときの送り直し方 ----------</span>
+<span class="cm"># 同じ Idempotency-Key で送り直すと、新しく作らず、同じ Job が返る</span>
 key = <span class="cn">SecureRandom</span>.uuid
-status1, a, = create_job(params, <span class="sy">idempotency_key:</span> key, <span class="sy">correlation_id:</span> <span class="st">"tutorial-10"</span>)
-status2, b, = create_job(params, <span class="sy">idempotency_key:</span> key, <span class="sy">correlation_id:</span> <span class="st">"tutorial-10"</span>)
-check!(status1, a)
-check!(status2, b)
-puts <span class="st">"1 回目 #{status1} #{a["job_id"]} / 2 回目 #{status2} #{b["job_id"]}"</span>
-puts <span class="st">"同じ Job、同じ案: #{a["job_id"] == b["job_id"] &amp;&amp; a["candidates"] == b["candidates"]}"</span>
+body = { <span class="sy">instruction:</span> <span class="st">"桜ラテの発売を告知する"</span>, <span class="sy">event_id:</span> event_id }
+_, a, = create_job(project_id, body, <span class="sy">idempotency_key:</span> key)
+_, b, = create_job(project_id, body, <span class="sy">idempotency_key:</span> key)
+<span class="kw">puts</span> <span class="st">"1 回目 Job: #{a["job_id"]} / 2 回目 Job: #{b["job_id"]}（同じなら二重に作られていない）"</span>
 
-<span class="cm"># (b) 同じキーで内容を変えると 409。キーは依頼ごとに新しく作る</span>
-status3, conflict, = create_job(params.merge(<span class="sy">candidate_count:</span> <span class="nm">2</span>),
-                                <span class="sy">idempotency_key:</span> key, <span class="sy">correlation_id:</span> <span class="st">"tutorial-10"</span>)
-puts <span class="st">"#{status3} #{conflict["error_code"]} retryable=#{conflict["retryable"]}"</span>
-puts conflict[<span class="st">"message"</span>]
-</code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>1 回目 200 job_01MA8756YTDBPY3EFGNA4BJH8B / 2 回目 200 job_01MA8756YTDBPY3EFGNA4BJH8B
-同じ Job、同じ案: true
-409 idempotency_key_conflict retryable=false
-同じ Idempotency_Key で、操作の種類またはリクエスト本文が異なります</pre></div>
-<p>1 回目と 2 回目は同じ <code>job_id</code> と同じ案が返り、2 回目は生成をやり直していません。内容を変えると 409（<code>idempotency_key_conflict</code>）になります。<code>correlation_id</code> も内容の一部なので、送り直すときは同じ値を送ります。項目の並び順や空白だけの違いは、同じ内容として扱われます。再送したときの扱いは、前の Job の状態で決まります。</p><div class="tablewrap"><table class=""><thead><tr><th>同じキーで、同じ内容を送り直したとき</th><th>返ってくるもの</th></tr></thead><tbody><tr><td>成功した Job</td><td>新しい Job は作らず、同じ <code>job_id</code> と同じ案を、200 で返します。</td></tr><tr><td><code>retryable</code> が <code>false</code> で失敗した Job</td><td>最初と同じエラーと同じ <code>job_id</code>。</td></tr><tr><td><code>retryable</code> が <code>true</code> で失敗した Job（503、504 など）</td><td>新しい試行として処理し、新しい <code>job_id</code> の Job を作ります。</td></tr><tr><td>まだ処理中の Job</td><td>202 と、<code>job_id</code> と状態（<code>queued</code> か <code>processing</code>）。少し待って、同じキーで送り直します。</td></tr><tr><td>内容が違う（項目か値が違うとき）</td><td>409 <code>idempotency_key_conflict</code>、<code>retryable</code> は <code>false</code>。</td></tr><tr><td>入力の誤り（400）や、流量の制限（429）で拒否された依頼</td><td>キーは記録されません。直して、同じキーで送れます。</td></tr></tbody></table></div>
-<p>キーは、最初に受け取ってから 24 時間だけ記録されます。それを過ぎて同じキーを送ると、新しい依頼として扱われます。</p>
-<h3>失敗したら、同じキーで待って送り直す</h3>
-<p>送り直しのコードは、次の方針で書きます。</p>
-<ul>
-<li>キーは、送り直しのループの外で 1 回だけ作り、毎回同じものを使います。</li>
-<li>通信エラーやタイムアウトでは、依頼が届いたかどうか分かりません。同じキーで送り直せば、届いていても二重に作られません。</li>
-<li>応答の <code>retryable</code> が <code>true</code> なら、待ってから送り直します。待つ秒数は、<code>Retry-After</code> があればその値、なければ 1、2、4 秒と倍にします。</li>
-<li><code>retryable</code> が <code>false</code> なら、送り直しません。同じ依頼を送っても、同じ結果になります。</li>
-</ul><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># (c) 失敗したら、同じキーで送り直す</span>
-<span class="cn">NETWORK_ERRORS</span> = [<span class="cn">SocketError</span>, <span class="cn">EOFError</span>, <span class="cn">SystemCallError</span>, <span class="cn">Net</span>::<span class="cn">OpenTimeout</span>, <span class="cn">Net</span>::<span class="cn">ReadTimeout</span>].freeze
+<span class="cm"># 同じキーで、内容を変えて送ると 409</span>
+status, json, = create_job(project_id, { <span class="sy">instruction:</span> <span class="st">"別の内容で告知する"</span> }, <span class="sy">idempotency_key:</span> key)
+<span class="kw">puts</span> <span class="st">"内容を変えて同じキー → #{status} #{json["error_code"]}"</span>
 
-<span class="kw">def</span> create_job_with_retry(params, correlation_id:, <span class="sy">max_attempts:</span> <span class="nm">4</span>)
-  key = <span class="cn">SecureRandom</span>.uuid <span class="cm"># キーは最初に 1 回だけ作り、送り直しでも同じものを使う</span>
-  attempts = <span class="nm">0</span>
-  <span class="kw">loop</span> <span class="kw">do</span>
-    attempts += <span class="nm">1</span>
-    <span class="kw">begin</span>
-      status, json, headers = create_job(params, <span class="sy">idempotency_key:</span> key, <span class="sy">correlation_id:</span> correlation_id)
-    <span class="kw">rescue</span> *<span class="cn">NETWORK_ERRORS</span> =&gt; e <span class="cm"># 応答が得られなかった。同じキーなら、送り直しても二重にならない</span>
-      <span class="kw">raise</span> <span class="kw">if</span> attempts &gt;= max_attempts
-
-      puts <span class="st">"  #{attempts} 回目: 通信エラー #{e.class}。送り直す"</span>
-      sleep(<span class="nm">2</span>**(attempts - <span class="nm">1</span>))
-      <span class="kw">next</span>
-    <span class="kw">end</span>
-
-    retryable = status == <span class="nm">202</span> || (json.is_a?(<span class="cn">Hash</span>) &amp;&amp; json[<span class="st">"retryable"</span>] == <span class="kw">true</span>)
-    <span class="kw">return</span> [status, json] <span class="kw">if</span> status &lt; <span class="nm">400</span> &amp;&amp; status != <span class="nm">202</span> <span class="cm"># 成功</span>
-    <span class="kw">return</span> [status, json] <span class="kw">unless</span> retryable                  <span class="cm"># 送り直しても同じ結果になるエラー</span>
-    <span class="kw">return</span> [status, json] <span class="kw">if</span> attempts &gt;= max_attempts
-
-    wait = (headers[<span class="st">"retry-after"</span>] || <span class="nm">2</span>**(attempts - <span class="nm">1</span>)).to_i <span class="cm"># Retry-After があればそれに従う</span>
-    puts <span class="st">"  #{attempts} 回目: #{status} #{json &amp;&amp; json["error_code"]}。#{wait} 秒待って送り直す"</span>
-    sleep(wait)
-  <span class="kw">end</span>
-<span class="kw">end</span>
-</code></pre></div>
-<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>status, json = create_job_with_retry(params, <span class="sy">correlation_id:</span> <span class="st">"tutorial-10c"</span>)
-check!(status, json)
-puts <span class="st">"成功: #{json["candidates"][0]["body"]}"</span>
-</code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>成功: ことりカフェ本店で春の訪れを告げる桜のシロップを使った限定ラテが登場！3月20日から4月10日までぜひお試しください🌸 #春の味覚 #桜ラテフェア #ことりカフェ</pre></div>
-<p>生成のモデルが一時的に使えないときは、次のように待ちながら送り直し、回数の上限で打ち切ります。最後の応答は、<code>retryable</code> が <code>true</code> のままのエラーです。Rails の Job なら、ここで Job を失敗にして、あとで Job の再実行に任せます。</p><div class="out"><div class="out-head">出力の例（失敗が続いて、3 回で打ち切ったとき）</div><pre>  1 回目: 503 model_unavailable。1 秒待って送り直す
-  2 回目: 503 model_unavailable。2 秒待って送り直す</pre></div>
-<h3>エラーごとの意味と対処</h3>
-<p>失敗した応答は、第 1 章の共通の形です。主なエラーの実際の応答は、次のとおりです。</p><div class="out"><div class="out-head">429 流量の超過（1 秒あたり）</div><pre>{
-  "error_code": "rate_limit_exceeded",
-  "message": "1 秒あたりのリクエスト数の上限を超えました",
-  "retryable": true,
-  "job_id": null,
-  "errors": []
-}
-
-HTTP ヘッダ: Retry-After: 1</pre></div>
-<div class="out"><div class="out-head">429 作成数の上限（1 日あたり）</div><pre>{
-  "error_code": "daily_quota_exceeded",
-  "message": "1 日あたりの作成数の上限に達しました。2026-12-21T00:00:00+09:00 にリセットされます。",
-  "retryable": false,
-  "job_id": null,
-  "errors": [],
-  "quota_reset_at": "2026-12-21T00:00:00+09:00"
-}</pre></div>
-<div class="out"><div class="out-head">503 生成モデルが一時的に使えない</div><pre>{
-  "error_code": "model_unavailable",
-  "message": "生成モデルが一時的に利用できません",
-  "retryable": true,
-  "job_id": "job_01MA86PG4ZFWA177XKZX4YDWF4",
-  "errors": []
-}</pre></div>
-<div class="out"><div class="out-head">504 待ち時間を超えた</div><pre>{
-  "error_code": "timeout",
-  "message": "処理が Sync_Timeout 以内に完了しませんでした",
-  "retryable": true,
-  "job_id": "job_01MA86Q83K54NPWB95FHYJCVWK",
-  "errors": []
-}</pre></div>
-<div class="out"><div class="out-head">422 条件に合う案を作れなかった</div><pre>{
-  "error_code": "length_limit_unmet",
-  "message": "文字数またはハッシュタグ数の上限以下の案を生成できませんでした",
-  "retryable": false,
-  "job_id": "job_01MA86PG64X7EMJGRX5FCZA85T",
-  "errors": []
-}</pre></div>
-<div class="tablewrap"><table class=""><thead><tr><th>HTTP</th><th>error_code</th><th>retryable</th><th>起きる場面</th><th>対処</th></tr></thead><tbody><tr><td>429</td><td><code>rate_limit_exceeded</code></td><td>true</td><td>1 秒あたりのリクエスト数の上限を超えた。</td><td><code>Retry-After</code> の秒数だけ待って、同じ内容を送り直す（第 0 章の <code>call_api</code> がしています）。</td></tr><tr><td>429</td><td><code>daily_quota_exceeded</code></td><td>false</td><td>1 日に作れる数の上限に達した。</td><td>送り直しても受け付けられません。<code>quota_reset_at</code>（翌日の日本時間 0 時）以降にやり直します。上限は提供者が決めています。</td></tr><tr><td>503</td><td><code>model_unavailable</code>、<code>service_unavailable</code></td><td>true</td><td>生成のモデルや、サービスが一時的に使えない。</td><td>待って、同じキーで送り直す。</td></tr><tr><td>504</td><td><code>timeout</code></td><td>true</td><td>処理が待ち時間に収まらなかった。待ち時間は約 25 秒で、提供者の設定で変わります。</td><td>同じキーで送り直す。送り直すと新しい Job になります。</td></tr><tr><td>422</td><td><code>length_limit_unmet</code></td><td>false</td><td>文字数かハッシュタグ数の上限以下の案を作れなかった。</td><td>同じ依頼では同じ結果になります。イベント情報や追加指示を変え、新しいキーで依頼し直す。</td></tr><tr><td>422</td><td><code>no_new_candidate</code></td><td>false</td><td>既出の案と異なる案を作れなかった。</td><td>イベント情報や指示を変えて、新しいキーで依頼し直す。</td></tr><tr><td>409</td><td><code>idempotency_key_conflict</code></td><td>false</td><td>同じキーで内容が違う。</td><td>別の依頼なら、新しいキーを作る。</td></tr><tr><td>500</td><td><code>internal_error</code></td><td>false</td><td>予期しない障害。</td><td>同じキーで送っても同じ失敗になります。新しいキーで 1 回やり直し、続くなら提供者に <code>job_id</code> と Correlation_ID を伝えます。</td></tr><tr><td>413</td><td><code>request_too_large</code></td><td>false</td><td>リクエスト本文が 256 KB を超えた。</td><td><code>summary</code> などを短くします。</td></tr></tbody></table></div>
-<p>エラーの種類ごとに、利用者に見せる説明と次の行動を決めておくと、画面やログに出しやすくなります。次のコードは、送り直しても直らないエラーを、利用者向けの説明に変える例です。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># (d) 送り直しても直らないエラーは、error_code を見て、利用者や運用に伝える</span>
-<span class="kw">def</span> explain_error(status, json)
-  <span class="kw">case</span> json[<span class="st">"error_code"</span>]
-  <span class="kw">when</span> <span class="st">"daily_quota_exceeded"</span>
-    reset = <span class="cn">Time</span>.parse(json[<span class="st">"quota_reset_at"</span>]).localtime
-    <span class="st">"1 日の作成数の上限に達しました。#{reset.strftime("%m/%d %H:%M")} 以降にやり直してください"</span>
-  <span class="kw">when</span> <span class="st">"length_limit_unmet"</span>, <span class="st">"no_new_candidate"</span>
-    <span class="st">"条件に合う案を作れませんでした。イベント情報や指示を変えて、新しい依頼として出し直してください"</span>
-  <span class="kw">when</span> <span class="st">"internal_error"</span>
-    <span class="st">"予期しない障害です。新しい Idempotency_Key で 1 回だけやり直し、続くなら提供者に job_id を伝えてください"</span>
-  <span class="kw">else</span>
-    <span class="st">"#{status} #{json["error_code"]}: #{json["message"]}"</span>
-  <span class="kw">end</span>
+<span class="cm"># retryable が true のエラーは、待って、同じキーで送り直す。最大 3 回まで。</span>
+<span class="cm"># 指示文に [mock:unavailable] を入れると、試験用サーバが 503 を返す（本物のモデルでは、一時的な障害のときだけ起きる）。</span>
+key = <span class="cn">SecureRandom</span>.uuid
+<span class="nm">3</span>.times <span class="kw">do</span> |i|
+  status, json, = create_job(project_id, { <span class="sy">instruction:</span> <span class="st">"[mock:unavailable] 告知する"</span> }, <span class="sy">idempotency_key:</span> key)
+  <span class="kw">puts</span> <span class="st">"#{i + 1} 回目: #{status} #{json["error_code"]} retryable=#{json["retryable"]}"</span>
+  <span class="kw">break</span> <span class="kw">unless</span> json[<span class="st">"retryable"</span>]
+  <span class="kw">sleep</span>(<span class="nm">1</span>)
 <span class="kw">end</span></code></pre></div>
-<div class="out"><div class="out-head">出力の例（作成数の上限に達したとき）</div><pre>429 1 日の作成数の上限に達しました。12/21 00:00 以降にやり直してください</pre></div>
-<div class="decide">
-<div><b>2xx（202 以外）</b>結果を使う。</div>
-<div><b>202</b>処理中。待って、同じキーで送り直す。</div>
-<div><b>通信エラー、タイムアウト</b>同じキーで送り直す。</div>
-<div><b>retryable が true</b>Retry-After か 1、2、4 秒を待って、同じキーで送り直す。4 回ほどで打ち切る。</div>
-<div><b>retryable が false</b>送り直さない。error_code で、入力を直すか、新しいキーで依頼し直すかを決める。</div>
-</div>
+<div class="out"><div class="out-head">出力の例</div><pre>1 回目 Job: job_01MB5BQGX20TS382ZHG0HHMBQC / 2 回目 Job: job_01MB5BQGX20TS382ZHG0HHMBQC（同じなら二重に作られていない）
+内容を変えて同じキー → 409 idempotency_key_conflict
+1 回目: 503 model_unavailable retryable=true
+2 回目: 503 model_unavailable retryable=true
+3 回目: 503 model_unavailable retryable=true</pre></div>
+<ul>
+<li><code>Idempotency-Key</code> は、生成と再生成のヘッダです。同じキーで同じ内容を送ると、新しく作らず、同じ Job が返ります。24 時間は覚えています。</li>
+<li>同じキーで内容が違うと、409（<code>idempotency_key_conflict</code>）です。別の依頼には、新しいキーを使います。</li>
+<li>処理中の Job に同じ依頼を送ると、202 で、同じ Job の途中経過が返ります。<code>GET /v1/projects/{project_id}/generation-jobs/{job_id}</code> で、状態を取り直します。</li>
+<li>プロジェクト、イベント、説明文の作成には、<code>Idempotency-Key</code> がありません。応答が得られなかったときは、すぐに送り直さず、一覧で作られているかを確かめます。</li>
+</ul>
+<h3>エラーごとの対処</h3>
+<div class="tablewrap"><table class=""><thead><tr><th>エラー</th><th>対処</th></tr></thead><tbody><tr><td><code>retryable</code> が <code>true</code>（429、503、504、409 の <code>concurrent_update</code>）</td><td>待って、同じキーで送り直す。429 は <code>Retry-After</code> の秒数だけ待つ。</td></tr><tr><td>400、404、409（<code>idempotency_key_conflict</code>）</td><td>入力を直す。送り直しても直らない。</td></tr><tr><td>422（<code>length_limit_unmet</code>、<code>no_new_candidate</code>）</td><td><code>job_id</code> つきで返る。内容を変えて、新しいキーで依頼し直す。</td></tr><tr><td>500</td><td>新しいキーで 1 回やり直し、続くなら提供者に連絡する。</td></tr></tbody></table></div>
+<p>全部のエラーコードは、付録 A にあります。</p>
 <div class="points"><h4>次に使うポイント</h4><ul>
-<li>Idempotency_Key は依頼ごとに作り、送り直すときだけ同じ値を使います。Rails では、ジョブの引数や DB に保存して、Job の再実行でも同じ値を使うと、二重に作られません。</li>
-<li>送り直しの待ち時間は、<code>Retry-After</code> を最優先にします。回数には上限を付けます。</li>
-<li>エラー応答の <code>job_id</code> は、問い合わせのときに提供者へ伝える手がかりになります。</li>
-</ul></div></section>
+<li>Rails の Job を再実行しても Idempotency-Key が変わらないよう、キーは Job の引数か DB に保存します。</li>
+<li>送り直す回数は、3 回ほどに抑えます。</li>
+</ul></div>
+</section>
 <section id="ch11" class="chapter">
-<h2>第 11 章 利用者のデータを削除する</h2>
-<p class="goal"><span class="tag">やりたいこと</span>退会した利用者のデータを、API 側からも消す。</p>
-<p>カフェのアカウントが退会したときなどに、その利用者の案、Job、履歴をまとめて消します。<code>DELETE /v1/owners/{owner_id}</code> を使います。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 11 章 利用者のデータを消す ----------</span>
-status, accepted, = call_api(<span class="sy">:delete</span>, <span class="st">"/v1/owners/#{OWNER_ID}"</span>)
-check!(status, accepted)
-puts <span class="st">"削除を受け付けた: #{status} #{JSON.generate(accepted)}"</span>
+<h2>第 11 章 削除する</h2>
+<p class="goal"><span class="tag">やりたいこと</span>イベント、プロジェクト、利用者のデータを削除する。</p>
+<div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code><span class="cm"># ---------- 第 11 章 削除する ----------</span>
+<span class="cm"># イベントを消す（204）。消したあとの取得は 404。生成の履歴は残る</span>
+status, = call_api(<span class="sy">:delete</span>, <span class="st">"/v1/projects/#{project_id}/events/#{event_id}"</span>)
+<span class="kw">puts</span> <span class="st">"イベントを削除: #{status}"</span>
+status, json, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/projects/#{project_id}/events/#{event_id}"</span>)
+<span class="kw">puts</span> <span class="st">"削除後の取得: #{status} #{json["error_code"]}"</span>
 
-<span class="cm"># 受け付けた時点で、履歴にも取得にも出てこなくなる</span>
-status, page, = list_candidates
-puts <span class="st">"履歴の検索: #{status}、#{page["items"].size} 件"</span>
+<span class="cm"># プロジェクトを消す（204）。配下の情報、説明文、イベント、履歴も見えなくなる</span>
+status, = call_api(<span class="sy">:delete</span>, <span class="st">"/v1/projects/#{project_id}"</span>)
+<span class="kw">puts</span> <span class="st">"プロジェクトを削除: #{status}"</span>
+status, json, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/projects/#{project_id}/candidates"</span>)
+<span class="kw">puts</span> <span class="st">"削除後の履歴: #{status} #{json["error_code"]}"</span>
 
-status, gone, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/candidates/#{candidate_id}"</span>)
-puts <span class="st">"案の取得: #{status} #{gone["error_code"]}"</span>
-
-status, gone, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/generation-jobs/#{first["job_id"]}"</span>)
-puts <span class="st">"Job の取得: #{status} #{gone["error_code"]}"</span></code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>削除を受け付けた: 202 {"owner_id":"kotori-cafe-809acb12","accepted_at":"2026-12-19T22:36:01.375640+00:00"}
-履歴の検索: 200、0 件
-案の取得: 404 not_found
-Job の取得: 404 not_found</pre></div>
+<span class="cm"># 利用者（Owner）のデータをまとめて消す（202）。受け付けたあとは、すぐに見えなくなる</span>
+status, json, = call_api(<span class="sy">:delete</span>, <span class="st">"/v1/owners/#{enc(OWNER_ID)}"</span>)
+<span class="kw">puts</span> <span class="st">"Owner の削除: #{status} #{JSON.generate(json)}"</span>
+status, json, = call_api(<span class="sy">:get</span>, <span class="st">"/v1/projects"</span>)
+<span class="kw">puts</span> <span class="st">"削除後の一覧: #{status} items=#{json["items"].size}"</span></code></pre></div>
+<div class="out"><div class="out-head">出力の例</div><pre>イベントを削除: 204
+削除後の取得: 404 not_found
+プロジェクトを削除: 204
+削除後の履歴: 404 not_found
+Owner の削除: 202 {"owner_id":"kotori-cafe-22f6b7ae","accepted_at":"2026-12-31T06:13:56.070589+00:00"}
+削除後の一覧: 200 items=0</pre></div>
 <ul>
-<li>削除は 202 で受け付けられ、<code>owner_id</code> と受付の日時（<code>accepted_at</code>）が返ります。</li>
-<li>受け付けた時点から、その Owner_ID の案と Job は、履歴の検索にも、案や Job の取得にも出てきません。取得は 404（<code>not_found</code>）、検索は空の一覧になります。</li>
-<li>実際のデータの削除は、受け付けから 24 時間以内に行われます。</li>
-<li>削除の対象は、呼び出したトークンの持ち主が作ったデータのうち、指定した Owner_ID のものだけです。ほかの Owner_ID や、ほかの利用者が作ったデータには影響しません。</li>
-<li>Owner_ID に <code>/</code> や日本語のような文字が含まれるときは、パスに入れる前に <code>ERB::Util.url_encode</code> でエスケープします（<code>require "erb"</code> が必要です）。</li>
+<li>イベント、プロジェクト、情報、説明文の削除は、成功すると 204 で本文がありません。消したものの取得は 404（<code>not_found</code>）です。</li>
+<li>イベントを消すと、そのイベントの情報と説明文も消えます。そのイベントを指定した生成の履歴は残ります。削除したイベントを指定した生成は、400（<code>reference_not_found</code>）です。</li>
+<li>プロジェクトを消すと、配下のイベント、情報、説明文、生成の履歴も見えなくなります。</li>
+<li><code>DELETE /v1/owners/{owner_id}</code> は、パスの <code>owner_id</code> の利用者の、すべてのデータを消します。202 を返した時点で、見えなくなります。物理的な削除は、提供者のワーカーが後で行います。プロジェクトがとても多いときなどに、受付を最後まで終えられないと 503（<code>service_unavailable</code>、<code>retryable</code> は true）が返ります。それまでに消した分は戻らないので、同じ要求を送り直すと、残りを受け付けます。消えるのは、自分のトークン（API_Client）で作ったデータだけです。</li>
+<li>Job と案は、保持期間を過ぎても削除されます。プロジェクトとイベントは、消すまで残ります。</li>
 </ul>
-<h3>保持期間</h3>
-<p>削除を依頼しなくても、案と Job は、作成から一定の期間がたつと自動的に削除されます。この保持期間は、API を使う側ごとに提供者が設定します。既定は 365 日（設定できる範囲は 1〜3,650 日）です。保持期間が過ぎた案と Job は、過ぎてから 24 時間以内に削除され、そのあとは取得も検索もできません。自分の保持期間は、提供者に確認してください。Idempotency_Key の記録は、これとは別に 24 時間です（第 10 章）。</p>
 <div class="points"><h4>次に使うポイント</h4><ul>
-<li>退会の処理から、<code>DELETE /v1/owners/{owner_id}</code> を呼びます。2 回呼んでも、受付の応答が返ります。</li>
-<li>案をずっと残したい場合は、API の履歴に頼らず、自分のシステムに保存します。</li>
-</ul></div></section>
-<section id="ch12" class="chapter">
-<h2>第 12 章 告知の運用に合わせて指定する</h2>
-<p class="goal"><span class="tag">やりたいこと</span>同じイベントの告知を、投稿ごとに目的を変えて、公式のハッシュタグと決まった URL で作る。</p>
-<p>広報の運用では、同じイベントについて「参加募集の開始」「登壇者の募集」「申込締切の前日」「当日の会場案内」のように、投稿ごとに伝えたいことが変わります。公式のハッシュタグだけを使い、URL の載せ方も運用で決まっています。この章の項目は、そのための任意の指定です。どれも省略できて、省略したときの動きは第 3 章までと同じです。この章のコードは、第 0 章の <code>create_job</code> と、第 3 章の <code>EVENT</code> を使います。出力は、書き方を示す例です。</p>
-<h3>今回の投稿で案内したい内容を渡す（content_instruction）</h3>
-<p><code>content_instruction</code>（1,000 文字以下）に、この投稿で何を案内したいかを書きます。<code>event_info</code> がイベントそのものの情報であるのに対し、これは今回の投稿の目的です。<code>generate</code> と <code>from_bullets</code> で使えます。<code>proofread</code> では指定できません（400）。ここに書いた日付や URL は、本文にあっても <code>mismatch</code> の警告になりません。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>status, job, = create_job(
-  { generation_mode: "generate", platform: "x", event_info: EVENT,
-    content_instruction: "桜ラテのテイクアウトの予約受付を始めたことを知らせる。予約は 3月15日まで。" },
-  correlation_id: "tutorial-12-focus"
-)</code></pre></div>
-<h3>公式のハッシュタグだけを使う（fixed_hashtags）</h3>
-<p><code>fixed_hashtags</code> に公式のハッシュタグ（最大 10 件、先頭の <code>#</code> は省けます）を渡すと、すべての案の本文に、そのハッシュタグが入ります。生成が入れなかったときは、API が本文の末尾に足します。<code>allow_additional_hashtags</code> を省略（または <code>false</code>）にすると、これ以外のハッシュタグは、生成されても本文から取り除かれます。<code>true</code> にすると、<code>hashtag_count</code> の個数まで、ほかのハッシュタグを足せます。固定のハッシュタグを含めて、文字数の上限に収まる案だけが返ります。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>status, job, = create_job(
-  { generation_mode: "generate", platform: "x", event_info: EVENT,
-    fixed_hashtags: ["ことりカフェ", "#桜ラテフェア"] },
-  correlation_id: "tutorial-12-tags"
-)
-job["candidates"].each { |c| p c["hashtags"] }   # => ["#ことりカフェ", "#桜ラテフェア"]</code></pre></div>
-<ul>
-<li>固定のハッシュタグの数は、投稿先のハッシュタグ数の上限（X は 5 個）以下にします。超えると 400 です。</li>
-<li>呼び出し側で、本文の後ろに別の文字（返信への誘導など）を足すときは、<code>reserved_length</code> にその文字数を渡します。投稿先の上限から引いた値を上限にして生成するので、足したあとも収まります。投稿先の上限以上の値は 400 です。</li>
-<li>校正（<code>proofread</code>）では、<code>fixed_hashtags</code> のハッシュタグを残し、ほかは足さないように指示します。<code>hashtag_count</code> も <code>style_preset_id</code> も指定しないときは、ハッシュタグの数を 0 にはせず、下書きのハッシュタグを削除しないよう指示します。</li>
-</ul>
-<h3>URL を本文に書くかどうか（include_event_url）</h3>
-<p><code>include_event_url</code> で、<code>event_info.url</code> などの URL を本文に書くかどうかを決めます。投稿の本文には載せず、返信に URL を貼る運用でも使えます。</p>
-<div class="tablewrap"><table class=""><thead><tr><th>値</th><th>生成の指示</th><th>書かれていないときの警告</th></tr></thead><tbody><tr><td><code>required</code>（省略時）</td><td>URL を本文にそのまま書く</td><td>付く（<code>missing</code>、<code>url</code>）</td></tr><tr><td><code>optional</code></td><td>指示しない</td><td>付かない</td></tr><tr><td><code>omit</code></td><td>URL を本文に書かない</td><td>付かない</td></tr></tbody></table></div>
-<p>どの値でも、イベント情報にない URL が本文に書かれたときは、<code>mismatch</code> の警告が付きます。</p>
-<h3>複数の関連 URL を渡す（event_info.related_urls）</h3>
-<p>公式サイト、申込ページ、タイムテーブルのように、URL が複数あるときは、<code>event_info.related_urls</code> に <code>{label, url, primary}</code> の組を最大 20 件渡します。関連 URL は、本文にあっても <code>mismatch</code> になりません。<code>include_event_url</code> が <code>required</code> のときの、書かれていない URL の警告は、次の規則です。</p>
-<ul>
-<li><code>primary: true</code> の URL があるときは、その URL だけが必須です。書かれていないものごとに、警告が付きます。</li>
-<li><code>primary</code> がなければ、<code>url</code> と関連 URL のどれか 1 つが書かれていれば、警告は付きません。</li>
-</ul><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>event = EVENT.merge(
-  related_urls: [
-    { label: "申込ページ", url: "https://kotori-cafe.example.com/spring/apply", primary: true },
-    { label: "公式サイト", url: "https://kotori-cafe.example.com/" }
-  ]
-)</code></pre></div>
-<h3>日時が仮決めのとき（event_info.schedule_tentative）</h3>
-<p>企画の段階で日時が確定していないときは、<code>event_info.schedule_tentative</code> を <code>true</code> にします。生成では、日時を断定せず、「予定」「変更の可能性あり」のように、仮であることが伝わる書き方になります。日時の照合には影響しません。</p>
-<h3>プロジェクトの情報を分けて渡す（project_context）</h3>
-<p>1 つのシリーズやブランドの下に、本会、懇親会、勉強会のように複数のイベントがあるときは、共通の情報を <code>project_context</code>（<code>name</code>、<code>description</code>、<code>related_urls</code>、<code>hashtags</code>）に入れ、イベント個別の情報は <code>event_info</code> に入れます。生成の指示では「プロジェクト情報」と「イベント情報」が別の項目になります。<code>project_context.related_urls</code> は、本文にあっても <code>mismatch</code> になりません（書くことは必須にしません）。<code>project_context.hashtags</code> は、参考として渡すだけで、本文には自動では入りません。本文に入れるには <code>fixed_hashtags</code> を指定します。</p>
-<h3>要点が言い換えられても反映と判定される（from_bullets）</h3>
-<p>第 5 章の <code>bullet_reflections</code> は、本文が要点を（全角半角、大文字小文字、空白、記号の違いを除いて）含むか、生成モデルが「内容を盛り込んだ」と答えた要点を <code>reflected</code> にします。言い換えや要約で盛り込まれた要点も、<code>reflected</code> になります。</p>
-<div class="points"><h4>次に使うポイント</h4><ul>
-<li>運用で決まっているハッシュタグと URL の扱いは、依頼ごとに <code>fixed_hashtags</code> と <code>include_event_url</code> で渡します。</li>
-<li>再生成（第 7 章）は、元の依頼の <code>content_instruction</code>、<code>fixed_hashtags</code>、<code>include_event_url</code>、<code>project_context</code>、<code>reserved_length</code> を引き継ぎます。</li>
-<li>どの項目も、省略すれば第 3 章までと同じ動きです。</li>
-</ul></div></section>
+<li>利用者の退会のときに、<code>DELETE /v1/owners/{owner_id}</code> を呼びます。</li>
+<li>一覧が空になっていることを、削除後に確かめられます。</li>
+</ul></div>
+</section>
 <section id="ch-flow" class="chapter">
 <h2>全体の流れ</h2>
 <p class="goal"><span class="tag">やりたいこと</span>ここまでの章を 1 つの流れとして見直す。</p>
@@ -1013,37 +690,33 @@ job["candidates"].each { |c| p c["hashtags"] }   # => ["#ことりカフェ", "#
 <li><span class="ch">第 0 章 準備</span><br><span class="api">共通の関数 <code>call_api</code>、<code>create_job</code>、<code>OWNER_ID</code></span><br><span class="pass">受け渡す値: <code>OWNER_ID</code>（以後のすべての依頼と、第 11 章の削除で使う）</span></li>
 <li><span class="ch">第 1 章 動作確認</span><br><span class="api"><code>GET /health</code>、認証エラー（401）</span></li>
 <li><span class="ch">第 2 章 投稿先とスタイルの一覧</span><br><span class="api"><code>GET /v1/platforms</code>、<code>GET /v1/style-presets</code></span></li>
-<li><span class="ch">第 3 章 告知文を作る</span><br><span class="api"><code>POST /v1/generation-jobs</code>（generate）</span><br><span class="pass">受け渡す値: <code>EVENT</code>、<code>first</code>（<code>job_id</code> と各案の <code>candidate_id</code>）</span></li>
-<li><span class="ch">第 4 章 文体を調整する</span><br><span class="api"><code>POST /v1/generation-jobs</code>（<code>style_preset_id</code>、<code>style_parameters</code>）</span></li>
-<li><span class="ch">第 5 章 箇条書きから作る</span><br><span class="api"><code>POST /v1/generation-jobs</code>（from_bullets）</span></li>
-<li><span class="ch">第 6 章 下書きを校正する</span><br><span class="api"><code>POST /v1/generation-jobs</code>（proofread）</span></li>
-<li><span class="ch">第 7 章 作り直す</span><br><span class="api"><code>POST /v1/generation-jobs/{job_id}/regenerations</code>、<code>GET /v1/generation-jobs/{job_id}</code></span><br><span class="pass">使う値: <code>first["job_id"]</code>、案 1 の <code>candidate_id</code></span></li>
-<li><span class="ch">第 8 章 参考文を渡す</span><br><span class="api"><code>POST /v1/generation-jobs</code>（<code>reference_messages</code>）</span><br><span class="pass">使う値: 案 2 の <code>candidate_id</code></span></li>
-<li><span class="ch">第 9 章 履歴を振り返る</span><br><span class="api"><code>GET /v1/candidates</code>、<code>GET /v1/candidates/{candidate_id}</code>、<code>GET /v1/generation-jobs/{job_id}</code>、続けて generate</span><br><span class="pass">受け渡す値: <code>candidate_id</code>（第 11 章で削除の確認に使う）</span></li>
-<li><span class="ch">第 10 章 失敗とやり直し</span><br><span class="api">同じ Idempotency_Key での再送と 409。送り直す関数と、エラーの説明。</span></li>
-<li><span class="ch">第 11 章 データの削除</span><br><span class="api"><code>DELETE /v1/owners/{owner_id}</code>、削除後の検索と取得（404）</span></li>
-<li><span class="ch">第 12 章 告知の運用に合わせて指定する</span><br><span class="api"><code>POST /v1/generation-jobs</code>（<code>content_instruction</code>、<code>fixed_hashtags</code>、<code>include_event_url</code>、<code>related_urls</code>、<code>schedule_tentative</code>、<code>project_context</code>）</span></li>
+<li><span class="ch">第 3 章 プロジェクト</span><br><span class="api"><code>POST /v1/projects</code>、<code>PUT .../info/{key}</code>、<code>POST .../documents</code>、<code>GET /v1/projects?tag=</code>、<code>PATCH</code></span><br><span class="pass">受け渡す値: <code>project_id</code></span></li>
+<li><span class="ch">第 4 章 イベント</span><br><span class="api"><code>POST .../events</code>、イベントの情報と説明文、<code>GET /v1/events?tag=</code>、<code>PATCH</code></span><br><span class="pass">受け渡す値: <code>event_id</code></span></li>
+<li><span class="ch">第 5 章 文章を作る</span><br><span class="api"><code>POST /v1/projects/{project_id}/generation-jobs</code></span><br><span class="pass">受け渡す値: <code>first</code>（<code>job_id</code> と各案の <code>candidate_id</code>）</span></li>
+<li><span class="ch">第 6 章 文体と長さ</span><br><span class="api"><code>style_preset_id</code>、<code>style_parameters</code>、<code>max_length</code></span></li>
+<li><span class="ch">第 7 章 箇条書き、校正</span><br><span class="api"><code>bullet_points</code>、<code>draft_message</code></span></li>
+<li><span class="ch">第 8 章 作り直し、参考文</span><br><span class="api"><code>.../generation-jobs/{job_id}/regenerations</code>、<code>reference_messages</code></span><br><span class="pass">使う値: <code>first["job_id"]</code>、案 2 の <code>candidate_id</code>（<code>liked</code>）</span></li>
+<li><span class="ch">第 9 章 履歴</span><br><span class="api"><code>GET .../candidates</code>、<code>GET .../candidates/{candidate_id}</code>、<code>GET .../generation-jobs/{job_id}</code></span></li>
+<li><span class="ch">第 10 章 送り直し</span><br><span class="api">同じ <code>Idempotency-Key</code> での再送と 409</span></li>
+<li><span class="ch">第 11 章 削除</span><br><span class="api"><code>DELETE</code> のイベント、プロジェクト、<code>/v1/owners/{owner_id}</code></span></li>
 </ol>
 <h3>Rails に組み込むときの対応</h3>
 <ul>
-<li>Rails の Job の中で、第 0 章の <code>call_api</code> と <code>create_job</code> を呼びます。Job を再実行しても Idempotency_Key が変わらないよう、キーは Job の引数か DB に保存します。</li>
+<li>企画ごとに、プロジェクトを 1 つ作り、<code>project_id</code> を Rails の DB に持ちます。背景の情報は、画面から更新されるたびに <code>PUT .../info/{key}</code> で書き直します。</li>
+<li>Rails の Job の中で、第 0 章の <code>call_api</code> と <code>create_job</code> を呼びます。Job を再実行しても Idempotency-Key が変わらないよう、キーは Job の引数か DB に保存します。</li>
 <li><code>correlation_id</code> には ActiveJob の <code>job_id</code> を渡すと、Rails のログと API の応答を結び付けられます。</li>
 <li><code>owner_id</code> には、Rails の利用者（またはカフェのアカウント）の ID を使います。</li>
 <li>案の採用・不採用は、Rails の側の DB に <code>candidate_id</code> と一緒に持ちます。</li>
+<li>リポジトリの <code>verification/sample_client/message_api_client.rb</code> に、再送、Idempotency-Key の採番、ページ送りを含む Ruby のクラスがあります。コピーして使えます。</li>
 </ul></section>
 <section id="appendix" class="chapter">
 <h2>付録</h2>
-<h3 id="appA">付録 A エラーコード一覧</h3><p>エラーの応答は、すべて第 1 章の共通の形です。分岐には <code>error_code</code> と <code>retryable</code> を使います。値は将来増えることがあるので、知らない <code>error_code</code> が来たときは、HTTP ステータスと <code>retryable</code> で扱えるようにしておきます。</p><div class="tablewrap"><table class=""><thead><tr><th>HTTP</th><th>error_code</th><th>retryable</th><th>意味</th><th>対処</th></tr></thead><tbody><tr><td>400</td><td><code>invalid_request</code></td><td>false</td><td>入力の誤り。<code>errors</code> に、問題のある項目（<code>field</code>）と理由（<code>reason</code>）がすべて入る。</td><td>入力を直す。</td></tr><tr><td>400</td><td><code>unsupported_value</code></td><td>false</td><td>選べない値（文体の項目、校正の水準など）。</td><td><code>errors[].supported_values</code> の値から選ぶ。</td></tr><tr><td>400</td><td><code>unknown_style_preset</code></td><td>false</td><td>存在しないプリセットの ID。</td><td>第 2 章の一覧から選ぶ。</td></tr><tr><td>400</td><td><code>unsupported_delivery_mode</code></td><td>false</td><td><code>delivery_mode</code> に <code>sync</code> 以外を指定した。</td><td>指定をやめるか <code>sync</code> にする（付録 D）。</td></tr><tr><td>400</td><td><code>reference_not_found</code></td><td>false</td><td>参考文の <code>candidate_id</code> が見つからない、または別の Owner_ID の案。</td><td><code>candidate_id</code> を確かめる。</td></tr><tr><td>400</td><td><code>candidate_not_in_parent_job</code></td><td>false</td><td>再生成の <code>candidate_id</code> が、元の Job の案ではない。</td><td>元の Job の案を指定する。</td></tr><tr><td>400</td><td><code>invalid_callback_url</code></td><td>false</td><td>次版のための予約。初版では発生しません。</td><td></td></tr><tr><td>401</td><td><code>unauthorized</code></td><td>false</td><td>トークンがない、または無効。</td><td>トークンを確かめる。</td></tr><tr><td>403</td><td><code>forbidden</code></td><td>false</td><td>その操作が許可されていない。</td><td>提供者に権限の追加を頼む。</td></tr><tr><td>404</td><td><code>not_found</code></td><td>false</td><td>Job や案がない、自分のものではない、削除された、保持期間が過ぎた。どの場合も同じ応答。</td><td>ID と Owner_ID を確かめる。</td></tr><tr><td>409</td><td><code>parent_job_not_succeeded</code></td><td>元が処理中なら true、失敗なら false</td><td>再生成の元の Job が成功していない。</td><td>処理中なら少し待って送り直す。失敗なら別の Job を元にする。</td></tr><tr><td>409</td><td><code>idempotency_key_conflict</code></td><td>false</td><td>同じ Idempotency_Key で内容が違う。</td><td>別の依頼には新しいキーを使う。</td></tr><tr><td>413</td><td><code>request_too_large</code></td><td>false</td><td>リクエスト本文が 256 KB を超えた。</td><td>内容を短くする。</td></tr><tr><td>422</td><td><code>length_limit_unmet</code></td><td>false</td><td>文字数かハッシュタグ数の上限以下の案を作れなかった。<code>job_id</code> あり。</td><td>内容を変えて、新しいキーで依頼し直す。</td></tr><tr><td>422</td><td><code>no_new_candidate</code></td><td>false</td><td>既出の案と異なる案を作れなかった。<code>job_id</code> あり。</td><td>内容を変えて、新しいキーで依頼し直す。</td></tr><tr><td>422</td><td><code>content_policy_violation</code></td><td>false</td><td>予約。初版では発生しません。</td><td></td></tr><tr><td>429</td><td><code>rate_limit_exceeded</code></td><td>true</td><td>1 秒あたりの流量の上限を超えた。<code>Retry-After</code> あり。</td><td>待って、同じ内容を送り直す。</td></tr><tr><td>429</td><td><code>daily_quota_exceeded</code></td><td>false</td><td>1 日あたりの作成数の上限を超えた。<code>quota_reset_at</code> あり。</td><td><code>quota_reset_at</code> 以降にやり直す。</td></tr><tr><td>500</td><td><code>internal_error</code></td><td>false</td><td>予期しない障害。</td><td>新しいキーで 1 回やり直し、続くなら提供者に連絡する。</td></tr><tr><td>503</td><td><code>model_unavailable</code></td><td>true</td><td>生成のモデルが一時的に使えない。作成後の失敗では <code>job_id</code> あり。</td><td>待って、同じキーで送り直す。</td></tr><tr><td>503</td><td><code>service_unavailable</code></td><td>true</td><td>サービスが一時的に使えない（<code>/health</code> の異常を含む）。</td><td>待って、送り直す。</td></tr><tr><td>503</td><td><code>content_check_unavailable</code></td><td>true</td><td>予約。初版では発生しません。</td><td></td></tr><tr><td>504</td><td><code>timeout</code></td><td>true</td><td>待ち時間に収まらなかった。<code>job_id</code> あり。</td><td>同じキーで送り直す。</td></tr></tbody></table></div>
-<h3 id="appB">付録 B 操作とエンドポイントの一覧</h3><div class="tablewrap"><table class=""><thead><tr><th>操作</th><th>メソッドとパス</th><th>章</th><th>成功したときの HTTP</th></tr></thead><tbody><tr><td>稼働の確認（認証不要）</td><td><code>GET /health</code></td><td>1</td><td>200（異常は 503）</td></tr><tr><td>投稿先の一覧</td><td><code>GET /v1/platforms</code></td><td>2</td><td>200</td></tr><tr><td>文体のプリセットの一覧</td><td><code>GET /v1/style-presets</code></td><td>2</td><td>200</td></tr><tr><td>生成（generate、from_bullets）と校正（proofread）</td><td><code>POST /v1/generation-jobs</code></td><td>3、4、5、6、8、12</td><td>200（処理中の Job への再送は 202）</td></tr><tr><td>再生成</td><td><code>POST /v1/generation-jobs/{job_id}/regenerations</code></td><td>7</td><td>200（202 の場合あり）</td></tr><tr><td>Job の取得</td><td><code>GET /v1/generation-jobs/{job_id}</code></td><td>7、9</td><td>200（状態が処理中や失敗でも 200）</td></tr><tr><td>履歴の検索</td><td><code>GET /v1/candidates</code></td><td>9</td><td>200</td></tr><tr><td>案の取得</td><td><code>GET /v1/candidates/{candidate_id}</code></td><td>9</td><td>200</td></tr><tr><td>利用者のデータの削除</td><td><code>DELETE /v1/owners/{owner_id}</code></td><td>11</td><td>202</td></tr></tbody></table></div>
-<p><code>/health</code> 以外は、トークンが必要です。操作ごとに許可の有無が決まっていて、許可されていない操作は 403 になります。すべてのパスは <code>/v1</code> から始まります（<code>/health</code> を除く）。同じ <code>/v1</code> の中では、項目や選べる値が増えることはあっても、既存の項目の名前や意味は変わりません。受け取る側は、知らない項目が増えても動くように書いておきます。</p><h3 id="appC">付録 C 用語集</h3><div class="tablewrap"><table class=""><thead><tr><th>用語</th><th>意味</th></tr></thead><tbody><tr><td>Owner_ID（<code>owner_id</code>）</td><td>自分のシステムの利用者を表す ID（1〜128 文字）。履歴の検索、データの削除、既出の案と重ならないようにする判定は、この単位で行う。</td></tr><tr><td>Event_Ref（<code>event_ref</code>）</td><td>自分のシステムでイベントを見分ける ID（100 文字まで）。同じ Event_Ref で続けて依頼すると、既出の案と同じ本文が返らない。履歴の絞り込みにも使う。</td></tr><tr><td>Idempotency_Key（<code>idempotency_key</code>）</td><td>依頼を見分けるキー（1〜255 文字、大文字と小文字は別）。同じ依頼の送り直しだけ、同じ値にする。24 時間記録される。</td></tr><tr><td>Correlation_ID（<code>correlation_id</code>）</td><td>処理を追跡するための任意の文字列（128 文字まで）。応答にそのまま返る。</td></tr><tr><td>Job（Generation_Job、<code>job_id</code>）</td><td>生成、校正、再生成の 1 回の依頼とその結果。状態は <code>queued</code>、<code>processing</code>、<code>succeeded</code>、<code>failed</code>。</td></tr><tr><td>Candidate（案、<code>candidate_id</code>）</td><td>投稿文の案 1 件。採用・不採用の状態は持たない。</td></tr><tr><td>Platform（<code>platform</code>）</td><td>投稿先。<code>x</code>、<code>instagram</code>、<code>facebook</code>。文字数やハッシュタグ数の上限が決まっている。</td></tr><tr><td>Style_Parameters</td><td>文体を決める 6 項目（<code>tone</code>、<code>writing_style</code>、<code>length</code>、<code>emoji_amount</code>、<code>hashtag_count</code>、<code>output_language</code>）。</td></tr><tr><td>Style_Preset（<code>style_preset_id</code>）</td><td>Style_Parameters のひな形。個別の指定で一部を上書きできる。</td></tr><tr><td>Result_Envelope</td><td>生成、校正、再生成、Job の取得が返す、共通の形の JSON（第 3 章）。</td></tr><tr><td>Reference_Message</td><td>参考にする過去の文面。Candidate_ID か本文の直接指定で渡す（第 8 章）。</td></tr><tr><td>Bullet_Points（<code>bullet_points</code>）</td><td>箇条書きの要点。<code>from_bullets</code> で渡す（第 5 章）。</td></tr><tr><td>Draft_Message（<code>draft_message</code>）</td><td>校正の対象にする下書き。<code>proofread</code> で渡す（第 6 章）。</td></tr><tr><td>Content_Instruction（<code>content_instruction</code>）</td><td>今回の投稿で案内したい内容・目的（1,000 文字以下）。<code>generate</code> と <code>from_bullets</code> で使う（第 12 章）。</td></tr><tr><td>Fixed_Hashtags（<code>fixed_hashtags</code>）</td><td>必ず本文に入れる公式のハッシュタグ。<code>allow_additional_hashtags</code> が <code>false</code> なら、ほかのハッシュタグは入れない（第 12 章）。</td></tr><tr><td>Project_Context（<code>project_context</code>）</td><td>イベントが属するプロジェクト（シリーズ、ブランド）の共通情報。<code>event_info</code> と分けて渡す（第 12 章）。</td></tr><tr><td>Proofread_Level（<code>proofread_level</code>）</td><td>校正の水準。<code>minimal</code>、<code>standard</code>、<code>rewrite</code>。</td></tr></tbody></table></div>
-<h3 id="appD">付録 D 今後追加される予定のもの</h3><p>結果の返し方（<code>delivery_mode</code>）には、<code>sync</code>、<code>callback</code>、<code>pubsub</code> の 3 つの値があります。初版が対応しているのは <code>sync</code>（結果が出るまで待って、応答で受け取る）だけです。<code>callback</code>（結果をコールバックで受け取る）と <code>pubsub</code>（結果を Pub/Sub で受け取る）は、のちの版のために予約された値で、今は指定できません。省略すると <code>sync</code> として扱われます。</p>
-<p>初版で <code>callback</code> を指定すると、400（<code>unsupported_delivery_mode</code>）で拒否されます。</p><div class="code"><div class="code-head"><span class="lang">Ruby</span><button type="button" class="copy" hidden>コピー</button></div><pre><code>status, json, = create_job({ <span class="sy">generation_mode:</span> <span class="st">"generate"</span>, <span class="sy">platform:</span> <span class="st">"x"</span>, <span class="sy">event_info:</span> <span class="cn">EVENT</span>, <span class="sy">delivery_mode:</span> <span class="st">"callback"</span> })
-puts <span class="st">"#{status} #{json["error_code"]}"</span>
-json[<span class="st">"errors"</span>].each { |e| puts <span class="st">"  #{e["field"]}: #{e["reason"]}（対応: #{e["supported_values"].join(", ")}）"</span> }</code></pre></div>
-<div class="out"><div class="out-head">出力の例</div><pre>400 unsupported_delivery_mode
-  delivery_mode: 対応していない Delivery_Mode です: callback（対応: sync）</pre></div>
-<p>そのほか、次のものは予約されていて、初版では発生しません。エラーコードの <code>content_policy_violation</code>、<code>content_check_unavailable</code>、<code>invalid_callback_url</code>、警告の種別の <code>content_policy_removed</code>、参考文の指定方法の <code>auto_selected</code> です。今後の版で値が使われるようになっても、動くように書いておくと安全です。</p></section>
-
+<h3 id="appA">付録 A エラーコード一覧</h3><p>エラーの応答は、すべて第 1 章の共通の形です。分岐には <code>error_code</code> と <code>retryable</code> を使います。値は将来増えることがあるので、知らない <code>error_code</code> が来たときは、HTTP ステータスと <code>retryable</code> で扱えるようにしておきます。</p><div class="tablewrap"><table class=""><thead><tr><th>HTTP</th><th>error_code</th><th>retryable</th><th>意味</th><th>対処</th></tr></thead><tbody><tr><td>400</td><td><code>invalid_request</code></td><td>false</td><td>入力の誤り。<code>errors</code> に、問題のある項目（<code>field</code>）と理由（<code>reason</code>）がすべて入る。廃止した項目や、未知の項目を送ったときも、この 400 になる。</td><td>入力を直す。</td></tr><tr><td>400</td><td><code>unsupported_value</code></td><td>false</td><td>選べない値（文体の項目、校正の水準など）。</td><td><code>errors[].supported_values</code> の値から選ぶ。</td></tr><tr><td>400</td><td><code>unknown_style_preset</code></td><td>false</td><td>存在しないプリセットの ID。</td><td>第 2 章の一覧から選ぶ。</td></tr><tr><td>400</td><td><code>reference_not_found</code></td><td>false</td><td>参考文の <code>candidate_id</code> や、指定した <code>event_id</code> が、同じプロジェクトに見つからない（別のプロジェクトや別の Owner のもの、削除済みを含む）。</td><td>ID を確かめる。</td></tr><tr><td>400</td><td><code>candidate_not_in_parent_job</code></td><td>false</td><td>再生成の <code>candidate_id</code> が、元の Job の案ではない。</td><td>元の Job の案を指定する。</td></tr><tr><td>401</td><td><code>unauthorized</code></td><td>false</td><td>トークンがない、または無効。</td><td>トークンを確かめる。</td></tr><tr><td>403</td><td><code>forbidden</code></td><td>false</td><td>提供者側の設定の誤り（API キーが無効など）。操作ごとの許可はないので、操作の種類では起きない。</td><td>提供者に連絡する。</td></tr><tr><td>404</td><td><code>not_found</code></td><td>false</td><td>プロジェクト、イベント、Job、案などがない、自分のものではない、削除された、保持期間が過ぎた。パスの ID の形が不正なときも同じ。どの場合も同じ応答。</td><td>ID と Owner_ID を確かめる。</td></tr><tr><td>409</td><td><code>parent_job_not_succeeded</code></td><td>元が処理中なら true、失敗なら false</td><td>再生成の元の Job が成功していない。</td><td>処理中なら少し待って送り直す。失敗なら別の Job を元にする。</td></tr><tr><td>409</td><td><code>idempotency_key_conflict</code></td><td>false</td><td>同じ Idempotency-Key で内容が違う。</td><td>別の依頼には新しいキーを使う。</td></tr><tr><td>409</td><td><code>concurrent_update</code></td><td>true</td><td>同じプロジェクトやイベントへの同時の書き込みが競合し、3 回の再試行でも解けなかった。</td><td>待って、送り直す。</td></tr><tr><td>413</td><td><code>request_too_large</code></td><td>false</td><td>リクエスト本文が 256 KB を超えた。</td><td>内容を短くする。</td></tr><tr><td>422</td><td><code>resource_limit_exceeded</code></td><td>false</td><td>情報（100 件）か説明文（20 件）の件数の上限を超えた。Tag の 20 個の上限は、400 の <code>invalid_request</code>。</td><td>不要なものを消す。</td></tr><tr><td>422</td><td><code>length_limit_unmet</code></td><td>false</td><td>文字数かハッシュタグ数の上限以下の案を作れなかった。<code>job_id</code> あり。</td><td>内容を変えて、新しいキーで依頼し直す。</td></tr><tr><td>422</td><td><code>no_new_candidate</code></td><td>false</td><td>既出の案と異なる案を作れなかった。<code>job_id</code> あり。</td><td>内容を変えて、新しいキーで依頼し直す。</td></tr><tr><td>422</td><td><code>content_policy_violation</code></td><td>false</td><td>予約。現状では発生しません。</td><td></td></tr><tr><td>429</td><td><code>rate_limit_exceeded</code></td><td>true</td><td>1 秒あたりの流量の上限を超えた。<code>Retry-After</code> あり。</td><td>待って、同じ内容を送り直す。</td></tr><tr><td>429</td><td><code>daily_quota_exceeded</code></td><td>false</td><td>1 日あたりの Job の作成数の上限を超えた。<code>quota_reset_at</code> あり。</td><td><code>quota_reset_at</code> 以降にやり直す。</td></tr><tr><td>500</td><td><code>internal_error</code></td><td>false</td><td>予期しない障害。</td><td>新しいキーで 1 回やり直し、続くなら提供者に連絡する。</td></tr><tr><td>503</td><td><code>model_unavailable</code></td><td>true</td><td>生成のモデルが一時的に使えない。作成後の失敗では <code>job_id</code> あり。</td><td>待って、同じキーで送り直す。</td></tr><tr><td>503</td><td><code>service_unavailable</code></td><td>true</td><td>サービスが一時的に使えない（<code>/health</code> の異常を含む）。</td><td>待って、送り直す。</td></tr><tr><td>503</td><td><code>content_check_unavailable</code></td><td>true</td><td>予約。現状では発生しません。</td><td></td></tr><tr><td>504</td><td><code>timeout</code></td><td>true</td><td>待ち時間に収まらなかった。<code>job_id</code> あり。</td><td>同じキーで送り直す。</td></tr></tbody></table></div>
+<h3 id="appB">付録 B 操作とエンドポイントの一覧</h3><div class="tablewrap"><table class=""><thead><tr><th>操作</th><th>メソッドとパス</th><th>章</th><th>成功したときの HTTP</th></tr></thead><tbody><tr><td>稼働の確認（認証不要）</td><td><code>GET /health</code></td><td>1</td><td>200（異常は 503）</td></tr><tr><td>投稿先の一覧</td><td><code>GET /v1/platforms</code></td><td>2</td><td>200</td></tr><tr><td>文体のプリセットの一覧</td><td><code>GET /v1/style-presets</code></td><td>2</td><td>200</td></tr><tr><td>プロジェクトの作成</td><td><code>POST /v1/projects</code></td><td>3</td><td>201</td></tr><tr><td>プロジェクトの一覧（Tag で検索）</td><td><code>GET /v1/projects</code></td><td>3</td><td>200</td></tr><tr><td>プロジェクトの取得、更新、削除</td><td><code>GET、PATCH、DELETE /v1/projects/{project_id}</code></td><td>3、11</td><td>200、200、204</td></tr><tr><td>イベントの作成、一覧</td><td><code>POST、GET /v1/projects/{project_id}/events</code></td><td>4</td><td>201、200</td></tr><tr><td>イベントの検索（Tag）</td><td><code>GET /v1/events</code></td><td>4</td><td>200</td></tr><tr><td>イベントの取得、更新、削除</td><td><code>GET、PATCH、DELETE /v1/projects/{project_id}/events/{event_id}</code></td><td>4、11</td><td>200、200、204</td></tr><tr><td>プロジェクトの情報</td><td><code>GET /v1/projects/{project_id}/info、GET、PUT、DELETE .../info/{key}</code></td><td>3</td><td>200、200、201 または 200、204</td></tr><tr><td>イベントの情報</td><td><code>GET /v1/projects/{project_id}/events/{event_id}/info、GET、PUT、DELETE .../info/{key}</code></td><td>4</td><td>200、200、201 または 200、204</td></tr><tr><td>プロジェクトの説明文</td><td><code>POST、GET .../documents、GET、PATCH、DELETE .../documents/{document_id}</code></td><td>3</td><td>201、200、200、200、204</td></tr><tr><td>イベントの説明文</td><td><code>POST、GET .../events/{event_id}/documents、GET、PATCH、DELETE .../documents/{document_id}</code></td><td>4</td><td>201、200、200、200、204</td></tr><tr><td>生成、箇条書きからの生成、校正</td><td><code>POST /v1/projects/{project_id}/generation-jobs</code></td><td>5、6、7、8</td><td>200（処理中の Job への再送は 202）</td></tr><tr><td>再生成</td><td><code>POST /v1/projects/{project_id}/generation-jobs/{job_id}/regenerations</code></td><td>8</td><td>200（202 の場合あり）</td></tr><tr><td>Job の取得</td><td><code>GET /v1/projects/{project_id}/generation-jobs/{job_id}</code></td><td>9</td><td>200（状態が処理中や失敗でも 200）</td></tr><tr><td>履歴の検索</td><td><code>GET /v1/projects/{project_id}/candidates</code></td><td>9</td><td>200</td></tr><tr><td>案の取得</td><td><code>GET /v1/projects/{project_id}/candidates/{candidate_id}</code></td><td>9</td><td>200</td></tr><tr><td>利用者のデータの削除</td><td><code>DELETE /v1/owners/{owner_id}</code></td><td>11</td><td>202</td></tr></tbody></table></div>
+<p><code>/health</code> 以外は、トークンが必要です。トークンが正しければ、どの操作も呼べます（操作ごとの許可はありません）。データはトークン（API_Client）と <code>owner_id</code> の組で分かれていて、別のトークンで作ったデータは、同じ <code>owner_id</code> を指定しても読めず、変えられず、消せません（404 になり、一覧と検索にも出ません）。<code>GET /v1/platforms</code>、<code>GET /v1/style-presets</code>、<code>DELETE /v1/owners/{owner_id}</code> 以外の <code>/v1</code> の操作は、クエリ <code>owner_id</code> が必須です。すべてのパスは <code>/v1</code> から始まります（<code>/health</code> を除く）。この <code>/v1</code> は URL の世代で、API の定義（OpenAPI）の <code>info.version</code>（現在 2.1.0）とは別です。同じ <code>/v1</code> の中では、項目や選べる値が増えることはあっても、既存の項目の名前や意味は変わりません。受け取る側は、知らない項目が増えても動くように書いておきます。</p>
+<h3 id="appC">付録 C 用語集</h3><div class="tablewrap"><table class=""><thead><tr><th>用語</th><th>意味</th></tr></thead><tbody><tr><td>Owner_ID（<code>owner_id</code>）</td><td>自分のシステムの利用者を表す ID（1〜128 文字）。クエリに付ける。プロジェクト、イベント、履歴、データの削除は、この単位で分かれる。</td></tr><tr><td>Project（<code>project_id</code>）</td><td>文章を作る単位（企画やシリーズ）。名前、Tag、情報、説明文を持ち、配下にイベントを持つ。</td></tr><tr><td>Event（<code>event_id</code>）</td><td>プロジェクトの下のイベント。名前、開始と終了の日時、Tag、情報、説明文を持つ。</td></tr><tr><td>Info（情報）</td><td>key（100 文字まで）と value（2,000 文字まで）の組。プロジェクトとイベントのそれぞれに 100 件まで。</td></tr><tr><td>Document（説明文、<code>document_id</code>）</td><td>title と body（10,000 文字まで）。プロジェクトとイベントのそれぞれに 20 件まで。</td></tr><tr><td>Tag</td><td>検索用の印。プロジェクトとイベントのそれぞれに 20 個まで。複数指定した検索は、すべてを持つものだけが返る。</td></tr><tr><td>Context（背景資料）</td><td>生成のとき、プロジェクトとイベントの情報と説明文から組み立てる背景資料。12,000 文字まで。</td></tr><tr><td>Instruction（<code>instruction</code>）</td><td>生成の指示文（2,000 文字まで）。呼び出す側が書く。</td></tr><tr><td>Idempotency-Key</td><td>依頼を見分けるヘッダ（1〜255 文字、大文字と小文字は別、任意）。同じ依頼の送り直しだけ、同じ値にする。24 時間記録される。</td></tr><tr><td>Correlation_ID（<code>correlation_id</code>）</td><td>処理を追跡するための任意の文字列（128 文字まで）。応答にそのまま返る。</td></tr><tr><td>Job（Generation_Job、<code>job_id</code>）</td><td>生成、校正、再生成の 1 回の依頼とその結果。状態は <code>queued</code>、<code>processing</code>、<code>succeeded</code>、<code>failed</code>。</td></tr><tr><td>Candidate（案、<code>candidate_id</code>）</td><td>投稿文の案 1 件。採用・不採用の状態は持たない。</td></tr><tr><td>Platform（<code>platform</code>）</td><td>投稿先。<code>x</code>、<code>instagram</code>、<code>facebook</code>。文字数やハッシュタグ数の上限が決まっている。</td></tr><tr><td>Style_Parameters</td><td>文体を決める 6 項目（<code>tone</code>、<code>writing_style</code>、<code>length</code>、<code>emoji_amount</code>、<code>hashtag_count</code>、<code>output_language</code>）。</td></tr><tr><td>Style_Preset（<code>style_preset_id</code>）</td><td>Style_Parameters のひな形。個別の指定で一部を上書きできる。</td></tr><tr><td>Result_Envelope</td><td>生成、校正、再生成、Job の取得が返す、共通の形の JSON（第 5 章）。</td></tr><tr><td>Reference_Message</td><td>参考にする過去の文面。<code>candidate_id</code> か本文の直接指定で渡す（第 8 章）。</td></tr><tr><td>Bullet_Points（<code>bullet_points</code>）</td><td>箇条書きの要点。渡すと from_bullets になる（第 7 章）。</td></tr><tr><td>Draft_Message（<code>draft_message</code>）</td><td>校正の対象にする下書き。渡すと proofread になる（第 7 章）。</td></tr><tr><td>Proofread_Level（<code>proofread_level</code>）</td><td>校正の水準。<code>minimal</code>、<code>standard</code>、<code>rewrite</code>。</td></tr></tbody></table></div>
+<h3 id="appD">付録 D 旧版（1.x）からの変更</h3><p>2.0.0 は、旧版との互換がありません。旧版のパス（<code>POST /v1/generation-jobs</code>、<code>GET /v1/candidates</code>）は、もうないので 404（<code>not_found</code>）になります。新しいパスに旧版の項目を送ると、400（<code>invalid_request</code>）になります。旧版にあった操作ごとの許可（403）もなくなりました。</p><div class="tablewrap"><table class=""><thead><tr><th>旧版</th><th>2.0.0</th></tr></thead><tbody><tr><td><code>POST /v1/generation-jobs</code>（404）</td><td><code>POST /v1/projects/{project_id}/generation-jobs</code>。先にプロジェクトを作る。</td></tr><tr><td><code>generation_mode</code>、<code>message_type</code>、<code>delivery_mode</code></td><td>廃止。処理の種類は、<code>bullet_points</code>、<code>draft_message</code> の有無で決まる。結果は常に同期で返る。</td></tr><tr><td><code>event_info</code>、<code>project_context</code>、<code>event_ref</code></td><td>廃止。プロジェクトとイベントに、情報（key と value）と説明文として登録する。</td></tr><tr><td><code>content_instruction</code>、<code>style_instruction</code></td><td><code>instruction</code> に一本化。</td></tr><tr><td><code>fixed_hashtags</code>、<code>allow_additional_hashtags</code>、<code>reserved_length</code>、<code>include_event_url</code>、<code>schedule_tentative</code>、<code>related_urls</code></td><td>廃止。公式のハッシュタグや URL は、情報に登録し、必要なら指示文に書く。</td></tr><tr><td><code>owner_id</code>、<code>idempotency_key</code>（本文）</td><td><code>owner_id</code> はクエリ、<code>Idempotency-Key</code> はヘッダ（任意）。</td></tr><tr><td><code>GET /v1/candidates</code>（404）</td><td><code>GET /v1/projects/{project_id}/candidates</code>。</td></tr></tbody></table></div>
+</section>
 <footer>
 <p>この文書の URL とトークンは、説明のためのダミーです（<code>https://api.example.com/dev</code>、<code>YOUR_TOKEN</code>）。文面や ID、日時の出力は、実際に実行したときの一例で、実行のたびに変わります。</p>
 </footer>

@@ -1,6 +1,10 @@
-"""API_Client の設定と認証・認可の判定（要件 1、22.1、22.2）。
+"""API_Client の設定と認証の判定、経路と操作名の対応（要件 1、22.1、22.2）。
 
 AWS に依存しない純粋な型と関数だけを置く。
+
+操作ごとの許可は持たない。認証できた API_Client は、すべての ``/v1`` の操作を呼べる。
+API_Client の間の分離は、データのキー（``CLIENT#<client_id>#...``）で行う（design の「認可」）。
+操作名は、ログとメトリクスで操作を区別する名前として使う。
 """
 
 from __future__ import annotations
@@ -10,7 +14,7 @@ import hmac
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-# 操作名（design の「API エンドポイントと操作」の表）
+# 操作名（design の「操作の一覧」の表）。ログとメトリクスの操作名に使う
 PLATFORMS_READ = "platforms:read"
 STYLE_PRESETS_READ = "style_presets:read"
 JOBS_CREATE = "jobs:create"
@@ -18,6 +22,14 @@ JOBS_REGENERATE = "jobs:regenerate"
 JOBS_READ = "jobs:read"
 CANDIDATES_READ = "candidates:read"
 OWNERS_DELETE = "owners:delete"
+PROJECTS_READ = "projects:read"
+PROJECTS_WRITE = "projects:write"
+EVENTS_READ = "events:read"
+EVENTS_WRITE = "events:write"
+INFO_READ = "info:read"
+INFO_WRITE = "info:write"
+DOCUMENTS_READ = "documents:read"
+DOCUMENTS_WRITE = "documents:write"
 
 ALL_OPERATIONS: frozenset[str] = frozenset(
     {
@@ -28,19 +40,67 @@ ALL_OPERATIONS: frozenset[str] = frozenset(
         JOBS_READ,
         CANDIDATES_READ,
         OWNERS_DELETE,
+        PROJECTS_READ,
+        PROJECTS_WRITE,
+        EVENTS_READ,
+        EVENTS_WRITE,
+        INFO_READ,
+        INFO_WRITE,
+        DOCUMENTS_READ,
+        DOCUMENTS_WRITE,
     }
 )
 
 # (メソッド, リソースのパターン) と操作名の対応。{...} は任意の 1 セグメントに一致する。
+# API Gateway のリソース（cdk の OPERATIONS）と OpenAPI の paths が、この表と一致することを
+# テストで確かめる。
 ROUTES: tuple[tuple[str, str, str], ...] = (
     ("GET", "/v1/platforms", PLATFORMS_READ),
     ("GET", "/v1/style-presets", STYLE_PRESETS_READ),
-    ("POST", "/v1/generation-jobs", JOBS_CREATE),
-    ("POST", "/v1/generation-jobs/{job_id}/regenerations", JOBS_REGENERATE),
-    ("GET", "/v1/generation-jobs/{job_id}", JOBS_READ),
-    ("GET", "/v1/candidates", CANDIDATES_READ),
-    ("GET", "/v1/candidates/{candidate_id}", CANDIDATES_READ),
+    ("POST", "/v1/projects/{project_id}/generation-jobs", JOBS_CREATE),
+    ("POST", "/v1/projects/{project_id}/generation-jobs/{job_id}/regenerations", JOBS_REGENERATE),
+    ("GET", "/v1/projects/{project_id}/generation-jobs/{job_id}", JOBS_READ),
+    ("GET", "/v1/projects/{project_id}/candidates", CANDIDATES_READ),
+    ("GET", "/v1/projects/{project_id}/candidates/{candidate_id}", CANDIDATES_READ),
     ("DELETE", "/v1/owners/{owner_id}", OWNERS_DELETE),
+    # リソース（Project・Event・Info・Document）
+    ("POST", "/v1/projects", PROJECTS_WRITE),
+    ("GET", "/v1/projects", PROJECTS_READ),
+    ("GET", "/v1/projects/{project_id}", PROJECTS_READ),
+    ("PATCH", "/v1/projects/{project_id}", PROJECTS_WRITE),
+    ("DELETE", "/v1/projects/{project_id}", PROJECTS_WRITE),
+    ("POST", "/v1/projects/{project_id}/events", EVENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/events", EVENTS_READ),
+    ("GET", "/v1/events", EVENTS_READ),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}", EVENTS_READ),
+    ("PATCH", "/v1/projects/{project_id}/events/{event_id}", EVENTS_WRITE),
+    ("DELETE", "/v1/projects/{project_id}/events/{event_id}", EVENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/info", INFO_READ),
+    ("GET", "/v1/projects/{project_id}/info/{key}", INFO_READ),
+    ("PUT", "/v1/projects/{project_id}/info/{key}", INFO_WRITE),
+    ("DELETE", "/v1/projects/{project_id}/info/{key}", INFO_WRITE),
+    ("POST", "/v1/projects/{project_id}/documents", DOCUMENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/documents", DOCUMENTS_READ),
+    ("GET", "/v1/projects/{project_id}/documents/{document_id}", DOCUMENTS_READ),
+    ("PATCH", "/v1/projects/{project_id}/documents/{document_id}", DOCUMENTS_WRITE),
+    ("DELETE", "/v1/projects/{project_id}/documents/{document_id}", DOCUMENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}/info", INFO_READ),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}/info/{key}", INFO_READ),
+    ("PUT", "/v1/projects/{project_id}/events/{event_id}/info/{key}", INFO_WRITE),
+    ("DELETE", "/v1/projects/{project_id}/events/{event_id}/info/{key}", INFO_WRITE),
+    ("POST", "/v1/projects/{project_id}/events/{event_id}/documents", DOCUMENTS_WRITE),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}/documents", DOCUMENTS_READ),
+    ("GET", "/v1/projects/{project_id}/events/{event_id}/documents/{document_id}", DOCUMENTS_READ),
+    (
+        "PATCH",
+        "/v1/projects/{project_id}/events/{event_id}/documents/{document_id}",
+        DOCUMENTS_WRITE,
+    ),
+    (
+        "DELETE",
+        "/v1/projects/{project_id}/events/{event_id}/documents/{document_id}",
+        DOCUMENTS_WRITE,
+    ),
 )
 
 # 既定値と範囲（要件 21.3、22.1、22.2）
@@ -101,11 +161,9 @@ class ApiClientConfig:
     """API_Client の設定。
 
     ``token_hashes`` には有効な認証情報のハッシュだけを入れる（失効したものは含めない）。
-    新規登録時の ``allowed_operations`` は空（要件 1.10）。
     """
 
     client_id: str
-    allowed_operations: frozenset[str] = frozenset()
     retention_days: int = DEFAULT_RETENTION_DAYS
     rate_limit_per_second: int = DEFAULT_RATE_LIMIT_PER_SECOND
     daily_job_limit: int = DEFAULT_DAILY_JOB_LIMIT
@@ -115,9 +173,6 @@ class ApiClientConfig:
     def __post_init__(self) -> None:
         if not self.client_id:
             raise ValueError("client_id は空にできません")
-        unknown = set(self.allowed_operations) - ALL_OPERATIONS
-        if unknown:
-            raise ValueError(f"未知の操作です: {sorted(unknown)}")
         _check_range("retention_days", self.retention_days, RETENTION_DAYS_RANGE)
         _check_range(
             "rate_limit_per_second", self.rate_limit_per_second, RATE_LIMIT_PER_SECOND_RANGE
@@ -136,8 +191,3 @@ def authenticate(token: str, clients: Iterable[ApiClientConfig]) -> ApiClientCon
             if verify_token(token, token_hash) and matched is None:
                 matched = client
     return matched
-
-
-def is_allowed(client: ApiClientConfig, operation: str | None) -> bool:
-    """API_Client が操作を許可されているか。操作が不明（None）なら False。"""
-    return operation is not None and operation in client.allowed_operations

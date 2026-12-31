@@ -49,6 +49,7 @@ from message_api.infra.health_probe import (
 from message_api.infra.idempotency_store import DynamoIdempotencyStore
 from message_api.infra.job_repository import DynamoJobRepository
 from message_api.infra.model_factory import build_generation_model
+from message_api.infra.project_repository import DynamoProjectRepository
 from message_api.infra.quota_store import DynamoQuotaStore
 from message_api.infra.ssm_catalog import SsmCatalogSource
 from message_api.observability import configure_logging
@@ -136,9 +137,11 @@ def build_dispatcher(
     cursor_key = derive_cursor_key(secrets_client, environ.get(ENV_CLIENT_CREDENTIALS_SECRET, ""))
 
     repo = DynamoJobRepository(table, cursor_secret=cursor_key)
+    project_repo = DynamoProjectRepository(table, cursor_secret=cursor_key)
     catalog_source = SsmCatalogSource.from_env(ssm_client, environ=dict(environ))
     service = GenerationJobService(
         repo,
+        project_repo,
         catalog_source,
         model,
         DynamoIdempotencyStore(table),
@@ -148,6 +151,7 @@ def build_dispatcher(
     )
     return UseCaseDispatcher(
         repo=repo,
+        project_repo=project_repo,
         catalog_source=catalog_source,
         job_service=service,
         health_probe=DynamoHealthProbe(probe_table),

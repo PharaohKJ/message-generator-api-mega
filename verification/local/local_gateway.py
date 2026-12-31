@@ -7,7 +7,8 @@ REQUEST 型 Lambda オーソライザー）の動きを標準ライブラリだ�
 
 真似ている範囲と、真似ていない範囲:
 
-- 真似る: ``/health`` は認証なし。それ以外はオーソライザーを呼び、例外なら 401、Deny なら 403、
+- 真似る: パスのパーセントエンコードを復号して ``path`` に入れる。``/health`` は認証なし。
+  それ以外はオーソライザーを呼び、例外なら 401、Deny なら 403、
   Allow ならハンドラを呼ぶ。401 と 403 の本文は、CDK のゲートウェイレスポンスと同じ形にする。
 - 真似ない: Usage Plan（429）、リクエスト検証（400、413）、API Gateway のタイムアウト（504）、
   Lambda のコンテナと実行時間制限。これらは SAM Local や実環境で確かめる。
@@ -28,7 +29,7 @@ import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -85,13 +86,20 @@ def default_environment(endpoint: str) -> dict[str, str]:
 def build_event(
     method: str, raw_path: str, headers: dict[str, str], body: str | None
 ) -> dict[str, Any]:
-    """API Gateway（REST、プロキシ統合）のイベントを組み立てる。"""
+    """API Gateway（REST、プロキシ統合）のイベントを組み立てる。
+
+    パスは、API Gateway と同じく、パーセントエンコードを復号して ``path`` に入れる
+    （Powertools も「API Gateway は URI の非予約文字以外を復号して渡す」前提でルートを照合する）。
+    エンコードしたまま渡すと、``DELETE /v1/owners/{owner_id}`` の ``owner_id`` がエンコードした
+    文字列のまま届き、クエリの ``owner_id``（復号済み）と別の Owner を指してしまう。
+    """
     parts = urlsplit(raw_path)
     query = parse_qs(parts.query, keep_blank_values=True)
+    path = unquote(parts.path)
     request_id = str(uuid.uuid4())
     return {
-        "resource": parts.path,
-        "path": parts.path,
+        "resource": path,
+        "path": path,
         "httpMethod": method,
         "headers": headers,
         "multiValueHeaders": {k: [v] for k, v in headers.items()},
@@ -102,16 +110,14 @@ def build_event(
         "body": body,
         "isBase64Encoded": False,
         "requestContext": {
-            "resourcePath": parts.path,
+            "resourcePath": path,
             "httpMethod": method,
-            "path": f"/{STAGE}{parts.path}",
+            "path": f"/{STAGE}{path}",
             "stage": STAGE,
             "requestId": request_id,
             "identity": {"sourceIp": "127.0.0.1"},
         },
-        "methodArn": (
-            f"arn:aws:execute-api:{REGION}:{ACCOUNT}:{API_ID}/{STAGE}/{method}{parts.path}"
-        ),
+        "methodArn": (f"arn:aws:execute-api:{REGION}:{ACCOUNT}:{API_ID}/{STAGE}/{method}{path}"),
     }
 
 

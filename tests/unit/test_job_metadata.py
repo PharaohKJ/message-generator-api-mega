@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from message_api.domain.enums import ErrorCode, GenerationMode, MessageType
+from message_api.domain.enums import ErrorCode, GenerationMode
 from message_api.domain.errors import build_envelope, build_failed_envelope
 from message_api.domain.job_metadata import record_model_usage
 from message_api.domain.job_state import (
@@ -25,7 +25,7 @@ def _job(correlation_id: str | None = None, parent_job_id: str | None = None) ->
     return create_job(
         api_client_id="client-1",
         owner_id="owner-1",
-        message_type=MessageType.SNS_POST,
+        project_id="prj_1",
         generation_mode=GenerationMode.GENERATE,
         platform="x",
         job_input=JobInput(),

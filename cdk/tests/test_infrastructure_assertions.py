@@ -122,7 +122,7 @@ def test_integration_timeout_exceeds_29_seconds(env, all_templates) -> None:
         for m in methods.values()
         if m["Properties"].get("Integration", {}).get("Type") == "AWS_PROXY"
     ]
-    assert len(integrated) == 9
+    assert len(integrated) == 38
     assert all(i["TimeoutInMillis"] > 29000 for i in integrated)
     api_fn = next(
         f
@@ -146,7 +146,7 @@ def test_only_health_is_unauthenticated_and_keys_required(env, all_templates) ->
     assert len(open_methods) == 1
     assert not open_methods[0].get("ApiKeyRequired", False)
     secured = [m for m in api_methods if m["AuthorizationType"] != "NONE"]
-    assert len(secured) == 8
+    assert len(secured) == 37
     assert all(m["AuthorizationType"] == "CUSTOM" and m["ApiKeyRequired"] for m in secured)
 
 

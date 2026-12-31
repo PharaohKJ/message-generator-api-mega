@@ -1,6 +1,6 @@
 # Test_Scenario の形式
 
-`verification/scenarios/*.yaml` に置く Test_Scenario の形式を定める。実行器（`run_scenarios.rb`、タスク 12.4）はこの形式を読む。静的な確認は `tests/unit/test_scenarios_static.py` が行う。
+`verification/scenarios/*.yaml` に置く Test_Scenario の形式を定める。実行器（`run_scenarios.rb`）はこの形式を読む。静的な確認は `tests/unit/test_scenarios_static.py` が行う。
 
 ## ファイルとシナリオ
 
@@ -15,7 +15,7 @@
 | `name` | はい | シナリオの名前。全ファイルで一意。 |
 | `description` | はい | 何を確かめるかの 1 文。 |
 | `operation` | はい | 主に確かめる操作の `operationId`（OpenAPI の定義と同じ）。 |
-| `category` | はい | 区分。`normal`（正常）、`invalid_input`（入力の検証の失敗）、`idempotent_retry`（冪等な再送。GET では同じ操作の繰り返し）、`auth_failure`（認証の失敗）、`behavior`（上の 4 つに入らない、操作に固有の挙動。Mock_Model のしるし、別の API_Client のデータの隔離など）。 |
+| `category` | はい | 区分。`normal`（正常）、`invalid_input`（入力の検証の失敗）、`idempotent_retry`（冪等な再送。GET では同じ操作の繰り返し）、`auth_failure`（認証と認可の失敗。401 と、別の API_Client からデータに届かないこと）、`behavior`（上の 4 つに入らない、操作に固有の挙動。Mock_Model のしるし、別の API_Client のデータの隔離など）。 |
 | `requirements` | はい | 関連する要件の受け入れ基準の番号（例: `"15.3"`）の配列。 |
 | `steps` | はい | ステップの配列（1 件以上）。 |
 | `real_model` | いいえ | `skip` なら、実際の生成モデル（Bedrock）では成立しないシナリオ。固定の文面や変更一覧など、Mock_Model の決まった出力に依存する期待を持つ。`run_scenarios.rb --skip-nondeterministic` で実行から外す。Mock_Model に向けた実行では、印があっても実行する。既定は印なし。 |
@@ -27,16 +27,16 @@
 | `request` | はい | 送るリクエスト。 |
 | `expect` | はい | 期待する応答。 |
 | `capture` | いいえ | 応答から値を取り込み、後続のステップで `{名前}` として使う。 |
-| `reuse_idempotency_key` | いいえ | 名前。この名前で前のステップが採番した Idempotency_Key を、このステップの本文の `idempotency_key` に入れる（再送）。 |
-| `gateway` | いいえ | `true` なら、API Gateway が返す 401・403 の応答（認証失敗の本文と、authorizer の例外の 401 への変換）に依存するステップ。`run_scenarios.rb --skip-gateway` で実行から外す（SAM Local は本物と違う応答を返すため）。`auth_failure` の区分で 401 または 403 を期待するステップに付ける。既定は `false`。 |
+| `reuse_idempotency_key` | いいえ | 名前。この名前で前のステップが採番した Idempotency-Key を、このステップの `Idempotency-Key` ヘッダに入れる（再送）。前のステップのヘッダには `Idempotency-Key: "${IDEMPOTENCY_KEY:名前}"` と書く。 |
+| `gateway` | いいえ | `true` なら、API Gateway が返す 401 の応答（認証失敗の本文と、authorizer の例外の 401 への変換）に依存するステップ。`run_scenarios.rb --skip-gateway` で実行から外す（SAM Local は本物と違う応答を返すため）。`auth_failure` の区分で 401 を期待するステップに付ける。既定は `false`。 |
 
 ### request
 
 | キー | 必須 | 内容 |
 |---|---|---|
-| `method` | はい | `GET`、`POST`、`DELETE` のいずれか。 |
-| `path` | はい | `/` で始まるパス。クエリ文字列を含められる。`{名前}` を前のステップの `capture` の値で置き換える（パスとクエリに入れる値は実行器が URL エンコードする）。 |
-| `headers` | いいえ | ヘッダ。`Authorization` は `Bearer ${TOKEN}` のように書く。トークンなしは `Authorization` を書かない。不正なトークンは `Bearer invalid-token-${RANDOM_ID}` のように書く。`Content-Type: application/json` は本文があるとき実行器が付ける。 |
+| `method` | はい | `GET`、`POST`、`PUT`、`PATCH`、`DELETE` のいずれか。 |
+| `path` | はい | `/` で始まるパス。クエリ文字列を含められる（`/v1` の操作の `owner_id` もここに `?owner_id=owner-${RANDOM_ID}` と書く）。`{名前}` を前のステップの `capture` の値で置き換える（パスとクエリに入れる値は実行器が URL エンコードする）。 |
+| `headers` | いいえ | ヘッダ。`Idempotency-Key` も書ける（`${IDEMPOTENCY_KEY:名前}`）。`Authorization` は `Bearer ${TOKEN}` のように書く。トークンなしは `Authorization` を書かない。不正なトークンは `Bearer invalid-token-${RANDOM_ID}` のように書く。`Content-Type: application/json` は本文があるとき実行器が付ける。 |
 | `body` | いいえ | JSON の本文（YAML の連想配列で書く）。 |
 
 ### 実行器が置き換える文字列
@@ -46,10 +46,9 @@
 | 書き方 | 置き換える値 |
 |---|---|
 | `${TOKEN}` | 環境変数 `TOKEN`。正常に使える API_Client のトークン。 |
-| `${TOKEN_NO_PERMISSION}` | 環境変数 `TOKEN_NO_PERMISSION`。認証はできるが、どの操作も許可されていない API_Client のトークン（403 の確認用）。 |
-| `${TOKEN_OTHER}` | 環境変数 `TOKEN_OTHER`。`TOKEN` とは別の API_Client のトークン。すべての操作を許可されている。 |
-| `${RANDOM_ID}` | 実行ごと、シナリオごとに 1 回採番するランダムな文字列（英小文字と数字だけ、16 文字程度）。同じシナリオの中では同じ値。Owner_ID、Event_Ref、Correlation_ID を実行ごとに分けるために使う。 |
-| `${IDEMPOTENCY_KEY:名前}` | シナリオごとに、名前ごとに 1 回採番する Idempotency_Key（実行ごとに一意）。同じシナリオの中で同じ名前は同じ値。 |
+| `${TOKEN_OTHER}` | 環境変数 `TOKEN_OTHER`。`TOKEN` とは別の API_Client のトークン。操作ごとの許可はないので、どの操作も呼べる。 |
+| `${RANDOM_ID}` | 実行ごと、シナリオごとに 1 回採番するランダムな文字列（英小文字と数字だけ、16 文字程度）。同じシナリオの中では同じ値。Owner_ID、Correlation_ID を実行ごとに分けるために使う。 |
+| `${IDEMPOTENCY_KEY:名前}` | シナリオごとに、名前ごとに 1 回採番する Idempotency-Key（実行ごとに一意）。同じシナリオの中で同じ名前は同じ値。 |
 
 `{名前}`（`$` なし）は `capture` で取り込んだ値の参照。
 
@@ -104,23 +103,19 @@ JSONPath の小さな部分集合。`$` から始め、`.名前`（連想配列�
 
 ```yaml
 name: generate_replay_same_key_same_body
-description: 同じ Idempotency_Key と同じ本文の再送は、同じ Job_ID の結果を 200 で返す。
+description: 同じ Idempotency-Key と同じ本文の再送は、同じ Job_ID の結果を 200 で返す。
 operation: createGenerationJob
 category: idempotent_retry
-requirements: ["15.3"]
+requirements: ["15.2"]
 steps:
   - request:
       method: POST
-      path: /v1/generation-jobs
+      path: /v1/projects/prj_1/generation-jobs?owner_id=owner-${RANDOM_ID}
       headers:
         Authorization: "Bearer ${TOKEN}"
+        Idempotency-Key: "${IDEMPOTENCY_KEY:gen}"
       body:
-        generation_mode: generate
-        owner_id: "owner-${RANDOM_ID}"
-        idempotency_key: "${IDEMPOTENCY_KEY:gen}"
-        platform: X
-        event_info:
-          event_name: 春の音楽祭
+        instruction: 音楽祭の開催を告知する
     expect:
       status: 200
     capture:
@@ -128,36 +123,36 @@ steps:
   - reuse_idempotency_key: gen
     request:
       method: POST
-      path: /v1/generation-jobs
+      path: /v1/projects/prj_1/generation-jobs?owner_id=owner-${RANDOM_ID}
       headers:
         Authorization: "Bearer ${TOKEN}"
       body:
-        generation_mode: generate
-        owner_id: "owner-${RANDOM_ID}"
-        platform: X
-        event_info:
-          event_name: 春の音楽祭
+        instruction: 音楽祭の開催を告知する
     expect:
       status: 200
       json:
         $.job_id: "{job_id}"
 ```
 
-## 区分の網羅（要件 26.7）
+（実際のシナリオは、先のステップで Project を作り、`project_id` を取り込んで `/v1/projects/{project_id}/...` のように使う。）
 
-各操作に当てはまる区分は次のとおり。`tests/unit/test_scenarios_static.py` が、すべての区分のシナリオがあることを確かめる。
+## 区分の網羅（要件 20.1）
+
+各操作に当てはまる区分は次のとおり。`tests/unit/test_scenarios_static.py` が、すべての操作に当てはまる区分のシナリオがあることを確かめる。
 
 | 操作（operationId） | normal | invalid_input | idempotent_retry | auth_failure |
 |---|---|---|---|---|
 | getHealth | ○ | 入力がない | ○（繰り返し） | 認証が不要（認証なしで 200） |
 | listPlatforms、listStylePresets | ○ | 入力がない | ○（繰り返し） | ○ |
-| createGenerationJob | ○（generate、from_bullets、proofread） | ○ | ○ | ○ |
-| getGenerationJob | ○ | ○（存在しない Job_ID は 404） | ○（繰り返し） | ○ |
-| createRegeneration | ○ | ○ | ○ | ○ |
-| searchCandidates | ○ | ○ | ○（繰り返し） | ○ |
-| getCandidate | ○ | ○（存在しない Candidate_ID は 404） | ○（繰り返し） | ○ |
+| createProject、createEvent、create*Document | ○ | ○ | 再送の判定をしない（`behavior` で、別のものができることを確かめる） | ○ |
+| listProjects、listEvents、searchEvents、list*Info、list*Documents、searchCandidates | ○ | ○（limit、cursor、Tag、存在しない親） | ○（繰り返し） | ○ |
+| get*、update*、delete*（Project、Event、Info、Document、Job、Candidate） | ○ | ○（存在しない ID は 404、入力の誤りは 400） | ○（繰り返し。update は同じ更新、delete は 204 のあとに 404） | ○ |
+| put*Info | ○ | ○ | ○（201 のあとに 200） | ○ |
+| createGenerationJob、createRegeneration | ○ | ○ | ○（`Idempotency-Key` の再送） | ○ |
 | deleteOwnerData | ○ | ○ | ○ | ○ |
+
+認証と認可の失敗（`auth_failure`）は、すべての `/v1` の操作について `13_auth.yaml` にある（`listPlatforms` と `listStylePresets` は `02_catalog.yaml`）。操作ごとの許可はないので、403 は確かめない。各シナリオは、トークンなしと不正なトークンの 401 に加えて、`TOKEN` の API_Client が作ったデータに、別の API_Client（`TOKEN_OTHER`）から同じ `owner_id` で届かないこと（404、または一覧に現れないこと）を確かめる。`listPlatforms` と `listStylePresets` は API_Client ごとのデータを持たないので、401 だけを確かめる。
 
 ## Mock_Model のしるし
 
-Mock_Model を使う実行でだけ成り立つシナリオは、`[mock:too_long]`（文字数超過）、`[mock:duplicate]`（これまでの案と同じ本文）、`[mock:unavailable]`（一時的な障害）を、イベント名、下書き、追加指示に埋め込む。実際の生成モデルに向けるときは、これらのしるしを使うシナリオ（名前に `mock` を含む）を実行から外す。
+Mock_Model を使う実行でだけ成り立つシナリオは、`[mock:too_long]`（文字数超過）、`[mock:duplicate]`（これまでの案と同じ本文）、`[mock:unavailable]`（一時的な障害）を、`instruction`（再生成では追加の指示）に埋め込む。実際の生成モデルに向けるときは、これらのしるしを使うシナリオ（名前に `mock` を含む）を実行から外す。

@@ -83,7 +83,6 @@ class DynamoApiClientStore:
         )
         return ApiClientConfig(
             client_id=client_id,
-            allowed_operations=frozenset(profile.get("allowed_operations", [])),
             retention_days=int(profile["retention_days"]),
             rate_limit_per_second=int(profile["rate_limit_per_second"]),
             daily_job_limit=int(profile["daily_job_limit"]),
@@ -98,7 +97,6 @@ class DynamoApiClientStore:
                 "PK": client_partition_key(config.client_id),
                 "SK": PROFILE_SK,
                 "client_id": config.client_id,
-                "allowed_operations": sorted(config.allowed_operations),
                 "retention_days": config.retention_days,
                 "rate_limit_per_second": config.rate_limit_per_second,
                 "daily_job_limit": config.daily_job_limit,

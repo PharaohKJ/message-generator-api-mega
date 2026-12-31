@@ -15,8 +15,10 @@ from message_api.domain.enums import (
     WarningKind,
 )
 from message_api.domain.errors import ApiError
-from message_api.domain.models import Change, EventInfo, PlatformProfile, StyleParameters
+from message_api.domain.models import Change, InfoItem, PlatformProfile, StyleParameters
 from message_api.domain.proofread import apply_changes
+from tests.unit.prompt_support import NOW, make_context
+from tests.unit.prompt_support import make_prompt as make_context_prompt
 
 PROFILE = PlatformProfile(
     max_length=20, count_method="code_points", max_hashtags=2, url_count_method="actual"
@@ -37,14 +39,14 @@ STYLE = StyleParameters(
 def make_prompt(draft: str = "こんにちわ世界", **kw: object) -> Prompt:
     base: dict[str, object] = {
         "generation_mode": GenerationMode.PROOFREAD,
-        "platform_id": "x",
         "platform_profile": PROFILE,
         "style_parameters": STYLE,
         "template_version": "v1",
         "draft_message": draft,
+        "instruction": None,
     }
     base.update(kw)
-    return Prompt(**base)  # type: ignore[arg-type]
+    return make_context_prompt(**base)
 
 
 def change(before: str, after: str, start: int, kind: ChangeKind = ChangeKind.TYPO) -> Change:
@@ -180,11 +182,17 @@ def test_minimal_はハッシュタグを削らず警告を付ける() -> None:
     assert [w.kind for w in result.candidate.warnings] == [WarningKind.HASHTAG_EXCEEDED]
 
 
-def test_event_info_の照合は候補と_draft_で分かれる() -> None:
-    event = EventInfo(url="https://example.com/ok")
+def _url_context(url: str):  # noqa: ANN202
+    return make_context(project_info=[InfoItem("URL", url, NOW, NOW)])
+
+
+def test_根拠の照合は候補と_draft_で分かれる() -> None:
     draft = "詳細 https://example.com/old"
     model = ScriptedModel(out("詳細 https://example.com/new"))
-    result = proofread_message(model, make_prompt(draft, event_info=event, platform_profile=WIDE))
+    prompt = make_prompt(
+        draft, context=_url_context("https://example.com/ok"), platform_profile=WIDE
+    )
+    result = proofread_message(model, prompt)
     assert {w.consistency.target for w in result.candidate.warnings if w.consistency} == {
         ConsistencyTarget.CANDIDATE
     }
@@ -194,11 +202,29 @@ def test_event_info_の照合は候補と_draft_で分かれる() -> None:
     assert result.candidate.body == "詳細 https://example.com/new"
 
 
-def test_event_info_がなければ警告を付けない() -> None:
+def test_下書きの値は候補の根拠になるが_下書き自身の照合には使わない() -> None:
     model = ScriptedModel(out("詳細 https://example.com/new"))
     result = proofread_message(
         model, make_prompt("詳細 https://example.com/old", platform_profile=WIDE)
     )
+    assert [w.consistency.matched_text for w in result.candidate.warnings if w.consistency] == [
+        "https://example.com/new"
+    ]
+    assert result.warnings == ()
+    same = proofread_message(
+        ScriptedModel(out("詳細 https://example.com/old")),
+        make_prompt("詳細 https://example.com/old", platform_profile=WIDE),
+    )
+    assert same.candidate.warnings == () and same.warnings == ()
+
+
+def test_instruction_に書かれた値は不一致にならない() -> None:
+    draft = "詳細 https://example.com/ok"
+    model = ScriptedModel(out(draft))
+    prompt = make_prompt(
+        draft, instruction="URL は https://example.com/ok のまま", platform_profile=WIDE
+    )
+    result = proofread_message(model, prompt)
     assert result.candidate.warnings == () and result.warnings == ()
 
 
@@ -217,16 +243,3 @@ def test_proofread_以外や_draft_なしは_value_error() -> None:
         proofread_message(model, make_prompt(generation_mode=GenerationMode.GENERATE))
     with pytest.raises(ValueError):
         proofread_message(model, make_prompt(draft_message=None))
-
-
-def test_プロジェクトの関連_url_は候補と_draft_のどちらでも不一致にならない() -> None:
-    from message_api.domain.models import ProjectContext, RelatedUrl
-
-    event = EventInfo(url="https://example.com/ok")
-    project = ProjectContext(related_urls=(RelatedUrl("公式", "https://example.com/site"),))
-    draft = "詳細 https://example.com/ok https://example.com/site"
-    model = ScriptedModel(out(draft))
-    prompt = make_prompt(draft, event_info=event, platform_profile=WIDE, project_context=project)
-    result = proofread_message(model, prompt)
-    assert result.candidate.warnings == ()
-    assert result.warnings == ()

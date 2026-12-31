@@ -29,7 +29,14 @@ class DataStack(Stack):
             removal_policy=removal_policy,
         )
 
-        # 単一テーブル設計（design「DynamoDB の単一テーブル設計」）。
+        # 単一テーブル設計（design「DynamoDB の単一テーブル」）。キー設計の要点:
+        #   PK = CLIENT#<client_id>#OWNER#<owner_id>（Owner の項目はすべて同じ PK に置く）。
+        #   SK = PROJECT#<pid>（Project の根）、PD#<pid>#...（その Project 配下の Event、Info、
+        #        Document、Generation_Job、Candidate）、TAGP#/TAGE#（Tag の索引）。
+        #   API_Client の設定（CLIENT#<id> / PROFILE）、日次カウンタ（QUOTA#）、
+        #   冪等性の記録（CLIENT#<id>#IDEM#<key> / IDEM）は別の PK に置く。
+        # 旧版のキー（SK が JOB# または CAND# で始まる項目）は読まない。
+        # デプロイの前に cdk/scripts/purge_legacy_items.py で消す。
         self.table = dynamodb.Table(
             self,
             "Table",
@@ -47,14 +54,17 @@ class DataStack(Stack):
             removal_policy=removal_policy,
         )
 
-        # GSI1: Job_ID / Candidate_ID による取得（Owner を知らない取得）。
+        # GSI1: Job_ID / Candidate_ID による取得（GSI1PK = JOB#<id> または CAND#<id>）。
+        # SK に作成日時が入っているので、ID だけでは SK を作れない。
+        # 取得後に PK と project_id を確かめる。
         self.table.add_global_secondary_index(
             index_name=self.GSI1_NAME,
             partition_key=dynamodb.Attribute(name="GSI1PK", type=dynamodb.AttributeType.STRING),
             sort_key=dynamodb.Attribute(name="GSI1SK", type=dynamodb.AttributeType.STRING),
             projection_type=dynamodb.ProjectionType.ALL,
         )
-        # GSI2: Event_Ref での比較対象の取得（要件 11）。
+        # GSI2: 重複を避けるための比較対象の取得（GSI2PK = <opk>#P#<pid>#E#<eid または ->、
+        # GSI2SK = <created_at>#<cand_id>。Candidate だけが持つ）。
         self.table.add_global_secondary_index(
             index_name=self.GSI2_NAME,
             partition_key=dynamodb.Attribute(name="GSI2PK", type=dynamodb.AttributeType.STRING),
