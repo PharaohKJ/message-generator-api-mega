@@ -99,3 +99,96 @@ def candidate_keys(
         keys["GSI2PK"] = event_gsi2_pk(client_id, owner_id, event_ref)
         keys["GSI2SK"] = event_gsi2_sk(created_at, candidate_id)
     return keys
+
+
+# --- Project・Event・Info・Document・Tag（プロジェクト・イベント中心の構造） ---
+# 同じ Owner の PK の中に、SK の接頭辞で種類を分けて置く。接頭辞は互いに前方一致しない
+# （``PROJECT#``、``PD#<pid>#EV#``、``PD#<pid>#EVD#`` など）。ID は英数字と ``_`` だけ、
+# Tag は ``#`` を含められない規則なので、区切りの ``#`` と衝突しない。
+PROJECT_SK_PREFIX = "PROJECT#"
+TAG_PROJECT_SK_PREFIX = "TAGP#"
+TAG_EVENT_SK_PREFIX = "TAGE#"
+
+
+def project_sk(project_id: str) -> str:
+    """Project の根の SK。"""
+    return f"{PROJECT_SK_PREFIX}{project_id}"
+
+
+def project_scope_prefix(project_id: str) -> str:
+    """Project 配下のすべての項目（Event、Info、Document、Job、Candidate）に共通の SK の接頭辞。"""
+    return f"PD#{project_id}#"
+
+
+def event_sk(project_id: str, event_id: str) -> str:
+    """Event の根の SK。"""
+    return f"PD#{project_id}#EV#{event_id}"
+
+
+def event_list_prefix(project_id: str) -> str:
+    """Project の Event の一覧に使う SK の接頭辞。"""
+    return f"PD#{project_id}#EV#"
+
+
+def info_prefix(project_id: str, event_id: str | None = None) -> str:
+    """Info の一覧に使う SK の接頭辞。``event_id`` があれば Event の Info。"""
+    if event_id is None:
+        return f"PD#{project_id}#INFO#"
+    return f"PD#{project_id}#EVD#{event_id}#INFO#"
+
+
+def info_sk(project_id: str, key: str, event_id: str | None = None) -> str:
+    """Info の SK。key は末尾に置くので ``#`` を含んでもよい。"""
+    return f"{info_prefix(project_id, event_id)}{key}"
+
+
+def document_prefix(project_id: str, event_id: str | None = None) -> str:
+    """Document の一覧に使う SK の接頭辞。``event_id`` があれば Event の Document。"""
+    if event_id is None:
+        return f"PD#{project_id}#DOC#"
+    return f"PD#{project_id}#EVD#{event_id}#DOC#"
+
+
+def document_sk(project_id: str, document_id: str, event_id: str | None = None) -> str:
+    return f"{document_prefix(project_id, event_id)}{document_id}"
+
+
+def tag_project_prefix(tag: str) -> str:
+    """Project の Tag の索引で、ある Tag の項目を引く SK の接頭辞。"""
+    return f"{TAG_PROJECT_SK_PREFIX}{tag}#"
+
+
+def tag_project_sk(tag: str, project_id: str) -> str:
+    return f"{tag_project_prefix(tag)}{project_id}"
+
+
+def tag_event_prefix(tag: str, project_id: str | None = None) -> str:
+    """Event の Tag の索引の SK の接頭辞。``project_id`` があれば、その Project の Event だけ。"""
+    if project_id is None:
+        return f"{TAG_EVENT_SK_PREFIX}{tag}#"
+    return f"{TAG_EVENT_SK_PREFIX}{tag}#{project_id}#"
+
+
+def tag_event_sk(tag: str, project_id: str, event_id: str) -> str:
+    return f"{tag_event_prefix(tag, project_id)}{event_id}"
+
+
+def project_job_sort_key(project_id: str, created_at: datetime, job_id: str) -> str:
+    """Project 配下の Generation_Job の SK。"""
+    return f"PD#{project_id}#JOB#{format_created_at(created_at)}#{job_id}"
+
+
+def project_candidate_prefix(project_id: str) -> str:
+    """Project の生成履歴（Candidate）の一覧に使う SK の接頭辞。"""
+    return f"PD#{project_id}#CAND#"
+
+
+def project_candidate_sort_key(project_id: str, created_at: datetime, candidate_id: str) -> str:
+    """Project 配下の Candidate の SK。"""
+    return f"{project_candidate_prefix(project_id)}{format_created_at(created_at)}#{candidate_id}"
+
+
+def project_gsi2_pk(client_id: str, owner_id: str, project_id: str, event_id: str | None) -> str:
+    """重複の回避に使う比較対象の GSI2 のパーティションキー。Event がなければ ``-``。"""
+    opk = owner_partition_key(client_id, owner_id)
+    return f"{opk}#P#{project_id}#E#{event_id or '-'}"

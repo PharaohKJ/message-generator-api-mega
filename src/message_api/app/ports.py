@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from message_api.domain.enums import GenerationMode
-from message_api.domain.models import Candidate, GenerationJob
+from message_api.domain.models import (
+    Candidate,
+    ContextSources,
+    Document,
+    Event,
+    GenerationJob,
+    InfoItem,
+    Project,
+    Scope,
+    Target,
+)
 
 
 class InvalidCursorError(ValueError):
@@ -157,4 +167,137 @@ class JobRepository(Protocol):
 
         入力が不正なら ValueError、カーソルが不正なら InvalidCursorError を送出する。
         """
+        ...
+
+
+class LimitExceededError(Exception):
+    """Info または Document の件数が上限に達した。API 層が 422 resource_limit_exceeded にする。"""
+
+
+class ConcurrentUpdateError(Exception):
+    """version の競合が 3 回続いた。API 層が 409 concurrent_update にする。"""
+
+
+@dataclass(frozen=True)
+class Page[T]:
+    """一覧・検索の 1 ページ。次のページがあるときだけ ``next_cursor`` を持つ。"""
+
+    items: tuple[T, ...]
+    next_cursor: str | None = None
+
+
+class ProjectRepository(Protocol):
+    """Project・Event・Info・Document・Tag の保存と取得。
+
+    データは (API_Client, Owner_ID) の組（``Scope``）の中だけで読み書きし、別の組からは届かない。
+    対象が「存在しない」「削除済み」「親が存在しない・削除済み」のどれも、取得・更新系は
+    None（または False）を返し、呼び出し側が区別できないようにする。
+    Tag は、呼び出し側が ``domain.tags`` で正規化済み（昇順、重複なし）にして渡す。
+    カーソルが不正なら InvalidCursorError を送出する。
+    """
+
+    def create_project(self, scope: Scope, project: Project, info: Sequence[InfoItem]) -> None:
+        """Project と、その Tag の索引、最初の Info を 1 つのトランザクションで保存する。"""
+        ...
+
+    def get_project(self, scope: Scope, project_id: str) -> Project | None: ...
+
+    def list_projects(
+        self, scope: Scope, tags: Sequence[str], limit: int, cursor: str | None
+    ) -> Page[Project]:
+        """新しい順。``tags`` があれば、そのすべてを持つ Project だけ（AND）。"""
+        ...
+
+    def update_project(
+        self,
+        scope: Scope,
+        project_id: str,
+        name: str | None,
+        tags: Sequence[str] | None,
+        now: datetime,
+    ) -> Project | None:
+        """渡した項目だけを更新する。version の競合が 3 回続けば ConcurrentUpdateError。"""
+        ...
+
+    def delete_project(self, scope: Scope, project_id: str, now: datetime) -> bool:
+        """論理削除（根に deleted_at を立てる）。存在しない、または削除済みなら False。"""
+        ...
+
+    def create_event(self, scope: Scope, event: Event, info: Sequence[InfoItem]) -> bool:
+        """Event を保存する。Project が存在しない、または削除済みなら False。"""
+        ...
+
+    def get_event(self, scope: Scope, project_id: str, event_id: str) -> Event | None: ...
+
+    def list_events(
+        self, scope: Scope, project_id: str, tags: Sequence[str], limit: int, cursor: str | None
+    ) -> Page[Event] | None:
+        """Project の Event を新しい順に返す。Project が存在しなければ None。"""
+        ...
+
+    def search_events(
+        self, scope: Scope, tags: Sequence[str], limit: int, cursor: str | None
+    ) -> Page[Event]:
+        """Owner 内のすべての Project の Event を、Tag（1 個以上）の AND で検索する。"""
+        ...
+
+    def update_event(
+        self,
+        scope: Scope,
+        project_id: str,
+        event_id: str,
+        changes: Mapping[str, Any],
+        now: datetime,
+    ) -> Event | None:
+        """``changes`` に含まれる項目（name、starts_at、ends_at、tags）だけを更新する。
+
+        starts_at と ends_at は None で消せる。含まれない項目は変えない。
+        """
+        ...
+
+    def delete_event(self, scope: Scope, project_id: str, event_id: str, now: datetime) -> bool: ...
+
+    def put_info(
+        self, scope: Scope, target: Target, key: str, value: str, now: datetime
+    ) -> tuple[InfoItem, bool] | None:
+        """Info を登録（upsert）する。戻り値は (保存した Info, 新規なら True)。
+
+        持ち主が存在しなければ None。新規で件数が上限なら LimitExceededError。
+        """
+        ...
+
+    def get_info(self, scope: Scope, target: Target, key: str) -> InfoItem | None: ...
+
+    def list_info(self, scope: Scope, target: Target) -> list[InfoItem] | None:
+        """key の昇順。持ち主が存在しなければ None。"""
+        ...
+
+    def delete_info(self, scope: Scope, target: Target, key: str) -> bool: ...
+
+    def create_document(self, scope: Scope, target: Target, document: Document) -> bool:
+        """持ち主が存在しなければ False。件数が上限なら LimitExceededError。"""
+        ...
+
+    def get_document(self, scope: Scope, target: Target, document_id: str) -> Document | None: ...
+
+    def list_documents(self, scope: Scope, target: Target) -> list[Document] | None:
+        """作成の古い順。持ち主が存在しなければ None。"""
+        ...
+
+    def update_document(
+        self,
+        scope: Scope,
+        target: Target,
+        document_id: str,
+        title: str | None,
+        body: str | None,
+        now: datetime,
+    ) -> Document | None: ...
+
+    def delete_document(self, scope: Scope, target: Target, document_id: str) -> bool: ...
+
+    def load_context_sources(
+        self, scope: Scope, project_id: str, event_id: str | None
+    ) -> ContextSources | None:
+        """生成の Context に使う材料を読む。Project または指定の Event が存在しなければ None。"""
         ...

@@ -1,0 +1,928 @@
+"""単一テーブルに Project・Event・Info・Document・Tag を保存・取得する ProjectRepository の実装。
+
+キー設計は ``infra/keys.py``、処理の方針は design「操作ごとの DynamoDB の処理」と
+「Tag の検索」に従う。要点:
+- データは Owner の PK（``CLIENT#<c>#OWNER#<o>``）の中に置く。別の組には、キーの組み立てで届かない。
+- Project と Event の根は ``version`` による楽観ロック（3 回までやり直し）。根と Tag の索引は
+  1 つのトランザクションで更新し、索引と根の ``tags`` を一致させる。
+- 削除は根に ``deleted_at`` を立てる論理削除。配下は、根が削除済みなら到達しない。
+- Tag の検索は、最初の Tag の索引を Query し、残りを ``contains`` で AND にして、根を
+  BatchGetItem で読み、削除済みを除く。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
+from typing import Any
+
+from boto3.dynamodb.conditions import Attr, Key
+from botocore.exceptions import ClientError
+
+from message_api.app.ports import (
+    ConcurrentUpdateError,
+    LimitExceededError,
+    Page,
+)
+from message_api.domain.models import (
+    DOCUMENT_COUNT_MAX,
+    INFO_COUNT_MAX,
+    ContextSources,
+    Document,
+    Event,
+    InfoItem,
+    Project,
+    Scope,
+    Target,
+)
+from message_api.infra import keys
+from message_api.infra.cursor_codec import conditions_hash, decode_cursor, encode_cursor
+
+# 楽観ロックのやり直しを含む、更新の試行回数
+_UPDATE_ATTEMPTS = 3
+# 一覧と検索で、1 回のページを作るために続けて読む Query の回数の上限
+_MAX_QUERIES = 5
+# 1 回の Query が読む項目数の最小値（フィルタで減ることがあるので多めに読む）
+_MIN_READ_SIZE = 50
+# BatchGetItem の 1 回あたりの最大キー数
+_BATCH_GET_MAX = 100
+
+_EVENT_UPDATABLE = frozenset({"name", "starts_at", "ends_at", "tags"})
+
+_ALIVE = "attribute_exists(PK) AND attribute_not_exists(deleted_at)"
+
+
+def _iso(value: datetime) -> str:
+    return value.isoformat()
+
+
+def _opt_iso(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+def _opt_dt(value: str | None) -> datetime | None:
+    return None if value is None else datetime.fromisoformat(value)
+
+
+def _alive(item: dict[str, Any] | None) -> bool:
+    return item is not None and "deleted_at" not in item
+
+
+def _project_from_item(item: dict[str, Any]) -> Project:
+    return Project(
+        project_id=item["project_id"],
+        name=item["name"],
+        tags=tuple(item["tags"]),
+        version=int(item["version"]),
+        created_at=datetime.fromisoformat(item["created_at"]),
+        updated_at=datetime.fromisoformat(item["updated_at"]),
+    )
+
+
+def _event_from_item(item: dict[str, Any]) -> Event:
+    return Event(
+        event_id=item["event_id"],
+        project_id=item["project_id"],
+        name=item["name"],
+        starts_at=_opt_dt(item.get("starts_at")),
+        ends_at=_opt_dt(item.get("ends_at")),
+        tags=tuple(item["tags"]),
+        version=int(item["version"]),
+        created_at=datetime.fromisoformat(item["created_at"]),
+        updated_at=datetime.fromisoformat(item["updated_at"]),
+    )
+
+
+def _info_from_item(item: dict[str, Any]) -> InfoItem:
+    return InfoItem(
+        key=item["key"],
+        value=item["value"],
+        created_at=datetime.fromisoformat(item["created_at"]),
+        updated_at=datetime.fromisoformat(item["updated_at"]),
+    )
+
+
+def _document_from_item(item: dict[str, Any]) -> Document:
+    return Document(
+        document_id=item["document_id"],
+        title=item["title"],
+        body=item["body"],
+        created_at=datetime.fromisoformat(item["created_at"]),
+        updated_at=datetime.fromisoformat(item["updated_at"]),
+    )
+
+
+def _cancel_codes(error: ClientError) -> list[str] | None:
+    """TransactionCanceledException なら、項目ごとの失敗の理由の一覧を返す。それ以外は None。"""
+    response = error.response
+    if response.get("Error", {}).get("Code") != "TransactionCanceledException":
+        return None
+    reasons = response.get("CancellationReasons") or []
+    return [str(reason.get("Code", "None")) for reason in reasons]
+
+
+class DynamoProjectRepository:
+    """ProjectRepository の DynamoDB 実装。
+
+    ``cursor_secret`` は一覧と検索のカーソルの署名鍵（SSM の署名用シークレット）。
+    """
+
+    def __init__(self, table: Any, *, cursor_secret: bytes | None = None) -> None:
+        self._table = table
+        self._client = table.meta.client
+        self._table_name: str = table.name
+        self._cursor_secret = cursor_secret or b""
+
+    # ------------------------------------------------------------------ 共通
+
+    @staticmethod
+    def _pk(scope: Scope) -> str:
+        return keys.owner_partition_key(scope.client_id, scope.owner_id)
+
+    def _get_root(self, scope: Scope, sk: str) -> dict[str, Any] | None:
+        """根の項目を強い整合性で読む。存在しない、または削除済みなら None。"""
+        response = self._table.get_item(Key={"PK": self._pk(scope), "SK": sk}, ConsistentRead=True)
+        item: dict[str, Any] | None = response.get("Item")
+        return item if _alive(item) else None
+
+    def _owner_root(self, scope: Scope, target: Target) -> bool:
+        """Info・Document の持ち主（Project、Event があれば Event も）が生きているか。"""
+        if self._get_root(scope, keys.project_sk(target.project_id)) is None:
+            return False
+        if target.event_id is None:
+            return True
+        return self._get_root(scope, keys.event_sk(target.project_id, target.event_id)) is not None
+
+    def _alive_check(self, scope: Scope, sk: str) -> dict[str, Any]:
+        """トランザクションの ConditionCheck（根が存在し、削除されていない）。"""
+        return {
+            "ConditionCheck": {
+                "TableName": self._table_name,
+                "Key": {"PK": self._pk(scope), "SK": sk},
+                "ConditionExpression": _ALIVE,
+            }
+        }
+
+    def _owner_checks(self, scope: Scope, target: Target) -> list[dict[str, Any]]:
+        checks = [self._alive_check(scope, keys.project_sk(target.project_id))]
+        if target.event_id is not None:
+            checks.append(
+                self._alive_check(scope, keys.event_sk(target.project_id, target.event_id))
+            )
+        return checks
+
+    def _transact(self, items: list[dict[str, Any]]) -> list[str] | None:
+        """TransactWriteItems を実行する。成功なら None、取り消されたら理由の一覧を返す。"""
+        try:
+            self._client.transact_write_items(TransactItems=items)
+        except ClientError as error:
+            codes = _cancel_codes(error)
+            if codes is None:
+                raise
+            return codes
+        return None
+
+    def _count(self, scope: Scope, prefix: str) -> int:
+        """接頭辞に合う項目の数を数える。"""
+        total = 0
+        kwargs: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(self._pk(scope)) & Key("SK").begins_with(prefix),
+            "Select": "COUNT",
+        }
+        while True:
+            response = self._table.query(**kwargs)
+            total += int(response["Count"])
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                return total
+            kwargs["ExclusiveStartKey"] = last_key
+
+    def _query_all(
+        self, scope: Scope, prefix: str, *, forward: bool = True
+    ) -> list[dict[str, Any]]:
+        """接頭辞に合う項目を、最後のページまで集める。"""
+        items: list[dict[str, Any]] = []
+        kwargs: dict[str, Any] = {
+            "KeyConditionExpression": Key("PK").eq(self._pk(scope)) & Key("SK").begins_with(prefix),
+            "ScanIndexForward": forward,
+        }
+        while True:
+            response = self._table.query(**kwargs)
+            items.extend(response.get("Items", []))
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                return items
+            kwargs["ExclusiveStartKey"] = last_key
+
+    def _batch_get(self, scope: Scope, sks: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """根を BatchGetItem で読み、SK をキーにした辞書で返す（存在しないものは含めない）。"""
+        found: dict[str, dict[str, Any]] = {}
+        unique = list(dict.fromkeys(sks))
+        for start in range(0, len(unique), _BATCH_GET_MAX):
+            request: dict[str, Any] = {
+                self._table_name: {
+                    "Keys": [
+                        {"PK": self._pk(scope), "SK": sk}
+                        for sk in unique[start : start + _BATCH_GET_MAX]
+                    ]
+                }
+            }
+            while request:
+                response = self._client.batch_get_item(RequestItems=request)
+                for item in response.get("Responses", {}).get(self._table_name, []):
+                    found[item["SK"]] = item
+                request = response.get("UnprocessedKeys") or {}
+        return found
+
+    def _page(
+        self,
+        scope: Scope,
+        *,
+        key_condition: Any,
+        prefix: str,
+        filter_expression: Any | None,
+        operation: str,
+        condition_parts: Sequence[Any],
+        limit: int,
+        cursor: str | None,
+        resolve: Callable[[list[dict[str, Any]]], list[Any]],
+    ) -> Page[Any]:
+        """新しい順の Query をページングする。
+
+        ``resolve`` は、Query で得た項目を、返す対象（削除済みを除く）に変える。順序は保つ。
+        ``limit + 1`` 件が揃うか、読み切るか、``_MAX_QUERIES`` 回読むまで続ける。
+        カーソルは、最後に返した項目（または読み終えた位置）の SK を署名したもの。
+        """
+        if not 1 <= limit <= 100:
+            raise ValueError("limit は 1 以上 100 以下にしてください")
+        cond_hash = conditions_hash(operation, *condition_parts)
+        kwargs: dict[str, Any] = {
+            "KeyConditionExpression": key_condition,
+            "ScanIndexForward": False,
+            "Limit": max(limit + 1, _MIN_READ_SIZE),
+        }
+        if filter_expression is not None:
+            kwargs["FilterExpression"] = filter_expression
+        if cursor is not None:
+            start_sk = decode_cursor(
+                self._cursor_secret, cursor, scope.client_id, scope.owner_id, cond_hash, prefix
+            )
+            kwargs["ExclusiveStartKey"] = {"PK": self._pk(scope), "SK": start_sk}
+
+        matched: list[Any] = []
+        matched_sks: list[str] = []
+        next_sk: str | None = None
+        resume_sk: str | None = None
+        exhausted = False
+        for _ in range(_MAX_QUERIES):
+            response = self._table.query(**kwargs)
+            for sk, entity in resolve(response.get("Items", [])):
+                if len(matched) == limit:
+                    next_sk = matched_sks[-1]  # limit 件の次がある
+                    break
+                matched.append(entity)
+                matched_sks.append(sk)
+            if next_sk is not None:
+                break
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                exhausted = True
+                break
+            kwargs["ExclusiveStartKey"] = last_key
+            resume_sk = last_key["SK"]
+        if next_sk is None and not exhausted:
+            next_sk = resume_sk  # 読む回数の上限に達した。続きはカーソルで読む
+        token = None
+        if next_sk is not None:
+            token = encode_cursor(
+                self._cursor_secret, next_sk, scope.client_id, scope.owner_id, cond_hash
+            )
+        return Page(items=tuple(matched), next_cursor=token)
+
+    # ------------------------------------------------------------------ Project
+
+    def _tag_puts(
+        self,
+        scope: Scope,
+        tags: Sequence[str],
+        sk_for: Callable[[str], str],
+        attrs: dict[str, Any],
+        all_tags: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Tag の索引を作る Put の一覧。索引は、その対象の全 Tag（``all_tags``）を集合で持つ。"""
+        full = set(tags if all_tags is None else all_tags)
+        return [
+            {
+                "Put": {
+                    "TableName": self._table_name,
+                    "Item": {
+                        "PK": self._pk(scope),
+                        "SK": sk_for(tag),
+                        "entity": "tag_index",
+                        **attrs,
+                        "tags": full,
+                    },
+                }
+            }
+            for tag in tags
+        ]
+
+    def _info_puts(
+        self, scope: Scope, project_id: str, event_id: str | None, info: Sequence[InfoItem]
+    ) -> list[dict[str, Any]]:
+        return [
+            {
+                "Put": {
+                    "TableName": self._table_name,
+                    "Item": {
+                        "PK": self._pk(scope),
+                        "SK": keys.info_sk(project_id, item.key, event_id),
+                        "entity": "info",
+                        "key": item.key,
+                        "value": item.value,
+                        "created_at": _iso(item.created_at),
+                        "updated_at": _iso(item.updated_at),
+                    },
+                }
+            }
+            for item in info
+        ]
+
+    def create_project(self, scope: Scope, project: Project, info: Sequence[InfoItem]) -> None:
+        root = {
+            "PK": self._pk(scope),
+            "SK": keys.project_sk(project.project_id),
+            "entity": "project",
+            "project_id": project.project_id,
+            "name": project.name,
+            "tags": list(project.tags),
+            "version": project.version,
+            "created_at": _iso(project.created_at),
+            "updated_at": _iso(project.updated_at),
+        }
+        items: list[dict[str, Any]] = [
+            {
+                "Put": {
+                    "TableName": self._table_name,
+                    "Item": root,
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            }
+        ]
+        items += self._tag_puts(
+            scope,
+            project.tags,
+            lambda tag: keys.tag_project_sk(tag, project.project_id),
+            {"project_id": project.project_id},
+        )
+        items += self._info_puts(scope, project.project_id, None, info)
+        codes = self._transact(items)
+        if codes is not None:
+            raise RuntimeError(f"Project を作成できませんでした: {codes}")
+
+    def get_project(self, scope: Scope, project_id: str) -> Project | None:
+        root = self._get_root(scope, keys.project_sk(project_id))
+        return None if root is None else _project_from_item(root)
+
+    def list_projects(
+        self, scope: Scope, tags: Sequence[str], limit: int, cursor: str | None
+    ) -> Page[Project]:
+        pk = Key("PK").eq(self._pk(scope))
+        if not tags:
+            prefix = keys.PROJECT_SK_PREFIX
+            return self._page(
+                scope,
+                key_condition=pk & Key("SK").begins_with(prefix),
+                prefix=prefix,
+                filter_expression=Attr("deleted_at").not_exists(),
+                operation="projects",
+                condition_parts=[],
+                limit=limit,
+                cursor=cursor,
+                resolve=lambda items: [(i["SK"], _project_from_item(i)) for i in items],
+            )
+        prefix = keys.tag_project_prefix(tags[0])
+
+        def resolve(items: list[dict[str, Any]]) -> list[Any]:
+            roots = self._batch_get(scope, [keys.project_sk(i["project_id"]) for i in items])
+            result = []
+            for item in items:
+                root = roots.get(keys.project_sk(item["project_id"]))
+                if _alive(root):
+                    assert root is not None
+                    result.append((item["SK"], _project_from_item(root)))
+            return result
+
+        return self._page(
+            scope,
+            key_condition=pk & Key("SK").begins_with(prefix),
+            prefix=prefix,
+            filter_expression=_contains_all(tags[1:]),
+            operation="projects_by_tag",
+            condition_parts=[list(tags)],
+            limit=limit,
+            cursor=cursor,
+            resolve=resolve,
+        )
+
+    def _update_root(
+        self,
+        scope: Scope,
+        *,
+        root_sk: str,
+        parent_sk: str | None,
+        attrs: Mapping[str, Any],
+        tags: Sequence[str] | None,
+        tag_sk: Callable[[str], str],
+        index_attrs: dict[str, Any],
+        now: datetime,
+    ) -> dict[str, Any] | None:
+        """根を version の楽観ロックで更新する。Tag を変えるときは、索引も同じ transaction で直す。
+
+        根が存在しない、または親が存在しなければ None。version の競合は読み直して 3 回まで
+        やり直し、収まらなければ ConcurrentUpdateError。
+        """
+        pk = self._pk(scope)
+        for _ in range(_UPDATE_ATTEMPTS):
+            root = self._get_root(scope, root_sk)
+            if root is None:
+                return None
+            if parent_sk is not None and self._get_root(scope, parent_sk) is None:
+                return None
+            version = int(root["version"])
+            names: dict[str, str] = {}
+            values: dict[str, Any] = {":u": _iso(now), ":nv": version + 1, ":v": version}
+            sets = ["updated_at = :u", "version = :nv"]
+            for index, (attr, value) in enumerate(attrs.items()):
+                names[f"#a{index}"] = attr
+                values[f":a{index}"] = value
+                sets.append(f"#a{index} = :a{index}")
+            if tags is not None:
+                names["#t"] = "tags"
+                values[":t"] = list(tags)
+                sets.append("#t = :t")
+            update: dict[str, Any] = {
+                "TableName": self._table_name,
+                "Key": {"PK": pk, "SK": root_sk},
+                "UpdateExpression": "SET " + ", ".join(sets),
+                "ConditionExpression": f"{_ALIVE} AND version = :v",
+                "ExpressionAttributeValues": values,
+            }
+            if names:
+                update["ExpressionAttributeNames"] = names
+            items: list[dict[str, Any]] = [{"Update": update}]
+            if parent_sk is not None:
+                items.append(self._alive_check(scope, parent_sk))
+            if tags is not None:
+                items += self._index_changes(
+                    scope, set(root["tags"]), tuple(tags), tag_sk, index_attrs
+                )
+            codes = self._transact(items)
+            if codes is None:
+                merged = dict(root)
+                merged.update(attrs)
+                merged.update({"updated_at": _iso(now), "version": version + 1})
+                if tags is not None:
+                    merged["tags"] = list(tags)
+                return merged
+            if codes[0] == "ConditionalCheckFailed":
+                continue  # 読み直してやり直す（削除済みなら次の読み取りで None になる）
+            if parent_sk is not None and len(codes) > 1 and codes[1] == "ConditionalCheckFailed":
+                return None
+            raise RuntimeError(f"更新できませんでした: {codes}")
+        raise ConcurrentUpdateError("同時の更新が続いたため、更新できませんでした")
+
+    def _index_changes(
+        self,
+        scope: Scope,
+        old: set[str],
+        new: tuple[str, ...],
+        tag_sk: Callable[[str], str],
+        index_attrs: dict[str, Any],
+    ) -> list[dict[str, Any]]:
+        """Tag の付け替えの索引操作（外した Tag は削除、増えた Tag は作成、残る Tag は更新）。"""
+        if old == set(new):
+            return []
+        pk = self._pk(scope)
+        items: list[dict[str, Any]] = [
+            {"Delete": {"TableName": self._table_name, "Key": {"PK": pk, "SK": tag_sk(tag)}}}
+            for tag in sorted(old - set(new))
+        ]
+        added = [tag for tag in new if tag not in old]
+        items += self._tag_puts(scope, added, tag_sk, index_attrs, all_tags=new)
+        items += [
+            {
+                "Update": {
+                    "TableName": self._table_name,
+                    "Key": {"PK": pk, "SK": tag_sk(tag)},
+                    "UpdateExpression": "SET #t = :s",
+                    "ExpressionAttributeNames": {"#t": "tags"},
+                    "ExpressionAttributeValues": {":s": set(new)},
+                }
+            }
+            for tag in new
+            if tag in old
+        ]
+        return items
+
+    def update_project(
+        self,
+        scope: Scope,
+        project_id: str,
+        name: str | None,
+        tags: Sequence[str] | None,
+        now: datetime,
+    ) -> Project | None:
+        attrs = {} if name is None else {"name": name}
+        root = self._update_root(
+            scope,
+            root_sk=keys.project_sk(project_id),
+            parent_sk=None,
+            attrs=attrs,
+            tags=tags,
+            tag_sk=lambda tag: keys.tag_project_sk(tag, project_id),
+            index_attrs={"project_id": project_id},
+            now=now,
+        )
+        return None if root is None else _project_from_item(root)
+
+    def _mark_deleted(self, scope: Scope, sk: str, now: datetime) -> dict[str, Any]:
+        return {
+            "Update": {
+                "TableName": self._table_name,
+                "Key": {"PK": self._pk(scope), "SK": sk},
+                "UpdateExpression": "SET deleted_at = :d",
+                "ConditionExpression": _ALIVE,
+                "ExpressionAttributeValues": {":d": _iso(now)},
+            }
+        }
+
+    def delete_project(self, scope: Scope, project_id: str, now: datetime) -> bool:
+        codes = self._transact([self._mark_deleted(scope, keys.project_sk(project_id), now)])
+        if codes is None:
+            return True
+        if codes[0] == "ConditionalCheckFailed":
+            return False
+        raise RuntimeError(f"Project を削除できませんでした: {codes}")
+
+    # ------------------------------------------------------------------ Event
+
+    def create_event(self, scope: Scope, event: Event, info: Sequence[InfoItem]) -> bool:
+        pid = event.project_id
+        root = {
+            "PK": self._pk(scope),
+            "SK": keys.event_sk(pid, event.event_id),
+            "entity": "event",
+            "event_id": event.event_id,
+            "project_id": pid,
+            "name": event.name,
+            "starts_at": _opt_iso(event.starts_at),
+            "ends_at": _opt_iso(event.ends_at),
+            "tags": list(event.tags),
+            "version": event.version,
+            "created_at": _iso(event.created_at),
+            "updated_at": _iso(event.updated_at),
+        }
+        items: list[dict[str, Any]] = [
+            self._alive_check(scope, keys.project_sk(pid)),
+            {
+                "Put": {
+                    "TableName": self._table_name,
+                    "Item": root,
+                    "ConditionExpression": "attribute_not_exists(PK)",
+                }
+            },
+        ]
+        items += self._tag_puts(
+            scope,
+            event.tags,
+            lambda tag: keys.tag_event_sk(tag, pid, event.event_id),
+            {"project_id": pid, "event_id": event.event_id},
+        )
+        items += self._info_puts(scope, pid, event.event_id, info)
+        codes = self._transact(items)
+        if codes is None:
+            return True
+        if codes[0] == "ConditionalCheckFailed":
+            return False
+        raise RuntimeError(f"Event を作成できませんでした: {codes}")
+
+    def get_event(self, scope: Scope, project_id: str, event_id: str) -> Event | None:
+        if self._get_root(scope, keys.project_sk(project_id)) is None:
+            return None
+        root = self._get_root(scope, keys.event_sk(project_id, event_id))
+        return None if root is None else _event_from_item(root)
+
+    def list_events(
+        self, scope: Scope, project_id: str, tags: Sequence[str], limit: int, cursor: str | None
+    ) -> Page[Event] | None:
+        if self._get_root(scope, keys.project_sk(project_id)) is None:
+            return None
+        pk = Key("PK").eq(self._pk(scope))
+        if not tags:
+            prefix = keys.event_list_prefix(project_id)
+            return self._page(
+                scope,
+                key_condition=pk & Key("SK").begins_with(prefix),
+                prefix=prefix,
+                filter_expression=Attr("deleted_at").not_exists(),
+                operation="events",
+                condition_parts=[project_id],
+                limit=limit,
+                cursor=cursor,
+                resolve=lambda items: [(i["SK"], _event_from_item(i)) for i in items],
+            )
+        return self._search_events(scope, project_id, tags, limit, cursor)
+
+    def search_events(
+        self, scope: Scope, tags: Sequence[str], limit: int, cursor: str | None
+    ) -> Page[Event]:
+        if not tags:
+            raise ValueError("Tag を 1 個以上指定してください")
+        return self._search_events(scope, None, tags, limit, cursor)
+
+    def _search_events(
+        self,
+        scope: Scope,
+        project_id: str | None,
+        tags: Sequence[str],
+        limit: int,
+        cursor: str | None,
+    ) -> Page[Event]:
+        """Event を Tag の AND で検索する。Project を指定しなければ Owner 全体。"""
+        prefix = keys.tag_event_prefix(tags[0], project_id)
+
+        def resolve(items: list[dict[str, Any]]) -> list[Any]:
+            sks = [keys.event_sk(i["project_id"], i["event_id"]) for i in items]
+            sks += [keys.project_sk(i["project_id"]) for i in items]
+            roots = self._batch_get(scope, sks)
+            result = []
+            for item in items:
+                event_root = roots.get(keys.event_sk(item["project_id"], item["event_id"]))
+                project_root = roots.get(keys.project_sk(item["project_id"]))
+                if _alive(event_root) and _alive(project_root):
+                    assert event_root is not None
+                    result.append((item["SK"], _event_from_item(event_root)))
+            return result
+
+        return self._page(
+            scope,
+            key_condition=Key("PK").eq(self._pk(scope)) & Key("SK").begins_with(prefix),
+            prefix=prefix,
+            filter_expression=_contains_all(tags[1:]),
+            operation="events_by_tag",
+            condition_parts=[project_id, list(tags)],
+            limit=limit,
+            cursor=cursor,
+            resolve=resolve,
+        )
+
+    def update_event(
+        self,
+        scope: Scope,
+        project_id: str,
+        event_id: str,
+        changes: Mapping[str, Any],
+        now: datetime,
+    ) -> Event | None:
+        unknown = set(changes) - _EVENT_UPDATABLE
+        if unknown:
+            raise ValueError(f"更新できない項目です: {sorted(unknown)}")
+        attrs: dict[str, Any] = {}
+        if "name" in changes:
+            attrs["name"] = changes["name"]
+        for field in ("starts_at", "ends_at"):
+            if field in changes:
+                attrs[field] = _opt_iso(changes[field])
+        tags = tuple(changes["tags"]) if "tags" in changes else None
+        root = self._update_root(
+            scope,
+            root_sk=keys.event_sk(project_id, event_id),
+            parent_sk=keys.project_sk(project_id),
+            attrs=attrs,
+            tags=tags,
+            tag_sk=lambda tag: keys.tag_event_sk(tag, project_id, event_id),
+            index_attrs={"project_id": project_id, "event_id": event_id},
+            now=now,
+        )
+        return None if root is None else _event_from_item(root)
+
+    def delete_event(self, scope: Scope, project_id: str, event_id: str, now: datetime) -> bool:
+        codes = self._transact(
+            [
+                self._mark_deleted(scope, keys.event_sk(project_id, event_id), now),
+                self._alive_check(scope, keys.project_sk(project_id)),
+            ]
+        )
+        if codes is None:
+            return True
+        if "ConditionalCheckFailed" in codes:
+            return False
+        raise RuntimeError(f"Event を削除できませんでした: {codes}")
+
+    # ------------------------------------------------------------------ Info
+
+    def put_info(
+        self, scope: Scope, target: Target, key: str, value: str, now: datetime
+    ) -> tuple[InfoItem, bool] | None:
+        if not self._owner_root(scope, target):
+            return None
+        sk = keys.info_sk(target.project_id, key, target.event_id)
+        existing = self._table.get_item(Key={"PK": self._pk(scope), "SK": sk}, ConsistentRead=True)
+        current: dict[str, Any] | None = existing.get("Item")
+        created = current is None
+        if created and self._count(scope, keys.info_prefix(target.project_id, target.event_id)) >= (
+            INFO_COUNT_MAX
+        ):
+            raise LimitExceededError(f"Info は {INFO_COUNT_MAX} 件までです")
+        update = {
+            "Update": {
+                "TableName": self._table_name,
+                "Key": {"PK": self._pk(scope), "SK": sk},
+                "UpdateExpression": (
+                    "SET entity = :e, #k = :key, #v = :value, updated_at = :now, "
+                    "created_at = if_not_exists(created_at, :now)"
+                ),
+                "ExpressionAttributeNames": {"#k": "key", "#v": "value"},
+                "ExpressionAttributeValues": {
+                    ":e": "info",
+                    ":key": key,
+                    ":value": value,
+                    ":now": _iso(now),
+                },
+            }
+        }
+        codes = self._transact([*self._owner_checks(scope, target), update])
+        if codes is not None:
+            if "ConditionalCheckFailed" in codes:
+                return None
+            raise RuntimeError(f"Info を登録できませんでした: {codes}")
+        created_at = now if current is None else datetime.fromisoformat(current["created_at"])
+        return InfoItem(key=key, value=value, created_at=created_at, updated_at=now), created
+
+    def get_info(self, scope: Scope, target: Target, key: str) -> InfoItem | None:
+        if not self._owner_root(scope, target):
+            return None
+        sk = keys.info_sk(target.project_id, key, target.event_id)
+        item = self._table.get_item(Key={"PK": self._pk(scope), "SK": sk}, ConsistentRead=True)
+        found: dict[str, Any] | None = item.get("Item")
+        return None if found is None else _info_from_item(found)
+
+    def list_info(self, scope: Scope, target: Target) -> list[InfoItem] | None:
+        if not self._owner_root(scope, target):
+            return None
+        prefix = keys.info_prefix(target.project_id, target.event_id)
+        return [_info_from_item(item) for item in self._query_all(scope, prefix)]
+
+    def delete_info(self, scope: Scope, target: Target, key: str) -> bool:
+        if not self._owner_root(scope, target):
+            return False
+        sk = keys.info_sk(target.project_id, key, target.event_id)
+        return self._delete_existing(scope, sk)
+
+    def _delete_existing(self, scope: Scope, sk: str) -> bool:
+        """項目が存在するときだけ削除する。存在しなければ False。"""
+        try:
+            self._table.delete_item(
+                Key={"PK": self._pk(scope), "SK": sk}, ConditionExpression="attribute_exists(PK)"
+            )
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return False
+            raise
+        return True
+
+    # ------------------------------------------------------------------ Document
+
+    def create_document(self, scope: Scope, target: Target, document: Document) -> bool:
+        if not self._owner_root(scope, target):
+            return False
+        prefix = keys.document_prefix(target.project_id, target.event_id)
+        if self._count(scope, prefix) >= DOCUMENT_COUNT_MAX:
+            raise LimitExceededError(f"Document は {DOCUMENT_COUNT_MAX} 件までです")
+        put = {
+            "Put": {
+                "TableName": self._table_name,
+                "Item": {
+                    "PK": self._pk(scope),
+                    "SK": keys.document_sk(
+                        target.project_id, document.document_id, target.event_id
+                    ),
+                    "entity": "document",
+                    "document_id": document.document_id,
+                    "title": document.title,
+                    "body": document.body,
+                    "created_at": _iso(document.created_at),
+                    "updated_at": _iso(document.updated_at),
+                },
+                "ConditionExpression": "attribute_not_exists(PK)",
+            }
+        }
+        codes = self._transact([*self._owner_checks(scope, target), put])
+        if codes is None:
+            return True
+        if codes[0] == "ConditionalCheckFailed" or (
+            target.event_id is not None and codes[1] == "ConditionalCheckFailed"
+        ):
+            return False
+        raise RuntimeError(f"Document を作成できませんでした: {codes}")
+
+    def get_document(self, scope: Scope, target: Target, document_id: str) -> Document | None:
+        if not self._owner_root(scope, target):
+            return None
+        sk = keys.document_sk(target.project_id, document_id, target.event_id)
+        response = self._table.get_item(Key={"PK": self._pk(scope), "SK": sk}, ConsistentRead=True)
+        found: dict[str, Any] | None = response.get("Item")
+        return None if found is None else _document_from_item(found)
+
+    def list_documents(self, scope: Scope, target: Target) -> list[Document] | None:
+        if not self._owner_root(scope, target):
+            return None
+        prefix = keys.document_prefix(target.project_id, target.event_id)
+        return [_document_from_item(item) for item in self._query_all(scope, prefix)]
+
+    def update_document(
+        self,
+        scope: Scope,
+        target: Target,
+        document_id: str,
+        title: str | None,
+        body: str | None,
+        now: datetime,
+    ) -> Document | None:
+        if not self._owner_root(scope, target):
+            return None
+        names: dict[str, str] = {}
+        values: dict[str, Any] = {":now": _iso(now)}
+        sets = ["updated_at = :now"]
+        for field, value in (("title", title), ("body", body)):
+            if value is not None:
+                names[f"#{field}"] = field
+                values[f":{field}"] = value
+                sets.append(f"#{field} = :{field}")
+        kwargs: dict[str, Any] = {
+            "Key": {
+                "PK": self._pk(scope),
+                "SK": keys.document_sk(target.project_id, document_id, target.event_id),
+            },
+            "UpdateExpression": "SET " + ", ".join(sets),
+            "ConditionExpression": "attribute_exists(PK)",
+            "ExpressionAttributeValues": values,
+            "ReturnValues": "ALL_NEW",
+        }
+        if names:
+            kwargs["ExpressionAttributeNames"] = names
+        try:
+            response = self._table.update_item(**kwargs)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                return None
+            raise
+        return _document_from_item(response["Attributes"])
+
+    def delete_document(self, scope: Scope, target: Target, document_id: str) -> bool:
+        if not self._owner_root(scope, target):
+            return False
+        sk = keys.document_sk(target.project_id, document_id, target.event_id)
+        return self._delete_existing(scope, sk)
+
+    # ------------------------------------------------------------------ 生成の材料
+
+    def load_context_sources(
+        self, scope: Scope, project_id: str, event_id: str | None
+    ) -> ContextSources | None:
+        project_root = self._get_root(scope, keys.project_sk(project_id))
+        if project_root is None:
+            return None
+        event: Event | None = None
+        if event_id is not None:
+            event_root = self._get_root(scope, keys.event_sk(project_id, event_id))
+            if event_root is None:
+                return None
+            event = _event_from_item(event_root)
+
+        def infos(owner_event: str | None) -> tuple[InfoItem, ...]:
+            prefix = keys.info_prefix(project_id, owner_event)
+            return tuple(_info_from_item(i) for i in self._query_all(scope, prefix))
+
+        def documents(owner_event: str | None) -> tuple[Document, ...]:
+            prefix = keys.document_prefix(project_id, owner_event)
+            return tuple(_document_from_item(i) for i in self._query_all(scope, prefix))
+
+        return ContextSources(
+            project=_project_from_item(project_root),
+            event=event,
+            project_info=infos(None),
+            event_info=() if event_id is None else infos(event_id),
+            project_documents=documents(None),
+            event_documents=() if event_id is None else documents(event_id),
+        )
+
+
+def _contains_all(tags: Sequence[str]) -> Any | None:
+    """索引の ``tags``（文字列集合）がすべての Tag を含む、というフィルタ。なければ None。"""
+    expression: Any | None = None
+    for tag in tags:
+        condition = Attr("tags").contains(tag)
+        expression = condition if expression is None else expression & condition
+    return expression
